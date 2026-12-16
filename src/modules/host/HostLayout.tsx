@@ -1,10 +1,12 @@
 import { Link, Outlet, useLocation } from "@tanstack/react-router";
 import {
+  BarChart3,
   Bell,
   Building2,
   CalendarDays,
   ClipboardList,
   LayoutDashboard,
+  LifeBuoy,
   MessageSquare,
   PlusCircle,
   Settings,
@@ -23,16 +25,18 @@ import {
 import { DashboardShell, type NavItem } from "../shared/ui/dashboard-shell";
 
 const SECTION_TITLES: Record<string, string> = {
-  "/host": "Огляд",
+  "/host": "Головна панель",
   "/host/listings": "Мої об'єкти",
   "/host/add": "Додати об'єкт",
-  "/host/calendar": "Календар",
+  "/host/calendar": "Календар і ціни",
   "/host/bookings": "Бронювання",
   "/host/messages": "Повідомлення",
   "/host/notifications": "Сповіщення",
-  "/host/income": "Фінанси",
+  "/host/income": "Фінанси та виплати",
+  "/host/analytics": "Аналітика",
   "/host/reviews": "Відгуки",
-  "/host/settings": "Профіль і налаштування",
+  "/host/settings": "Профіль і документи",
+  "/host/support": "Служба підтримки",
 };
 
 export function HostLayout() {
@@ -71,20 +75,38 @@ export function HostLayout() {
   const unpaidCommissions = (app.commissionEntries ?? []).filter(
     (c) =>
       isHostOfRecord(c, me) &&
-      (c.status === "unpaid" || c.status === "accrued" || c.status === "overdue" || c.status === "partial"),
+      (c.status === "unpaid" ||
+        c.status === "accrued" ||
+        c.status === "overdue" ||
+        c.status === "partial"),
+  ).length;
+
+  const openHostTickets = app.tickets.filter(
+    (t) =>
+      me &&
+      t.status !== "resolved" &&
+      (t.userId === me.id || (me.uid && t.userUid === me.uid)),
   ).length;
 
   const nav: NavItem[] = [
-    { to: "/host", label: "Огляд", icon: LayoutDashboard, group: "Кабінет" },
+    { to: "/host", label: "Головна панель", icon: LayoutDashboard, group: "Об'єкти" },
     { to: "/host/listings", label: "Мої об'єкти", icon: Building2 },
     { to: "/host/add", label: "Додати об'єкт", icon: PlusCircle },
-    { to: "/host/calendar", label: "Календар", icon: CalendarDays, group: "Робота" },
+    { to: "/host/calendar", label: "Календар і ціни", icon: CalendarDays, group: "Операції" },
     { to: "/host/bookings", label: "Бронювання", icon: ClipboardList, badge: pendingBookings },
-    { to: "/host/messages", label: "Повідомлення", icon: MessageSquare, badge: unreadThreads },
+    { to: "/host/messages", label: "Повідомлення", icon: MessageSquare, badge: unreadThreads, group: "Комунікація" },
     { to: "/host/notifications", label: "Сповіщення", icon: Bell, badge: unreadNotices },
-    { to: "/host/income", label: "Фінанси та комісія", icon: Wallet, badge: unpaidCommissions, group: "Акаунт" },
     { to: "/host/reviews", label: "Відгуки", icon: Star },
-    { to: "/host/settings", label: "Профіль і налаштування", icon: Settings },
+    {
+      to: "/host/income",
+      label: "Фінанси та виплати",
+      icon: Wallet,
+      badge: unpaidCommissions,
+      group: "Фінанси та ріст",
+    },
+    { to: "/host/analytics", label: "Аналітика", icon: BarChart3 },
+    { to: "/host/settings", label: "Профіль і документи", icon: Settings, group: "Акаунт" },
+    { to: "/host/support", label: "Служба підтримки", icon: LifeBuoy, badge: openHostTickets },
   ];
 
   // Mobile-first bottom tab bar (4 core sections + "Ще" drawer)
@@ -99,12 +121,15 @@ export function HostLayout() {
     { to: "/host/messages", label: "Повідомлення", icon: MessageSquare, badge: unreadThreads },
     { to: "/host/notifications", label: "Сповіщення", icon: Bell, badge: unreadNotices },
     { to: "/host/add", label: "Додати об'єкт", icon: PlusCircle },
-    { to: "/host/income", label: "Фінанси та комісія", icon: Wallet, badge: unpaidCommissions },
+    { to: "/host/income", label: "Фінанси та виплати", icon: Wallet, badge: unpaidCommissions },
+    { to: "/host/analytics", label: "Аналітика", icon: BarChart3 },
     { to: "/host/reviews", label: "Відгуки", icon: Star },
-    { to: "/host/settings", label: "Профіль і налаштування", icon: Settings },
+    { to: "/host/settings", label: "Профіль і документи", icon: Settings },
+    { to: "/host/support", label: "Служба підтримки", icon: LifeBuoy, badge: openHostTickets },
   ];
 
-  const normalizedPath = pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  const normalizedPath =
+    pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
   const sectionTitle = SECTION_TITLES[normalizedPath] ?? "Кабінет власника";
 
   return (
@@ -115,6 +140,7 @@ export function HostLayout() {
       nav={nav}
       mobileBottomNav={mobileBottomNav}
       moreNav={moreNav}
+      moreTitle="Меню власника"
       topbar={
         <>
           <div className="min-w-0 flex-1">
@@ -122,20 +148,20 @@ export function HostLayout() {
               {sectionTitle}
             </p>
             <p className="hidden truncate text-xs text-muted-foreground lg:block">
-              ROVVELA HOST · {me?.name || "Кабінет власника"}
+              ROVVELA HOST · {sectionTitle}
             </p>
           </div>
           <Button
             variant="ghost"
             size="icon"
             asChild
-            className="relative size-10 shrink-0"
+            className="relative size-9 shrink-0"
             aria-label="Сповіщення"
           >
             <Link to="/host/notifications">
-              <Bell className="size-4.5" />
+              <Bell className="size-4" />
               {unreadNotices > 0 && (
-                <span className="tabular absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground">
+                <span className="tabular absolute right-1 top-1 grid min-w-4 place-items-center rounded bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground">
                   {unreadNotices > 99 ? "99+" : unreadNotices}
                 </span>
               )}

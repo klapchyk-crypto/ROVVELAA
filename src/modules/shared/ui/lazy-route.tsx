@@ -1,4 +1,4 @@
-import { type ComponentType, lazy, type ReactElement, Suspense } from "react";
+import { type ComponentType, lazy, type ReactElement, type ReactNode, Suspense } from "react";
 
 function RouteChunkFallback() {
   return (
@@ -25,16 +25,16 @@ export function lazyRoute<
   loader: () => Promise<TModule>,
   exportName: TKey,
   props?: Record<string, unknown>,
-): () => ReactElement {
+): (wrapperProps?: { children?: ReactNode }) => ReactElement {
   const LazyComponent = lazy(async () => {
     const mod = await loader();
     return { default: mod[exportName] as ComponentType<Record<string, unknown>> };
   });
 
-  function LazyRouteWrapper(): ReactElement {
+  function LazyRouteWrapper(wrapperProps?: { children?: ReactNode }): ReactElement {
     return (
       <Suspense fallback={<RouteChunkFallback />}>
-        <LazyComponent {...(props ?? {})} />
+        <LazyComponent {...(props ?? {})}>{wrapperProps?.children}</LazyComponent>
       </Suspense>
     );
   }

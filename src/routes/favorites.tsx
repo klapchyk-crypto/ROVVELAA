@@ -1,5 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { FavoritesPage } from "@/modules/travel/pages/AccountPages";
+import { lazyRoute } from "@/modules/shared/ui/lazy-route";
+
+const TravelerLayout = lazyRoute(
+  () => import("@/modules/traveler/TravelerLayout"),
+  "TravelerLayout",
+);
+const TravelerFavorites = lazyRoute(
+  () => import("@/modules/traveler/TravelerPages"),
+  "TravelerFavorites",
+);
 
 export const Route = createFileRoute("/favorites")({
   head: () => ({
@@ -13,5 +22,9 @@ export const Route = createFileRoute("/favorites")({
       { name: "robots", content: "noindex" },
     ],
   }),
-  component: FavoritesPage,
+  component: () => (
+    <TravelerLayout>
+      <TravelerFavorites />
+    </TravelerLayout>
+  ),
 });

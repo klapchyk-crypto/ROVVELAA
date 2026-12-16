@@ -152,6 +152,7 @@ function getTodayIso(): string {
 export function HostOverview() {
   const app = useApp();
   const me = currentUser(app);
+  const [period, setPeriod] = useState<"30d" | "90d" | "365d" | "all">("30d");
   const mine = useMemo(() => getOwnerListings(app.listings, me), [app.listings, me]);
   const myIds = useMemo(() => new Set(mine.map((l) => l.id)), [mine]);
   const bookings = useMemo(
@@ -161,7 +162,34 @@ export function HostOverview() {
   const today = useMemo(() => getTodayIso(), []);
   const horizon30 = useMemo(() => addDays(today, 30), [today]);
 
+  const periodDays = period === "30d" ? 30 : period === "90d" ? 90 : 365;
+  const periodStart = period === "all" ? "" : addDays(today, -periodDays);
+  const revenueBookings = useMemo(
+    () =>
+      bookings.filter(
+        (b) =>
+          (b.status === "confirmed" ||
+            b.status === "checked_in" ||
+            b.status === "awaiting_stay_confirmation" ||
+            b.status === "completed") &&
+          (!periodStart || (b.from || b.createdAt).slice(0, 10) >= periodStart),
+      ),
+    [bookings, periodStart],
+  );
+  const periodRevenue = useMemo(
+    () => revenueBookings.reduce((sum, b) => sum + b.total, 0),
+    [revenueBookings],
+  );
+  const periodBookedNights = useMemo(
+    () => revenueBookings.reduce((sum, b) => sum + Math.max(1, b.nights), 0),
+    [revenueBookings],
+  );
+
   const activeCount = mine.filter((l) => l.status === "published" || l.status === "demo").length;
+  const occupancyPct =
+    mine.length > 0
+      ? Math.min(100, Math.round((periodBookedNights / Math.max(1, (activeCount || mine.length) * periodDays)) * 100))
+      : 0;
   const moderationCount = mine.filter(
     (l) => l.status === "moderation" || l.status === "pending" || l.status === "needs_fixes",
   ).length;
@@ -308,57 +336,120 @@ export function HostOverview() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold sm:text-2xl">Вітаємо, {firstName}</h1>
+          <h1 className="font-display text-xl font-semibold tracking-tight sm:text-2xl">
+            Вітаємо, {firstName}
+          </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Оперативна зводка по ваших об&apos;єктах і бронюваннях
+            Оперативна зводка по ваших об&apos;єктах, бронюваннях, заповнюваності та доходах
           </p>
         </div>
-        <Button asChild className="min-h-11 w-full sm:w-auto" onClick={() => startNewDraft()}>
-          <Link to="/host/add">
-            <Plus className="size-4" />
-            Додати об&apos;єкт
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-md border bg-card p-1">
+            {(
+              [
+                ["30d", "30 дн."],
+                ["90d", "90 дн."],
+                ["365d", "Рік"],
+                ["all", "Увесь час"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setPeriod(k)}
+                className={cn(
+                  "h-7 rounded px-2 text-xs font-medium transition-colors",
+                  period === k
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <Button asChild className="h-9" onClick={() => startNewDraft()}>
+            <Link to="/host/add">
+              <Plus className="size-4" />
+              Додати об&apos;єкт
+            </Link>
+          </Button>
+        </div>
       </div>
 
-      {/* Key real KPI strip — 2x2 mobile, 4-col desktop, hairline dividers */}
-      <div className="grid grid-cols-2 overflow-hidden rounded-xl border bg-card sm:grid-cols-4">
+      {/* Key real KPI strip — 2x2 mobile, 6-col desktop */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Link
           to="/host/listings"
-          className="border-b border-r p-3.5 transition-colors hover:bg-muted/40 sm:border-b-0 sm:p-4"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
         >
-          <p className="text-xs text-muted-foreground">Активні об&apos;єкти</p>
-          <p className="tabular mt-1.5 text-2xl font-semibold">{activeCount}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">з {mine.length} усього</p>
-        </Link>
-        <Link
-          to="/host/listings"
-          className="border-b p-3.5 transition-colors hover:bg-muted/40 sm:border-b-0 sm:border-r sm:p-4"
-        >
-          <p className="text-xs text-muted-foreground">На модерації</p>
-          <p className="tabular mt-1.5 text-2xl font-semibold">{moderationCount}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">перевірка / правки</p>
+          <p className="text-xs text-muted-foreground">Об&apos;єкти</p>
+          <p className="tabular mt-1.5 font-display text-2xl font-semibold">{activeCount}</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            з {mine.length} · мод.: {moderationCount}
+          </p>
         </Link>
         <Link
           to="/host/bookings"
-          className="border-r p-3.5 transition-colors hover:bg-muted/40 sm:p-4"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
         >
           <p className="text-xs text-muted-foreground">Нові заявки</p>
-          <p className={cn("tabular mt-1.5 text-2xl font-semibold", newRequests.length > 0 && "text-primary")}>
+          <p
+            className={cn(
+              "tabular mt-1.5 font-display text-2xl font-semibold",
+              newRequests.length > 0 && "text-primary",
+            )}
+          >
             {newRequests.length}
           </p>
           <p className="mt-0.5 text-[11px] text-muted-foreground">потребують дії</p>
         </Link>
         <Link
           to="/host/bookings"
-          className="p-3.5 transition-colors hover:bg-muted/40 sm:p-4"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
         >
-          <p className="text-xs text-muted-foreground">Підтверджені</p>
-          <p className="tabular mt-1.5 text-2xl font-semibold">{confirmedBookings.length}</p>
+          <p className="text-xs text-muted-foreground">Активні бронювання</p>
+          <p className="tabular mt-1.5 font-display text-2xl font-semibold">
+            {confirmedBookings.length}
+          </p>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {occupiedNext30} зайнятих ночей / 30 дн.
+            заїздів скоро: {upcomingCheckIns.length}
+          </p>
+        </Link>
+        <Link
+          to="/host/income"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
+        >
+          <p className="text-xs text-muted-foreground">Дохід за період</p>
+          <p className="tabular mt-1.5 font-display text-xl font-semibold">
+            {money(periodRevenue)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {revenueBookings.length} бронювань
+          </p>
+        </Link>
+        <Link
+          to="/host/analytics"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
+        >
+          <p className="text-xs text-muted-foreground">Заповнюваність</p>
+          <p className="tabular mt-1.5 font-display text-2xl font-semibold">{occupancyPct}%</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {occupiedNext30} ночей / 30 дн.
+          </p>
+        </Link>
+        <Link
+          to="/host/notifications"
+          className="rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/40"
+        >
+          <p className="text-xs text-muted-foreground">Сповіщення і чати</p>
+          <p className="tabular mt-1.5 font-display text-2xl font-semibold">
+            {unreadNotices + unreadMessages}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            чатів: {unreadMessages} · подій: {unreadNotices}
           </p>
         </Link>
       </div>
@@ -471,35 +562,49 @@ export function HostOverview() {
         </Panel>
       </div>
 
-      {/* Compact mobile quick links */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+      {/* Quick actions */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         <Link
           to="/host/listings"
-          className="flex min-h-12 items-center gap-2.5 rounded-xl border bg-card px-3.5 py-2.5 text-sm font-medium transition-colors hover:border-primary/40"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
         >
           <Building2 className="size-4 shrink-0 text-primary" />
           <span className="truncate">Мої об&apos;єкти</span>
         </Link>
         <Link
           to="/host/calendar"
-          className="flex min-h-12 items-center gap-2.5 rounded-xl border bg-card px-3.5 py-2.5 text-sm font-medium transition-colors hover:border-primary/40"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
         >
           <CalendarDays className="size-4 shrink-0 text-primary" />
           <span className="truncate">Календар і ціни</span>
         </Link>
         <Link
           to="/host/messages"
-          className="flex min-h-12 items-center gap-2.5 rounded-xl border bg-card px-3.5 py-2.5 text-sm font-medium transition-colors hover:border-primary/40"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
         >
           <MessageSquare className="size-4 shrink-0 text-primary" />
           <span className="truncate">Повідомлення</span>
         </Link>
         <Link
           to="/host/income"
-          className="flex min-h-12 items-center gap-2.5 rounded-xl border bg-card px-3.5 py-2.5 text-sm font-medium transition-colors hover:border-primary/40"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
         >
           <Wallet className="size-4 shrink-0 text-primary" />
           <span className="truncate">Фінанси</span>
+        </Link>
+        <Link
+          to="/host/analytics"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
+        >
+          <DollarSign className="size-4 shrink-0 text-primary" />
+          <span className="truncate">Аналітика</span>
+        </Link>
+        <Link
+          to="/host/support"
+          className="flex min-h-11 items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium transition-colors hover:border-primary/40 sm:text-sm"
+        >
+          <Bell className="size-4 shrink-0 text-primary" />
+          <span className="truncate">Підтримка</span>
         </Link>
       </div>
     </div>
@@ -2547,30 +2652,129 @@ export function HostIncome() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 overflow-hidden rounded-xl border bg-card sm:grid-cols-4">
-        <div className="border-b border-r p-3.5 sm:border-b-0 sm:p-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-lg border bg-card p-3.5 sm:p-4">
           <p className="text-xs text-muted-foreground">Завершені проживання</p>
-          <p className="tabular mt-1 text-lg font-semibold sm:text-xl">{money(completedGross)}</p>
+          <p className="tabular mt-1 font-display text-lg font-semibold sm:text-xl">
+            {money(completedGross)}
+          </p>
         </div>
-        <div className="border-b p-3.5 sm:border-b-0 sm:border-r sm:p-4">
+        <div className="rounded-lg border bg-card p-3.5 sm:p-4">
           <p className="text-xs text-muted-foreground">Комісія до сплати</p>
-          <p className="tabular mt-1 text-lg font-semibold text-primary sm:text-xl">
+          <p className="tabular mt-1 font-display text-lg font-semibold text-primary sm:text-xl">
             {money(summary.currentDebt)}
           </p>
         </div>
-        <div className="border-r p-3.5 sm:p-4">
+        <div className="rounded-lg border bg-card p-3.5 sm:p-4">
           <p className="text-xs text-muted-foreground">Прострочено</p>
-          <p className="tabular mt-1 text-lg font-semibold text-destructive sm:text-xl">
+          <p className="tabular mt-1 font-display text-lg font-semibold text-destructive sm:text-xl">
             {money(summary.overdueDebt)}
           </p>
         </div>
-        <div className="p-3.5 sm:p-4">
+        <div className="rounded-lg border bg-card p-3.5 sm:p-4">
           <p className="text-xs text-muted-foreground">Сплачено комісії</p>
-          <p className="tabular mt-1 text-lg font-semibold text-success sm:text-xl">
+          <p className="tabular mt-1 font-display text-lg font-semibold text-success sm:text-xl">
             {money(summary.totalPaid)}
           </p>
         </div>
       </div>
+
+      {/* Per-listing revenue breakdown */}
+      {mine.length > 0 && (
+        <Panel title="Дохід по об'єктах" bodyClass="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Об&apos;єкт</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Бронювання</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Загальний оборот</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Комісія платформи</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Чистий дохід</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {mine.map((l) => {
+                  const lb = myBookings.filter(
+                    (b) =>
+                      b.listingId === l.id &&
+                      (b.status === "confirmed" ||
+                        b.status === "checked_in" ||
+                        b.status === "awaiting_stay_confirmation" ||
+                        b.status === "completed"),
+                  );
+                  const gross = lb.reduce((s, b) => s + b.total, 0);
+                  const comm = myEntries
+                    .filter((c) => c.listingId === l.id && c.status !== "cancelled" && c.status !== "waived")
+                    .reduce((s, c) => s + c.commissionAmount, 0);
+                  return (
+                    <tr key={l.id} className="hover:bg-muted/20">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-foreground">{l.title}</p>
+                        <p className="text-xs text-muted-foreground">{l.city}</p>
+                      </td>
+                      <td className="tabular px-4 py-3 text-right text-muted-foreground">
+                        {lb.length}
+                      </td>
+                      <td className="tabular px-4 py-3 text-right font-medium">
+                        {money(gross, l.currency)}
+                      </td>
+                      <td className="tabular px-4 py-3 text-right text-muted-foreground">
+                        {money(comm, l.currency)}
+                      </td>
+                      <td className="tabular px-4 py-3 text-right font-semibold text-foreground">
+                        {money(Math.max(0, gross - comm), l.currency)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {/* Historical payout requests if present */}
+      {(() => {
+        const myPayouts = (app.payoutRequests ?? []).filter((r) => isHostOfRecord(r, me));
+        if (myPayouts.length === 0) return null;
+        return (
+          <Panel title="Історія виплат" bodyClass="p-0">
+            <div className="divide-y">
+              {myPayouts.map((r) => (
+                <div
+                  key={r.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
+                >
+                  <div>
+                    <p className="font-medium">
+                      {r.recipientName} · {r.destination}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {r.id} · {fmtDateTime(r.requestedAt)}
+                      {r.transferRef ? ` · № ${r.transferRef}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Pill
+                      tone={
+                        r.status === "paid"
+                          ? "success"
+                          : r.status === "rejected"
+                            ? "danger"
+                            : "warning"
+                      }
+                    >
+                      {r.status}
+                    </Pill>
+                    <span className="tabular font-semibold">{money(r.amount, r.currency)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        );
+      })()}
 
       <Panel title="Нарахування комісії" bodyClass="p-0">
         {myEntries.length === 0 ? (
