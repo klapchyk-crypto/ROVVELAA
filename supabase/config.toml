@@ -1,0 +1,31 @@
+# ROVVELA NEXT — Supabase CLI configuration
+# Replace project_id or link your own Supabase project via:
+#   npx supabase link --project-ref <YOUR_PROJECT_REF>
+project_id = "rovela-next"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "https://rovvela-aistudio.netlify.app"
+additional_redirect_urls = [
+  "https://klapchyk-crypto.github.io/rovvela-aistudio/**",
+  "https://klapchyk-crypto.github.io/rovvela-aistudio/auth/callback",
+  "https://klapchyk-crypto.github.io/rovvela-aistudio/login",
+  "https://rovvela-aistudio.netlify.app/**",
+  "https://rovvela-aistudio.netlify.app/auth/callback",
+  "https://rovvela-aistudio.netlify.app/login",
+  "https://rovvela.com/**",
+  "https://rovvela.com/auth/callback",
+  "http://localhost:3000/**",
+]
+enable_signup = true
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
