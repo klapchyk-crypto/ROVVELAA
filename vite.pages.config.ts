@@ -17,6 +17,9 @@ function resolvePagesBasePath(): string {
   if (explicit) {
     return normalizeBasePath(explicit);
   }
+  if (process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true") {
+    return "/";
+  }
   const ghRepo = process.env["GITHUB_REPOSITORY"]?.trim();
   if (ghRepo && ghRepo.includes("/")) {
     const repoName = ghRepo.split("/")[1]?.trim() ?? "";
