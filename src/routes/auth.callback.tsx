@@ -23,7 +23,10 @@ export const Route = createFileRoute("/auth/callback")({
     return {
       meta: [
         { title: "Підтвердження входу — ROVVELA" },
-        { name: "description", content: "Завершення авторизації та підтвердження облікового запису ROVVELA." },
+        {
+          name: "description",
+          content: "Завершення авторизації та підтвердження облікового запису ROVVELA.",
+        },
         { name: "robots", content: "noindex" },
       ],
       links: [{ rel: "canonical", href: canonical }],
@@ -160,7 +163,8 @@ function AuthCallbackPage() {
               </span>
               <h1 className="mt-4 text-xl font-semibold">Не вдалося завершити вхід</h1>
               <p className="mt-2 text-sm text-muted-foreground">
-                {errorMessage || "Посилання недійсне або його термін дії минув. Спробуйте увійти повторно."}
+                {errorMessage ||
+                  "Посилання недійсне або його термін дії минув. Спробуйте увійти повторно."}
               </p>
               <div className="mt-5 flex flex-col gap-2">
                 <Button asChild className="w-full">

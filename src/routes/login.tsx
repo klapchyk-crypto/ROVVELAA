@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { buildCanonicalUrl } from "@/lib/site-config";
-import { LoginPage } from "@/modules/travel/pages/AccountPages";
+import { LoginPage } from "@/modules/travel/pages/LoginPage";
 
 export const Route = createFileRoute("/login")({
   head: () => {
@@ -8,9 +8,15 @@ export const Route = createFileRoute("/login")({
     return {
       meta: [
         { title: "Вхід — ROVVELA" },
-        { name: "description", content: "Авторизація через Google та перемикання ролей на платформі ROVVELA." },
+        {
+          name: "description",
+          content: "Авторизація через Google та перемикання ролей на платформі ROVVELA.",
+        },
         { property: "og:title", content: "Вхід — ROVVELA" },
-        { property: "og:description", content: "Авторизація через Google та перемикання ролей на платформі ROVVELA." },
+        {
+          property: "og:description",
+          content: "Авторизація через Google та перемикання ролей на платформі ROVVELA.",
+        },
         { property: "og:type", content: "website" },
         { property: "og:url", content: canonical },
         { name: "twitter:card", content: "summary" },

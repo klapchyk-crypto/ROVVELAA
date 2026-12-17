@@ -7,8 +7,7 @@ const LegalDocPage = lazyRoute(() => import("@/modules/shared/pages/LegalPages")
 export const Route = createFileRoute("/legal/$slug")({
   head: ({ params }) => {
     const canonical = buildCanonicalUrl(`/legal/${encodeURIComponent(params.slug)}`);
-    const description =
-      "Правила та політики платформи ROVVELA (Україна та відповідність GDPR).";
+    const description = "Правила та політики платформи ROVVELA (Україна та відповідність GDPR).";
     return {
       meta: [
         { title: "Юридичний документ — ROVVELA" },

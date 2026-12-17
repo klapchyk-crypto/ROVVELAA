@@ -1,30 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
-const TravelerLayout = lazyRoute(
-  () => import("@/modules/traveler/TravelerLayout"),
-  "TravelerLayout",
+const TravelerWorkspace = lazyRoute(
+  () => import("@/workspaces/traveler/TravelerWorkspace"),
+  "TravelerWorkspace",
 );
-const TravelerFavorites = lazyRoute(
-  () => import("@/modules/traveler/TravelerPages"),
-  "TravelerFavorites",
+const TravelerFavoritesPage = lazyRoute(
+  () => import("@/workspaces/traveler/TravelerHomeAndTrips"),
+  "TravelerFavoritesPage",
 );
 
 export const Route = createFileRoute("/favorites")({
   head: () => ({
-    meta: [
-      { title: "Обране — ROVVELA" },
-      { name: "description", content: "Збережені об'єкти розміщення на ROVVELA." },
-      { property: "og:title", content: "Обране — ROVVELA" },
-      { property: "og:description", content: "Збережені об'єкти розміщення на ROVVELA." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-      { name: "robots", content: "noindex" },
-    ],
+    meta: [{ title: "Обране — ROVVELA" }, { name: "robots", content: "noindex" }],
   }),
   component: () => (
-    <TravelerLayout>
-      <TravelerFavorites />
-    </TravelerLayout>
+    <TravelerWorkspace>
+      <TravelerFavoritesPage />
+    </TravelerWorkspace>
   ),
 });

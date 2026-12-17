@@ -8,9 +8,15 @@ export const Route = createFileRoute("/listing/$id")({
     return {
       meta: [
         { title: "Об'єкт розміщення — ROVVELA" },
-        { name: "description", content: "Фото, опис, зручності, умови проживання та бронювання об'єкта на ROVVELA." },
+        {
+          name: "description",
+          content: "Фото, опис, зручності, умови проживання та бронювання об'єкта на ROVVELA.",
+        },
         { property: "og:title", content: "Об'єкт розміщення — ROVVELA" },
-        { property: "og:description", content: "Фото, опис, зручності, умови проживання та бронювання об'єкта на ROVVELA." },
+        {
+          property: "og:description",
+          content: "Фото, опис, зручності, умови проживання та бронювання об'єкта на ROVVELA.",
+        },
         { property: "og:type", content: "website" },
         { property: "og:url", content: canonical },
         { name: "twitter:card", content: "summary" },

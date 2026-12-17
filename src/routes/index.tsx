@@ -12,9 +12,17 @@ export const Route = createFileRoute("/")({
     return {
       meta: [
         { title: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
-        { name: "description", content: "Шукайте квартири, будинки, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України." },
+        {
+          name: "description",
+          content:
+            "Шукайте квартири, будинки, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
+        },
         { property: "og:title", content: "ROVVELA — житло та відпочинок на карті України" },
-        { property: "og:description", content: "Квартири, котеджі, глемпінги, кемпінги й стоянки для автодомів в одному пошуку на карті." },
+        {
+          property: "og:description",
+          content:
+            "Квартири, котеджі, глемпінги, кемпінги й стоянки для автодомів в одному пошуку на карті.",
+        },
         { property: "og:type", content: "website" },
         { property: "og:url", content: canonical },
         { name: "twitter:card", content: "summary_large_image" },

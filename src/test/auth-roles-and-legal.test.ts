@@ -143,7 +143,7 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
 
     // LoginPage registration form exposes Traveler & Host options only (never Admin)
     const accountPagesSrc = readFileSync(
-      path.join(ROOT, "src/modules/travel/pages/AccountPages.tsx"),
+      path.join(ROOT, "src/modules/travel/pages/LoginPage.tsx"),
       "utf8",
     );
     expect(accountPagesSrc).toContain('setRegisterRole("traveler")');
@@ -324,14 +324,14 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     expect(adminRouteSrc).toContain("session.syncing && !session.accountRole");
 
     const accountPagesSrc = readFileSync(
-      path.join(ROOT, "src/modules/travel/pages/AccountPages.tsx"),
+      path.join(ROOT, "src/modules/travel/pages/LoginPage.tsx"),
       "utf8",
     );
     expect(accountPagesSrc).toContain('if (session.isAdmin)');
     expect(accountPagesSrc).toContain('navigate({ to: "/control", replace: true })');
 
     const dashboardShellSrc = readFileSync(
-      path.join(ROOT, "src/modules/shared/ui/dashboard-shell.tsx"),
+      path.join(ROOT, "src/workspaces/core/WorkspaceShell.tsx"),
       "utf8",
     );
     expect(dashboardShellSrc).toContain("canAutoEnterWorkspace");
@@ -407,7 +407,7 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
 
   it("8. Supports Google, Apple, and Facebook via Supabase Auth with fresh availability check and OAuth identity handling", async () => {
     const accountPagesSrc = readFileSync(
-      path.join(ROOT, "src/modules/travel/pages/AccountPages.tsx"),
+      path.join(ROOT, "src/modules/travel/pages/LoginPage.tsx"),
       "utf8",
     );
     expect(accountPagesSrc).toContain("Увійти через Google");

@@ -88,12 +88,20 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
-      { name: "description", content: "ROVVELA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України." },
+      {
+        name: "description",
+        content:
+          "ROVVELA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
+      },
       { name: "author", content: SITE_BRAND },
       { property: "og:site_name", content: SITE_BRAND },
       { property: "og:locale", content: "uk_UA" },
       { property: "og:title", content: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
-      { property: "og:description", content: "Туристична платформа ROVVELA: житло та місця на природі на інтерактивній карті України." },
+      {
+        property: "og:description",
+        content:
+          "Туристична платформа ROVVELA: житло та місця на природі на інтерактивній карті України.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

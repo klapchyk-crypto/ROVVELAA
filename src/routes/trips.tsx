@@ -1,30 +1,22 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
-const TravelerLayout = lazyRoute(
-  () => import("@/modules/traveler/TravelerLayout"),
-  "TravelerLayout",
+const TravelerWorkspace = lazyRoute(
+  () => import("@/workspaces/traveler/TravelerWorkspace"),
+  "TravelerWorkspace",
 );
-const TravelerBookings = lazyRoute(
-  () => import("@/modules/traveler/TravelerPages"),
-  "TravelerBookings",
+const TravelerTripsPage = lazyRoute(
+  () => import("@/workspaces/traveler/TravelerHomeAndTrips"),
+  "TravelerTripsPage",
 );
 
 export const Route = createFileRoute("/trips")({
   head: () => ({
-    meta: [
-      { title: "Мої бронювання — ROVVELA" },
-      { name: "description", content: "Список бронювань мандрівника на ROVVELA." },
-      { property: "og:title", content: "Мої бронювання — ROVVELA" },
-      { property: "og:description", content: "Список бронювань мандрівника на ROVVELA." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-      { name: "robots", content: "noindex" },
-    ],
+    meta: [{ title: "Мої поїздки — ROVVELA" }, { name: "robots", content: "noindex" }],
   }),
   component: () => (
-    <TravelerLayout>
-      <TravelerBookings />
-    </TravelerLayout>
+    <TravelerWorkspace>
+      <TravelerTripsPage />
+    </TravelerWorkspace>
   ),
 });
