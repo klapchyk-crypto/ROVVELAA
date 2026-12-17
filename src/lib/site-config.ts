@@ -53,9 +53,7 @@ export function getCanonicalOrigin(): string {
   if (viteOrigin) return viteOrigin;
 
   if (typeof process !== "undefined" && process.env) {
-    const serverOrigin = normalizeOrigin(
-      process.env["APP_URL"] || process.env["VITE_APP_URL"],
-    );
+    const serverOrigin = normalizeOrigin(process.env["APP_URL"] || process.env["VITE_APP_URL"]);
     if (serverOrigin) return serverOrigin;
   }
 
@@ -91,8 +89,8 @@ export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
     options?.isProd ??
     Boolean(
       typeof import.meta !== "undefined" &&
-        import.meta.env?.PROD &&
-        import.meta.env?.MODE !== "test",
+      import.meta.env?.PROD &&
+      import.meta.env?.MODE !== "test",
     );
 
   const browserOrigin = normalizeOrigin(
@@ -169,4 +167,88 @@ export function getAuthRedirectUrl(pathname = "/login"): string {
   const basePrefix = getAppBasePath();
   const normalizedPath = pathname.startsWith("/") ? pathname : `/${pathname}`;
   return `${resolveAuthOrigin()}${basePrefix}${normalizedPath}`;
+}
+
+/**
+ * Detects Supabase Auth / OAuth callback parameters in the URL query string or hash fragment.
+ */
+export function hasAuthCallbackParams(search: string, hash: string): boolean {
+  const cleanSearch = search.startsWith("?") ? search.slice(1) : search;
+  const cleanHash = hash.startsWith("#") ? hash.slice(1) : hash;
+  const searchParams = new URLSearchParams(cleanSearch);
+  const hashParams = new URLSearchParams(cleanHash);
+
+  if (
+    searchParams.has("code") ||
+    searchParams.has("token_hash") ||
+    hashParams.has("access_token") ||
+    hashParams.has("refresh_token")
+  ) {
+    return true;
+  }
+
+  const hasError = Boolean(searchParams.get("error") || hashParams.get("error"));
+  const hasErrorDetail = Boolean(
+    searchParams.get("error_description") ||
+    hashParams.get("error_description") ||
+    searchParams.get("error_code") ||
+    hashParams.get("error_code"),
+  );
+  return hasError && hasErrorDetail;
+}
+
+/**
+ * Normalizes an incoming browser URL before TanStack Router initializes:
+ * 1. Strips redundant trailing slashes on non-root SPA paths (e.g. /auth/callback/ -> /auth/callback).
+ * 2. Rescues legacy subpath auth callbacks (e.g. /rovvela-aistudio/auth/callback -> /auth/callback).
+ * 3. Routes any path carrying Supabase OAuth / email callback params (?code=, #access_token=, ?token_hash=)
+ *    directly to /auth/callback so authentication completes instead of landing on / or 404.
+ *
+ * Strictly enforces same-origin relative pathnames (rejects protocol-relative // and backslashes).
+ * Returns the normalized relative URL (`pathname + search + hash`) if rewriting is needed, or null.
+ */
+export function normalizeSpaInitialPath(
+  pathname: string,
+  search: string,
+  hash: string,
+  rawBase?: string,
+): string | null {
+  if (
+    !pathname ||
+    !pathname.startsWith("/") ||
+    pathname.startsWith("//") ||
+    pathname.includes("\\")
+  ) {
+    return null;
+  }
+
+  const basePrefix = getAppBasePath(rawBase);
+  const callbackPath = `${basePrefix}/auth/callback`;
+  const rootPath = basePrefix || "/";
+
+  let targetPath = pathname.replace(/\/{2,}/g, "/");
+  if (targetPath.length > 1 && targetPath !== `${basePrefix}/` && targetPath.endsWith("/")) {
+    targetPath = targetPath.replace(/\/+$/, "") || "/";
+  }
+
+  // Rescue /index.html landing to root path
+  if (targetPath === "/index.html" || (basePrefix && targetPath === `${basePrefix}/index.html`)) {
+    targetPath = rootPath;
+  }
+
+  // Rescue legacy subpath callbacks such as /rovvela-aistudio/auth/callback or /ROVVELAA/auth/callback
+  if (targetPath.endsWith("/auth/callback") && targetPath !== callbackPath) {
+    targetPath = callbackPath;
+  }
+
+  // Rescue OAuth / email callbacks that bounced to /, /login, or an unmatched path
+  if (hasAuthCallbackParams(search, hash) && targetPath !== callbackPath) {
+    targetPath = callbackPath;
+  }
+
+  if (targetPath === pathname) {
+    return null;
+  }
+
+  return `${targetPath}${search}${hash}`;
 }

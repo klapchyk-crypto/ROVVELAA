@@ -365,12 +365,12 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     expect(supabaseClientSrc).toContain('prompt: "select_account"');
     expect(supabaseClientSrc).toContain("completeAuthCallback");
 
-    // Dedicated /auth/callback route exists and routes admin -> /control, host -> /host, traveler -> /profile
+    // Dedicated /auth/callback route exists and routes admin -> /control, host -> /host, traveler -> /account
     const callbackRouteSrc = readFileSync(path.join(ROOT, "src/routes/auth.callback.tsx"), "utf8");
     expect(callbackRouteSrc).toContain('createFileRoute("/auth/callback")');
     expect(callbackRouteSrc).toContain('navigate({ to: "/control", replace: true })');
     expect(callbackRouteSrc).toContain('navigate({ to: "/host", replace: true })');
-    expect(callbackRouteSrc).toContain('navigate({ to: "/profile", replace: true })');
+    expect(callbackRouteSrc).toContain('navigate({ to: "/account", replace: true })');
 
     // Pending OAuth role storage only accepts 'host' (never 'admin')
     savePendingOAuthRole("host");

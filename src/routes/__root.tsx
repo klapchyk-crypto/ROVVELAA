@@ -13,13 +13,52 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
-import { getAppBasePath, resolvePublicAssetUrl, SITE_BRAND } from "@/lib/site-config";
+import {
+  getAppBasePath,
+  hasAuthCallbackParams,
+  normalizeSpaInitialPath,
+  resolvePublicAssetUrl,
+  SITE_BRAND,
+} from "@/lib/site-config";
 import { toast } from "sonner";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
+function isIncomingAuthCallbackLocation(): boolean {
+  if (typeof window === "undefined") return false;
+  const trimmedPath = window.location.pathname.replace(/\/+$/, "");
+  return (
+    trimmedPath.endsWith("/auth/callback") ||
+    hasAuthCallbackParams(window.location.search, window.location.hash)
+  );
+}
+
 function NotFoundComponent() {
+  const router = useRouter();
+  const isRescuingAuth = isIncomingAuthCallbackLocation();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!isIncomingAuthCallbackLocation()) return;
+    const target = `/auth/callback${window.location.search}${window.location.hash}`;
+    void router.navigate({ href: target, replace: true });
+  }, [router]);
+
+  if (isRescuingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <div className="max-w-md text-center">
+          <div className="mx-auto size-9 animate-spin rounded-full border-2 border-border border-t-primary" />
+          <h1 className="mt-5 text-xl font-semibold text-foreground">Завершуємо авторизацію…</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Перенаправляємо вас до вашого кабінету ROVVELA.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -31,6 +70,7 @@ function NotFoundComponent() {
         <div className="mt-6">
           <Link
             to="/"
+            search={{}}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             На головну
@@ -144,6 +184,7 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
   useEffect(() => {
     onSaveError(() =>
       toast.error("Не вдалося зберегти зміни в браузері", {
@@ -152,6 +193,23 @@ function RootComponent() {
     );
     return initSupabaseSync();
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!hasAuthCallbackParams(window.location.search, window.location.hash)) return;
+    const normalized = normalizeSpaInitialPath(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+    );
+    if (!normalized) return;
+    const basePrefix = getAppBasePath();
+    const relativeHref =
+      basePrefix && normalized.startsWith(basePrefix)
+        ? normalized.slice(basePrefix.length) || "/"
+        : normalized;
+    void router.navigate({ href: relativeHref, replace: true });
+  }, [router]);
 
   return (
     <QueryClientProvider client={queryClient}>

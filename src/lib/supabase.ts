@@ -1,5 +1,10 @@
-import { createClient, type Session, type SupabaseClient, type User as SupaUser } from "@supabase/supabase-js";
-import { getAuthRedirectUrl } from "./site-config";
+import {
+  createClient,
+  type Session,
+  type SupabaseClient,
+  type User as SupaUser,
+} from "@supabase/supabase-js";
+import { getAuthRedirectUrl, hasAuthCallbackParams } from "./site-config";
 
 export type SelfRegistrableRole = "traveler" | "host";
 
@@ -58,11 +63,7 @@ interface PublicRuntimeSupabaseConfig {
 }
 
 export type SupabaseKeyFormat =
-  | "publishable"
-  | "legacy_jwt"
-  | "other"
-  | "missing"
-  | "rejected_secret";
+  "publishable" | "legacy_jwt" | "other" | "missing" | "rejected_secret";
 
 export type SupabaseErrorCategory =
   | "not_configured"
@@ -259,8 +260,7 @@ interface ResolvedPublicSupabaseConfig {
 }
 
 function resolvePublicSupabaseConfig(): ResolvedPublicSupabaseConfig {
-  const winCfg =
-    typeof window !== "undefined" ? window.__ROVVELA_PUBLIC_CONFIG__ : undefined;
+  const winCfg = typeof window !== "undefined" ? window.__ROVVELA_PUBLIC_CONFIG__ : undefined;
   const runtimeRawUrl = runtimeSupabaseConfig?.supabaseUrl ?? winCfg?.supabaseUrl;
   const runtimeRawKey =
     runtimeSupabaseConfig?.supabasePublishableKey ?? winCfg?.supabasePublishableKey;
@@ -300,11 +300,7 @@ function resolvePublicSupabaseConfig(): ResolvedPublicSupabaseConfig {
 
 export async function ensurePublicSupabaseConfigLoaded(): Promise<boolean> {
   if (isSupabaseConfigured()) return true;
-  if (
-    typeof window === "undefined" ||
-    import.meta.env.MODE === "test" ||
-    IS_STATIC_SPA
-  ) {
+  if (typeof window === "undefined" || import.meta.env.MODE === "test" || IS_STATIC_SPA) {
     return false;
   }
   if (!runtimeFetchPromise) {
@@ -606,7 +602,10 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthCheckResult> 
     };
   }
 
-  const probeEndpoint = async (endpointUrl: string, label: string): Promise<SupabaseEndpointProbe> => {
+  const probeEndpoint = async (
+    endpointUrl: string,
+    label: string,
+  ): Promise<SupabaseEndpointProbe> => {
     try {
       const res = await fetchWithTimeout(
         endpointUrl,
@@ -706,7 +705,7 @@ export function toAuthUser(user: SupaUser | null | undefined): SupabaseAuthUser 
     (typeof meta["full_name"] === "string" && meta["full_name"].trim()) ||
     (typeof meta["name"] === "string" && meta["name"].trim()) ||
     combinedName ||
-    (user.email ? user.email.split("@")[0] ?? null : null);
+    (user.email ? (user.email.split("@")[0] ?? null) : null);
   const photoURL =
     (typeof meta["avatar_url"] === "string" && meta["avatar_url"].trim()) ||
     (typeof meta["picture"] === "string" && meta["picture"].trim()) ||
@@ -715,11 +714,10 @@ export function toAuthUser(user: SupaUser | null | undefined): SupabaseAuthUser 
   const requestedRole: SelfRegistrableRole =
     meta["requested_role"] === "host" ? "host" : "traveler";
 
-  const primaryProvider = typeof appMeta["provider"] === "string" ? appMeta["provider"].toLowerCase() : "";
+  const primaryProvider =
+    typeof appMeta["provider"] === "string" ? appMeta["provider"].toLowerCase() : "";
   const isOAuthProvider =
-    primaryProvider === "google" ||
-    primaryProvider === "apple" ||
-    primaryProvider === "facebook";
+    primaryProvider === "google" || primaryProvider === "apple" || primaryProvider === "facebook";
 
   return {
     uid: user.id,
@@ -780,7 +778,10 @@ export function formatAuthError(err: unknown): string {
   if (lower.includes("invalid_client") || lower.includes("unauthorized_client")) {
     return "Помилка OAuth Client ID або Client Secret у налаштуваннях Supabase Authentication.";
   }
-  if (lower.includes("identity_already_exists") || lower.includes("account_exists_with_different_credential")) {
+  if (
+    lower.includes("identity_already_exists") ||
+    lower.includes("account_exists_with_different_credential")
+  ) {
     return "Обліковий запис із цією поштою вже існує. Увійдіть попереднім способом.";
   }
   if (lower.includes("access_denied") || lower.includes("cancel")) {
@@ -917,14 +918,47 @@ export interface AuthCallbackResult {
   errorMessage: string | null;
 }
 
-/**
- * Completes an incoming Supabase Auth redirect on /auth/callback (or /login):
- * - OAuth PKCE (?code=...)
- * - Email confirmation / password recovery token_hash (?token_hash=...&type=...)
- * - Implicit hash tokens (#access_token=...)
- * - Error reporting (?error=... / #error=...)
- */
-export async function completeAuthCallback(): Promise<AuthCallbackResult> {
+let inFlightAuthCallback: Promise<AuthCallbackResult> | null = null;
+let lastAuthCallbackResult: { href: string; at: number; result: AuthCallbackResult } | null = null;
+const AUTH_CALLBACK_CACHE_TTL_MS = 5_000;
+
+export function resetAuthCallbackCacheForTests(): void {
+  inFlightAuthCallback = null;
+  lastAuthCallbackResult = null;
+}
+
+async function waitForConcurrentSession(
+  client: SupabaseClient,
+  timeoutMs = 350,
+): Promise<SupabaseAuthUser | null> {
+  const current = await client.auth.getSession();
+  if (current.data.session?.user) {
+    return toAuthUser(current.data.session.user);
+  }
+  return new Promise<SupabaseAuthUser | null>((resolve) => {
+    let settled = false;
+    const finish = (user: SupabaseAuthUser | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sub.subscription.unsubscribe();
+      resolve(user);
+    };
+    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        finish(toAuthUser(session.user));
+      }
+    });
+    const timer = setTimeout(() => {
+      void client.auth
+        .getSession()
+        .then(({ data }) => finish(toAuthUser(data.session?.user)))
+        .catch(() => finish(null));
+    }, timeoutMs);
+  });
+}
+
+async function runCompleteAuthCallback(): Promise<AuthCallbackResult> {
   if (typeof window === "undefined") {
     return { ok: false, user: null, isRecovery: false, errorMessage: null };
   }
@@ -969,6 +1003,7 @@ export async function completeAuthCallback(): Promise<AuthCallbackResult> {
   const stripAuthParamsFromUrl = () => {
     const clean = new URLSearchParams(window.location.search);
     clean.delete("code");
+    clean.delete("state");
     clean.delete("token_hash");
     clean.delete("type");
     clean.delete("error");
@@ -1034,13 +1069,25 @@ export async function completeAuthCallback(): Promise<AuthCallbackResult> {
           errorMessage: null,
         };
       }
-      // Re-check session once in case Supabase client completed the same PKCE exchange concurrently
-      const retry = await client.auth.getSession();
-      if (retry.data.session?.user) {
+      // Wait briefly in case Supabase client's detectSessionInUrl completed the same PKCE exchange concurrently
+      const concurrentUser = await waitForConcurrentSession(client);
+      if (concurrentUser) {
         stripAuthParamsFromUrl();
         return {
           ok: true,
-          user: toAuthUser(retry.data.session.user),
+          user: concurrentUser,
+          isRecovery,
+          errorMessage: null,
+        };
+      }
+      const { data: fallbackUserRes } = await client.auth
+        .getUser()
+        .catch(() => ({ data: { user: null } }));
+      if (fallbackUserRes.user) {
+        stripAuthParamsFromUrl();
+        return {
+          ok: true,
+          user: toAuthUser(fallbackUserRes.user),
           isRecovery,
           errorMessage: null,
         };
@@ -1104,6 +1151,51 @@ export async function completeAuthCallback(): Promise<AuthCallbackResult> {
       errorMessage: formatAuthError(err),
     };
   }
+}
+
+/**
+ * Completes an incoming Supabase Auth redirect on /auth/callback (or /login):
+ * - OAuth PKCE (?code=...)
+ * - Email confirmation / password recovery token_hash (?token_hash=...&type=...)
+ * - Implicit hash tokens (#access_token=...)
+ * - Error reporting (?error=... / #error=...)
+ *
+ * Deduplicates concurrent calls (e.g. React StrictMode double-mount) so single-use PKCE
+ * codes are never exchanged twice.
+ */
+export async function completeAuthCallback(): Promise<AuthCallbackResult> {
+  if (typeof window === "undefined") {
+    return { ok: false, user: null, isRecovery: false, errorMessage: null };
+  }
+
+  if (inFlightAuthCallback) {
+    return inFlightAuthCallback;
+  }
+
+  const currentHref = window.location.href;
+  const hasParams = hasAuthCallbackParams(window.location.search, window.location.hash);
+  if (
+    lastAuthCallbackResult &&
+    Date.now() - lastAuthCallbackResult.at < AUTH_CALLBACK_CACHE_TTL_MS &&
+    (lastAuthCallbackResult.href === currentHref ||
+      (lastAuthCallbackResult.result.ok && !hasParams))
+  ) {
+    return lastAuthCallbackResult.result;
+  }
+
+  const promise = runCompleteAuthCallback()
+    .then((result) => {
+      lastAuthCallbackResult = { href: currentHref, at: Date.now(), result };
+      return result;
+    })
+    .finally(() => {
+      if (inFlightAuthCallback === promise) {
+        inFlightAuthCallback = null;
+      }
+    });
+
+  inFlightAuthCallback = promise;
+  return promise;
 }
 
 function buildProviderNotEnabledMessage(provider: OAuthProviderId): string {

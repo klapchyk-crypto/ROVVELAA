@@ -3,7 +3,19 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 
 import "./styles.css";
+import { normalizeSpaInitialPath } from "./lib/site-config";
 import { getRouter } from "./router";
+
+if (typeof window !== "undefined") {
+  const normalizedUrl = normalizeSpaInitialPath(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash,
+  );
+  if (normalizedUrl) {
+    window.history.replaceState(null, "", normalizedUrl);
+  }
+}
 
 const router = getRouter();
 

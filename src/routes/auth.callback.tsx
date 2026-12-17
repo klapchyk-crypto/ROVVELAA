@@ -110,7 +110,7 @@ function AuthCallbackPage() {
       }
 
       setRole("traveler");
-      void navigate({ to: "/profile", replace: true });
+      void navigate({ to: "/account", replace: true });
     };
 
     void run();
@@ -150,7 +150,9 @@ function AuthCallbackPage() {
                   </Link>
                 </Button>
                 <Button variant="outline" asChild className="w-full">
-                  <Link to="/">На головну</Link>
+                  <Link to="/" search={{}}>
+                    На головну
+                  </Link>
                 </Button>
               </div>
             </>
@@ -173,7 +175,9 @@ function AuthCallbackPage() {
                   </Link>
                 </Button>
                 <Button variant="outline" asChild className="w-full">
-                  <Link to="/">На головну</Link>
+                  <Link to="/" search={{}}>
+                    На головну
+                  </Link>
                 </Button>
               </div>
             </>

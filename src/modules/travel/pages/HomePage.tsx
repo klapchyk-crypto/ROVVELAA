@@ -145,7 +145,10 @@ function SelectedCard({
 
   const placement = useMemo(() => {
     const pinX = pinPosition && pinPosition.id === listing.id ? pinPosition.x : viewportWidth / 2;
-    const pinY = pinPosition && pinPosition.id === listing.id ? pinPosition.y : viewportHeight - safeInsets.bottom;
+    const pinY =
+      pinPosition && pinPosition.id === listing.id
+        ? pinPosition.y
+        : viewportHeight - safeInsets.bottom;
     return computePopupPlacement({
       pinX,
       pinY,
@@ -277,7 +280,10 @@ function SelectedCard({
           >
             <X className="size-3.5" />
           </button>
-          <FavButton id={listing.id} className="size-7 border border-foreground/10 bg-card/90 shadow-xs" />
+          <FavButton
+            id={listing.id}
+            className="size-7 border border-foreground/10 bg-card/90 shadow-xs"
+          />
         </div>
       </div>
     </div>
@@ -315,17 +321,17 @@ export function HomePage() {
     (search.max ? 1 : 0) + selectedAmenities.length + selectedFeatures.length;
   const hasActiveSearchOrFilters = Boolean(
     search.cat ||
-      search.q?.trim() ||
-      search.geo ||
-      search.max ||
-      (search.guests && search.guests > 1) ||
-      (search.adults && search.adults > 1) ||
-      (search.children && search.children > 0) ||
-      (search.infants && search.infants > 0) ||
-      search.from ||
-      search.to ||
-      selectedAmenities.length > 0 ||
-      selectedFeatures.length > 0,
+    search.q?.trim() ||
+    search.geo ||
+    search.max ||
+    (search.guests && search.guests > 1) ||
+    (search.adults && search.adults > 1) ||
+    (search.children && search.children > 0) ||
+    (search.infants && search.infants > 0) ||
+    search.from ||
+    search.to ||
+    selectedAmenities.length > 0 ||
+    selectedFeatures.length > 0,
   );
 
   const handleSelectedPinPosition = useCallback((next: SelectedPinScreenPosition | null) => {
@@ -579,7 +585,14 @@ export function HomePage() {
     locks,
   ]);
 
-  const isInitialLoading = catalogSync.status === "loading" && catalogSync.lastLoadedAt === null;
+  const isWaitingForInitialSupabaseLoad =
+    isSupabaseConfigured() &&
+    import.meta.env.MODE !== "test" &&
+    catalogSync.lastLoadedAt === null &&
+    catalogSync.status !== "error";
+  const isInitialLoading =
+    (catalogSync.status === "loading" && catalogSync.lastLoadedAt === null) ||
+    isWaitingForInitialSupabaseLoad;
   const isBlockingError =
     catalogSync.status === "error" &&
     (catalogSync.lastLoadedAt === null || visibleCatalogListings.length === 0);
@@ -965,11 +978,13 @@ export function HomePage() {
               }
               action={
                 <div className="flex flex-wrap justify-center gap-2">
-                  {activeLocation && activeLocation.kind === "settlement" && activeRadiusKm < 50 && (
-                    <Button variant="default" onClick={() => setSearch({ radius: 50 })}>
-                      Розширити до 50 км
-                    </Button>
-                  )}
+                  {activeLocation &&
+                    activeLocation.kind === "settlement" &&
+                    activeRadiusKm < 50 && (
+                      <Button variant="default" onClick={() => setSearch({ radius: 50 })}>
+                        Розширити до 50 км
+                      </Button>
+                    )}
                   {nearbySettlements.slice(0, 3).map(({ settlement, distanceKm }) => (
                     <Button
                       key={settlement.code}
@@ -1065,6 +1080,7 @@ export function HomePage() {
       {!isList &&
         !isInitialLoading &&
         !isBlockingError &&
+        !(catalogSync.refreshing && visibleCatalogListings.length === 0) &&
         displayedListings.length === 0 &&
         hasActiveSearchOrFilters && (
           <div

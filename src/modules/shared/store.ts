@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
+  getCurrentAuthUser,
   isSupabaseConfigured,
   logOut,
   registerWithEmail,
@@ -161,6 +162,7 @@ let lastAuthSyncKey: string | null = null;
 let syncInitialized = false;
 let activeAuthUser: SupabaseAuthUser | null = null;
 let refreshSeq = 0;
+let activeRefreshPromise: Promise<void> | null = null;
 
 const listeners = new Set<() => void>();
 const authListeners = new Set<() => void>();
@@ -497,12 +499,22 @@ export async function refreshFromSupabase() {
     error: catalogSyncState.lastLoadedAt === null ? null : catalogSyncState.error,
     lastLoadedAt: catalogSyncState.lastLoadedAt,
   });
-  try {
-    if (userSnapshot) {
-      const loadedData = await loadAuthenticatedUserData(userSnapshot);
-      if (seq !== refreshSeq) return;
-      bookingLocks = loadedData.bookingLocks;
-      emitLocks();
+
+  const run = (async () => {
+    const awaitSuperseded = async (): Promise<boolean> => {
+      if (seq === refreshSeq) return false;
+      if (activeRefreshPromise && activeRefreshPromise !== run) {
+        await activeRefreshPromise;
+      }
+      return true;
+    };
+
+    try {
+      if (userSnapshot) {
+        const loadedData = await loadAuthenticatedUserData(userSnapshot);
+        if (await awaitSuperseded()) return;
+        bookingLocks = loadedData.bookingLocks;
+        emitLocks();
 
       const fallback = getSeed();
       const prevUid = authSession.uid;
@@ -626,7 +638,7 @@ export async function refreshFromSupabase() {
       }
     } else {
       const pub = await loadPublicCatalog();
-      if (seq !== refreshSeq) return;
+      if (await awaitSuperseded()) return;
       bookingLocks = pub.bookingLocks;
       emitLocks();
 
@@ -687,7 +699,7 @@ export async function refreshFromSupabase() {
       });
     }
   } catch (err) {
-    if (seq !== refreshSeq) return;
+    if (await awaitSuperseded()) return;
     console.error("Failed to sync Supabase:", err);
     const message =
       err instanceof Error && err.message.trim()
@@ -701,6 +713,16 @@ export async function refreshFromSupabase() {
       error: message,
       lastLoadedAt: catalogSyncState.lastLoadedAt,
     });
+  }
+  })();
+
+  activeRefreshPromise = run;
+  try {
+    await run;
+  } finally {
+    if (activeRefreshPromise === run) {
+      activeRefreshPromise = null;
+    }
   }
 }
 
@@ -738,7 +760,10 @@ export function initSupabaseSync(): () => void {
       : "anon";
     const isRoutineDuplicate =
       lastAuthSyncKey === authKey &&
-      (event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED");
+      (event === "INITIAL_SESSION" ||
+        event === "TOKEN_REFRESHED" ||
+        (event === "SIGNED_IN" &&
+          Boolean(user && authSession.uid === user.uid && !authSession.syncing)));
     if (isRoutineDuplicate) {
       return;
     }
@@ -759,12 +784,11 @@ export function initSupabaseSync(): () => void {
 export async function syncAuthCallbackSession(
   user: SupabaseAuthUser | null,
 ): Promise<AuthSession> {
-  if (user) {
-    activeAuthUser = user;
-  } else {
-    const refreshed = await reloadCurrentUser();
-    activeAuthUser = refreshed;
-  }
+  const resolvedUser = user ?? (await getCurrentAuthUser()) ?? (await reloadCurrentUser());
+  activeAuthUser = resolvedUser;
+  lastAuthSyncKey = resolvedUser
+    ? `${resolvedUser.uid}:${resolvedUser.emailVerified ? "1" : "0"}:${resolvedUser.email ?? ""}`
+    : "anon";
   await refreshFromSupabase();
   return authSession;
 }

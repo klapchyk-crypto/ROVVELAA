@@ -34,6 +34,7 @@ export function TravelNavLinks() {
         <Link
           key={to}
           to={to}
+          {...(to === "/" ? { search: {} } : {})}
           activeOptions={{ exact: true }}
           className="flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:font-medium data-[status=active]:text-foreground sm:px-3"
         >
@@ -131,7 +132,10 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
       </main>
       <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t px-3 pb-8 pt-5 text-xs text-muted-foreground sm:px-5">
         <span>© {new Date().getFullYear()} ROVVELA NEXT · Україна</span>
-        <nav aria-label="Юридичні документи" className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <nav
+          aria-label="Юридичні документи"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
+        >
           <Link to="/legal/$slug" params={{ slug: "terms" }} className="hover:text-foreground">
             Угода користувача
           </Link>

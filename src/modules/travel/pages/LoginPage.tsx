@@ -12,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { hasAuthCallbackParams } from "@/lib/site-config";
 import {
   consumeUrlAuthFeedback,
   fetchAuthProviderAvailability,
@@ -141,6 +142,14 @@ export function LoginPage() {
   const visibleCards = ROLE_CARDS.filter((c) => (c.role === "admin" ? session.isAdmin : true));
 
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      hasAuthCallbackParams(window.location.search, window.location.hash)
+    ) {
+      const target = `/auth/callback${window.location.search}${window.location.hash}`;
+      void navigate({ href: target, replace: true });
+      return;
+    }
     const feedback = consumeUrlAuthFeedback();
     if (feedback.errorMessage) {
       toast.error(feedback.errorMessage);
@@ -156,7 +165,7 @@ export function LoginPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     if (!session.authReady || !session.uid || !session.emailVerified || session.passwordRecovery) {

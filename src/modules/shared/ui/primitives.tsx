@@ -15,7 +15,12 @@ export function Logo({
   to?: "/" | "/account" | "/host" | "/control";
 }) {
   return (
-    <Link to={to} className="flex items-center gap-2.5" aria-label="ROVVELA">
+    <Link
+      to={to}
+      {...(to === "/" ? { search: {} } : {})}
+      className="flex items-center gap-2.5"
+      aria-label="ROVVELA"
+    >
       <span className="grid size-8 shrink-0 place-items-center rounded-md bg-forest-deep">
         <svg viewBox="0 0 64 64" className="size-5.5" aria-hidden>
           <path

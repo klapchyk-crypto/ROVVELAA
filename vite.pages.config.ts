@@ -77,8 +77,11 @@ function githubPagesSpaPlugin(basePath: string, outDir: string): Plugin {
     name: "rovvela-github-pages-spa",
     closeBundle() {
       const absOutDir = path.resolve(process.cwd(), outDir);
-      writeFileSync(path.join(absOutDir, ".nojekyll"), "", "utf8");
-      writeFileSync(path.join(absOutDir, "404.html"), buildSpa404Html(basePath), "utf8");
+      const isVercel = process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true";
+      if (!isVercel) {
+        writeFileSync(path.join(absOutDir, ".nojekyll"), "", "utf8");
+        writeFileSync(path.join(absOutDir, "404.html"), buildSpa404Html(basePath), "utf8");
+      }
     },
   };
 }
