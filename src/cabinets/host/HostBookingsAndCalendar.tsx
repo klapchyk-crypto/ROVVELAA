@@ -125,7 +125,7 @@ export function HostBookingsPage({ initialTab = "all" }: { initialTab?: BookingT
       const res = submitStayConfirmation(bookingId, "host", outcome);
       toast.success(
         res.commissionAccrued
-          ? "Обидві сторони підтвердили проживання. Комісію 10% нараховано."
+          ? `Обидві сторони підтвердили проживання. Комісію ${app.settings.commissionPct}% нараховано.`
           : outcome === "no_show"
             ? "Зафіксовано незаїзд гостя"
             : "Ваше підтвердження збережено. Очікується підтвердження гостя.",

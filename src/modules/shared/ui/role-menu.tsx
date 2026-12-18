@@ -77,7 +77,15 @@ export function RoleMenu({
   const user = currentUser(app);
   const [busy, setBusy] = useState(false);
 
-  const visibleRoles = ROLES.filter((r) => (r.role === "admin" ? session.isAdmin : true));
+  const primaryRole: Role = session.isAdmin
+    ? "admin"
+    : session.accountRole === "host"
+      ? "host"
+      : "traveler";
+
+  const visibleRoles = ROLES.filter((r) => (r.role === "admin" ? session.isAdmin : true)).sort(
+    (a, b) => (a.role === primaryRole ? -1 : b.role === primaryRole ? 1 : 0),
+  );
 
   const handleGoogleSignIn = async () => {
     setBusy(true);
@@ -92,6 +100,7 @@ export function RoleMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        data-testid="profile-menu-trigger"
         aria-label="Профіль і ролі"
         className={cn(
           "glass-soft flex h-9 items-center gap-2 rounded-full pl-1 pr-2.5 text-sm font-medium text-neutral-900 outline-hidden transition-all hover:bg-white/75",
@@ -102,7 +111,7 @@ export function RoleMenu({
           <Avatar name={user.name} className="size-7" />
         ) : (
           <span className="grid size-7 place-items-center rounded-full bg-[#0F4C45]/12 text-[#0F4C45]">
-            <Compass className="size-4" />
+            <UserRound className="size-4" />
           </span>
         )}
         {!compact && (
@@ -110,7 +119,10 @@ export function RoleMenu({
         )}
         <ChevronDown className="size-3.5 text-neutral-600" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="glass-sheet w-72 rounded-2xl border-white/75 p-1.5">
+      <DropdownMenuContent
+        align="end"
+        className="glass-sheet z-[70] w-72 rounded-2xl border-white/75 p-1.5"
+      >
         <DropdownMenuLabel className="font-normal">
           <div className="truncate text-sm font-semibold text-neutral-950">
             {user ? user.name : "Гість ROVVELA"}
@@ -131,7 +143,7 @@ export function RoleMenu({
               className="min-h-[44px] rounded-xl"
               onSelect={() => void navigate({ to: "/login" })}
             >
-              <Compass className="size-4 text-[#0F4C45]" />
+              <UserRound className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
                 Вхід або реєстрація
                 <span className="block text-[11px] text-neutral-600">
@@ -202,6 +214,18 @@ export function RoleMenu({
             ))}
 
             <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
+              onSelect={() => void navigate({ to: "/account/profile" })}
+            >
+              <UserRound className="size-4 text-[#0F4C45]" />
+              <span className="flex-1">
+                Мій профіль
+                <span className="block text-[11px] text-neutral-600">
+                  Особисті дані та налаштування акаунта
+                </span>
+              </span>
+            </DropdownMenuItem>
             <DropdownMenuItem
               className="min-h-[44px] rounded-xl"
               onSelect={() => void navigate({ to: "/", search: {} })}

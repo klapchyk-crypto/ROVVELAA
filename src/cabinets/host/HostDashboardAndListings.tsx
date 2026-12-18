@@ -103,7 +103,7 @@ export function HostHomePage() {
     <div className="space-y-6">
       <CabinetHeader
         title={`Вітаємо, ${me?.name ?? session.displayName ?? "Власнику"}`}
-        subtitle="Операційний огляд ваших об'єктів, заїздів гостей, підтверджень проживання та комісії ROVVELA 10%."
+        subtitle={`Операційний огляд ваших об'єктів, заїздів гостей, підтверджень проживання та комісії ROVVELA ${app.settings.commissionPct}%.`}
         actions={
           <Button className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]" onClick={handleAdd}>
             <Plus className="size-4" /> Додати об'єкт
@@ -146,7 +146,7 @@ export function HostHomePage() {
             note:
               commSummary.overdueCount > 0
                 ? `Прострочено: ${commSummary.overdueCount}`
-                : "10% після підтвердженого проживання",
+                : `${app.settings.commissionPct}% після підтвердженого проживання`,
             tone: commSummary.overdueDebt > 0 ? "danger" : commSummary.currentDebt > 0 ? "warning" : "default",
           },
         ]}
@@ -179,7 +179,7 @@ export function HostHomePage() {
           to="/host/commissions"
           className="glass-card flex min-h-[64px] items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
         >
-          <span>Фінанси 10%</span>
+          <span>Фінанси {app.settings.commissionPct}%</span>
           <ArrowRight className="size-4 text-[#0F4C45]" />
         </Link>
       </div>
@@ -355,7 +355,7 @@ export function HostHomePage() {
               <li className="flex gap-2">
                 <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-[#0F4C45]" />
                 <span>
-                  Комісія 10% нараховується лише після двостороннього підтвердження фактичного
+                  Комісія {app.settings.commissionPct}% нараховується лише після двостороннього підтвердження фактичного
                   проживання та оплати.
                 </span>
               </li>

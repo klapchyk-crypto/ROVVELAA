@@ -14,9 +14,8 @@ import {
   ScrollText,
   Settings,
   ShieldAlert,
-  UserCheck,
+  UserRound,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
@@ -42,7 +41,11 @@ interface AdminNavItem {
 }
 
 function isRouteActive(pathname: string, item: AdminNavItem): boolean {
-  if (item.exact) return pathname === item.to || pathname === `${item.to}/`;
+  if (item.exact) {
+    if (pathname === item.to || pathname === `${item.to}/`) return true;
+    if (item.aliases?.some((a) => pathname === a || pathname === `${a}/`)) return true;
+    return false;
+  }
   if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return true;
   if (item.aliases?.some((a) => pathname === a || pathname.startsWith(`${a}/`))) return true;
   return false;
@@ -75,11 +78,22 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     return { moderationCount, disputesCount, overdueComm, unreadNotifs };
   }, [app.listings, app.bookings, app.tickets, app.reviews, app.commissionEntries, app.notifications]);
 
+  // Clean, non-duplicative admin navigation (10 distinct sections; legacy URLs remain active via aliases)
   const navItems: AdminNavItem[] = [
-    { to: "/control", label: "Аналітика", icon: BarChart3, exact: true, aliases: ["/control/analytics"] },
-    { to: "/control/users", label: "Користувачі", icon: Users },
+    {
+      to: "/control",
+      label: "Аналітика",
+      icon: BarChart3,
+      exact: true,
+      aliases: ["/control/analytics"],
+    },
+    {
+      to: "/control/users",
+      label: "Користувачі",
+      icon: Users,
+      aliases: ["/control/travelers"],
+    },
     { to: "/control/hosts", label: "Власники", icon: Home },
-    { to: "/control/travelers", label: "Мандрівники", icon: UserCheck },
     { to: "/control/listings", label: "Об'єкти", icon: Building2 },
     {
       to: "/control/moderation",
@@ -88,16 +102,16 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       badge: badges.moderationCount || undefined,
     },
     { to: "/control/bookings", label: "Бронювання", icon: CalendarCheck },
-    { to: "/control/payments", label: "Фінанси", icon: Wallet, aliases: ["/control/payouts"] },
     {
       to: "/control/commissions",
-      label: "Комісії",
+      label: "Фінанси та комісії",
       icon: Percent,
+      aliases: ["/control/payments", "/control/payouts"],
       badge: badges.overdueComm || undefined,
     },
     {
       to: "/control/complaints",
-      label: "Спори",
+      label: "Спори та підтримка",
       icon: ShieldAlert,
       aliases: ["/control/support", "/control/reviews"],
       badge: badges.disputesCount || undefined,
@@ -173,16 +187,32 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       </nav>
 
       <div className="space-y-2 border-t border-white/10 p-4">
-        <div className="flex items-center gap-2.5 px-1 pb-1">
-          <UserAvatar name={me?.name ?? session.displayName ?? "Адмін"} avatarUrl={me?.avatarUrl} size="sm" />
+        <Link
+          to="/account/profile"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/8"
+          title="Відкрити особистий профіль адміністратора"
+        >
+          <UserAvatar
+            name={me?.name ?? session.displayName ?? "Адмін"}
+            avatarUrl={me?.avatarUrl}
+            size="sm"
+          />
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-white">
               {me?.name ?? session.displayName ?? "Адміністратор"}
             </p>
             <p className="truncate text-[11px] text-slate-400">{me?.email ?? session.email}</p>
           </div>
-        </div>
+        </Link>
         <div className="grid gap-1 text-xs">
+          <Link
+            to="/account/profile"
+            onClick={() => setDrawerOpen(false)}
+            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+          >
+            <UserRound className="size-3.5" /> Мій профіль
+          </Link>
           <Link
             to="/host"
             onClick={() => {
@@ -228,8 +258,30 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     { to: "/control", label: "Огляд", icon: BarChart3, exact: true, aliases: ["/control/analytics"] },
     { to: "/control/listings", label: "Об'єкти", icon: Building2, aliases: ["/control/moderation"] },
     { to: "/control/bookings", label: "Броні", icon: CalendarCheck },
-    { to: "/control/commissions", label: "Комісії", icon: Percent, aliases: ["/control/payments", "/control/payouts"] },
-    { to: "/control/settings", label: "Система", icon: Settings, aliases: ["/control/users", "/control/hosts", "/control/complaints", "/control/audit"] },
+    {
+      to: "/control/commissions",
+      label: "Комісії",
+      icon: Percent,
+      aliases: ["/control/payments", "/control/payouts"],
+    },
+    {
+      to: "/control/settings",
+      label: "Система",
+      icon: Settings,
+      aliases: [
+        "/control/users",
+        "/control/hosts",
+        "/control/travelers",
+        "/control/complaints",
+        "/control/support",
+        "/control/reviews",
+        "/control/audit",
+        "/control/notifications",
+        "/control/categories",
+        "/control/regions",
+        "/control/legal",
+      ],
+    },
   ];
 
   return (
@@ -289,6 +341,14 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
                 className="hidden rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:inline-flex"
               >
                 Комісія {app.settings.commissionPct}%
+              </Link>
+              <Link
+                to="/account/profile"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
+                title="Особистий профіль адміністратора"
+              >
+                <UserRound className="size-3.5" />
+                <span className="hidden md:inline">Профіль</span>
               </Link>
             </div>
           </header>

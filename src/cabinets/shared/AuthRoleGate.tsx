@@ -213,7 +213,8 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-neutral-600">
               Публікуйте житло по всій Україні, керуйте календарем доступності, приймайте прямі
-              оплати від гостей та відстежуйте комісію ROVVELA 10% за фактично завершені проживання.
+              оплати від гостей та відстежуйте комісію ROVVELA {app.settings.commissionPct}% за
+              фактично завершені проживання.
             </p>
             <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-white/60 p-4 text-xs leading-relaxed text-neutral-700">
               <input
@@ -231,8 +232,8 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
                 >
                   Умови співпраці власника з ROVVELA (v{hostAgreementVersion})
                 </Link>
-                , правила прямих розрахунків із гостями та порядок сплати комісії 10% після
-                двостороннього підтвердження проживання.
+                , правила прямих розрахунків із гостями та порядок сплати комісії{" "}
+                {app.settings.commissionPct}% після двостороннього підтвердження проживання.
               </span>
             </label>
             <div className="mt-6 flex flex-wrap gap-2.5">

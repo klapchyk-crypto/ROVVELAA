@@ -7,17 +7,18 @@ import { fmtDateTime } from "@/modules/shared/format";
 import {
   currentUser,
   markAppNotificationsRead,
+  setRole,
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import type { Role } from "@/modules/shared/types";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
-const LINKS = [
+const BASE_LINKS = [
   { to: "/", label: "Карта", icon: MapIcon },
   { to: "/account/favorites", label: "Обране", icon: Heart },
   { to: "/account/bookings", label: "Бронювання", icon: CalendarCheck },
-  { to: "/account/profile", label: "Профіль", icon: User },
 ] as const;
 
 function emailBadge(status: string) {
@@ -26,9 +27,25 @@ function emailBadge(status: string) {
 }
 
 export function TravelNavLinks() {
+  const session = useAuthSession();
+
+  const profileTarget: {
+    to: "/login" | "/control" | "/host" | "/account";
+    label: string;
+    role: Role | null;
+  } = !session.uid
+    ? { to: "/login", label: "Увійти", role: null }
+    : !session.emailVerified
+      ? { to: "/login", label: "Профіль", role: null }
+      : session.isAdmin
+        ? { to: "/control", label: "Кабінет", role: "admin" }
+        : session.accountRole === "host"
+          ? { to: "/host", label: "Кабінет", role: "host" }
+          : { to: "/account", label: "Профіль", role: "traveler" };
+
   return (
     <>
-      {LINKS.map(({ to, label, icon: Icon }) => (
+      {BASE_LINKS.map(({ to, label, icon: Icon }) => (
         <Link
           key={to}
           to={to}
@@ -41,6 +58,18 @@ export function TravelNavLinks() {
           <span className="sr-only md:hidden">{label}</span>
         </Link>
       ))}
+      <Link
+        to={profileTarget.to}
+        data-testid="travel-nav-profile-link"
+        onClick={() => {
+          if (profileTarget.role) setRole(profileTarget.role);
+        }}
+        className="flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:font-medium data-[status=active]:text-foreground sm:px-3"
+      >
+        <User className="size-4" />
+        <span className="hidden md:inline">{profileTarget.label}</span>
+        <span className="sr-only md:hidden">{profileTarget.label}</span>
+      </Link>
     </>
   );
 }

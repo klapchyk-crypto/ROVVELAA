@@ -42,6 +42,14 @@ const LEGACY_PATH_REDIRECTS: Record<string, string> = {
   "/notifications": "/account/notifications",
   "/settings": "/account/profile",
   "/support": "/account/support",
+  "/control/dashboard": "/control",
+  "/control/finance": "/control/commissions",
+  "/control/disputes": "/control/complaints",
+  "/control/profile": "/account/profile",
+  "/admin/dashboard": "/control",
+  "/admin/profile": "/account/profile",
+  "/admin/finance": "/control/commissions",
+  "/admin/disputes": "/control/complaints",
 };
 
 function getRescuedNotFoundHref(): string | null {
@@ -72,6 +80,11 @@ function getRescuedNotFoundHref(): string | null {
 
   if (trimmedPath in LEGACY_PATH_REDIRECTS) {
     return `${LEGACY_PATH_REDIRECTS[trimmedPath]}${window.location.search}`;
+  }
+  if (trimmedPath.startsWith("/admin/")) {
+    const suffix = trimmedPath.slice("/admin".length);
+    const mapped = `/control${suffix}`;
+    return `${LEGACY_PATH_REDIRECTS[mapped] ?? mapped}${window.location.search}`;
   }
   if (trimmedPath.startsWith("/owner/")) {
     return `/host${trimmedPath.slice("/owner".length)}${window.location.search}`;

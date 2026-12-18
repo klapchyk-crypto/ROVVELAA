@@ -59,6 +59,8 @@ import { CANONICAL_UKRAINE_REGIONS } from "./ukraine-geo";
 import {
   loadAuthenticatedUserData,
   loadPublicCatalog,
+  persistAdminDeleteBooking,
+  persistAdminDeleteUser,
   persistAdjustCommissionEntry,
   persistAppNotification,
   persistArchiveListing,
@@ -2286,6 +2288,7 @@ export const deleteListing = (id: string): Promise<void> => {
   let removed = false;
   let prevListing: Listing | undefined;
   let clearedDraft = false;
+  let auditEntry: AuditEntry | undefined;
   setState((s) => {
     const target = s.listings.find((x) => x.id === id);
     if (!target) return s;
@@ -2308,18 +2311,26 @@ export const deleteListing = (id: string): Promise<void> => {
     removed = true;
     deletedListingIds.add(id);
     clearedDraft = s.draft?.listingId === id;
-    return {
+    const next: AppState = {
       ...s,
       listings: s.listings.filter((l) => l.id !== id),
       favorites: s.favorites.filter((fid) => fid !== id),
       draft: clearedDraft ? null : s.draft,
     };
+    if (asAdmin) {
+      auditEntry = makeAuditEntry(next, "Видалено об'єкт", target.title);
+      return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
+    }
+    return next;
   });
   if (removed && canWriteSupabase()) {
     return persistDeleteListing(id, { asAdmin })
       .then(() => {
         if (clearedDraft && authSession.uid) {
           void persistDraft(authSession.uid, null).catch(() => {});
+        }
+        if (auditEntry && authSession.uid) {
+          void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
         }
       })
       .catch(async (err) => {
@@ -2714,9 +2725,34 @@ export function moderate(id: string, decision: Decision, note: string) {
 
 export const adminUpdateListing = (
   id: string,
-  patch: Partial<Pick<Listing, "title" | "description" | "category" | "region" | "city" | "price">>,
+  patch: Partial<
+    Pick<
+      Listing,
+      | "title"
+      | "description"
+      | "category"
+      | "region"
+      | "city"
+      | "address"
+      | "price"
+      | "guests"
+      | "bedrooms"
+      | "beds"
+      | "bathrooms"
+      | "minNights"
+    >
+  >,
 ) => {
   assertCommercialWriteAllowed({ adminOnly: true });
+  if (patch.title !== undefined && patch.title.trim().length < 3) {
+    throw new Error("Назва об'єкта повинна містити щонайменше 3 символи");
+  }
+  if (patch.price !== undefined && (!Number.isFinite(patch.price) || patch.price < 1)) {
+    throw new Error("Ціна за ніч повинна бути додатною сумою");
+  }
+  if (patch.guests !== undefined && (!Number.isFinite(patch.guests) || patch.guests < 1)) {
+    throw new Error("Кількість гостей повинна бути не менше 1");
+  }
   let updated: Listing | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -2728,6 +2764,11 @@ export const adminUpdateListing = (
       updated = {
         ...x,
         ...patch,
+        ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+        ...(patch.city !== undefined ? { city: patch.city.trim() } : {}),
+        ...(patch.address !== undefined ? { address: patch.address.trim() } : {}),
+        ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
+        ...(patch.price !== undefined ? { price: Math.round(patch.price) } : {}),
         updatedAt: now(),
         history: [
           ...x.history,
@@ -2741,7 +2782,7 @@ export const adminUpdateListing = (
       };
       return updated;
     });
-    auditEntry = makeAuditEntry(next, "Відредаговано дані об'єкта", l.title);
+    auditEntry = makeAuditEntry(next, "Відредаговано дані об'єкта", updated?.title ?? l.title);
     return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
   });
 
@@ -2753,6 +2794,203 @@ export const adminUpdateListing = (
       },
     );
   }
+};
+
+/**
+ * Safely deletes an erroneous or test booking as admin.
+ * Strictly protects completed stays, active stays (must cancel first), and real financial history.
+ */
+export const adminDeleteBooking = (bookingId: string, reason = ""): Promise<void> => {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  let prevBooking: Booking | undefined;
+  let removed = false;
+  let auditEntry: AuditEntry | undefined;
+  const cleanReason = reason.trim();
+
+  setState((s) => {
+    const target = s.bookings.find((b) => b.id === bookingId);
+    if (!target) {
+      throw new Error("Бронювання не знайдено");
+    }
+
+    if (!target.isTest) {
+      if (target.status === "completed" || target.status === "early_checkout") {
+        throw new Error(
+          "Завершені реальні проживання не можна видаляти, щоб не порушити фінансову історію та комісійний облік.",
+        );
+      }
+      if (
+        target.status === "confirmed" ||
+        target.status === "checked_in" ||
+        target.status === "awaiting_stay_confirmation"
+      ) {
+        throw new Error(
+          "Активне бронювання спочатку потрібно скасувати (щоб звільнити дати та повідомити сторони), і лише потім за потреби видалити як помилкове.",
+        );
+      }
+      const hasRealPayment = s.payments.some(
+        (p) => p.bookingId === bookingId && !p.isTest && p.status === "success",
+      );
+      if (hasRealPayment) {
+        throw new Error(
+          "Неможливо видалити бронювання з підтвердженою онлайн-оплатою. Зберігайте фінансову історію.",
+        );
+      }
+      const hasRealCommission = (s.commissionEntries ?? []).some(
+        (c) =>
+          c.bookingId === bookingId &&
+          !c.isTest &&
+          (c.paidAmount > 0 || c.commissionAmount > 0),
+      );
+      if (hasRealCommission) {
+        throw new Error(
+          "Неможливо видалити бронювання із нарахованою або оплаченою комісією платформи.",
+        );
+      }
+    }
+
+    prevBooking = target;
+    removed = true;
+    const next: AppState = {
+      ...s,
+      bookings: s.bookings.filter((b) => b.id !== bookingId),
+      commissionEntries: (s.commissionEntries ?? []).filter(
+        (c) => c.bookingId !== bookingId || (!target.isTest && c.paidAmount > 0),
+      ),
+    };
+    auditEntry = makeAuditEntry(
+      next,
+      target.isTest ? "Видалено тестове бронювання" : "Видалено помилкове бронювання",
+      `${bookingId}${cleanReason ? ` — ${cleanReason}` : ""}`,
+    );
+    return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (removed) {
+    bookingLocks = bookingLocks.filter((lk) => lk.bookingId !== bookingId);
+    emitLocks();
+  }
+
+  if (removed && canWriteSupabase()) {
+    return persistAdminDeleteBooking(bookingId, auditEntry, authSession.uid ?? undefined).catch(
+      async (err) => {
+        if (prevBooking) {
+          setState((s) => ({
+            ...s,
+            bookings: s.bookings.some((b) => b.id === bookingId)
+              ? s.bookings
+              : [prevBooking!, ...s.bookings],
+          }));
+        }
+        reportAsyncError(err, "Не вдалося видалити бронювання");
+        await refreshFromSupabase();
+        throw err;
+      },
+    );
+  }
+  return Promise.resolve();
+};
+
+/**
+ * Safely deletes a test or erroneous user account as admin.
+ * Strictly blocks deleting admins, current user, or users with real listings/bookings/financial history.
+ */
+export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  let prevUser: User | undefined;
+  let removed = false;
+  let auditEntry: AuditEntry | undefined;
+  const cleanReason = reason.trim();
+
+  setState((s) => {
+    const target = s.users.find((u) => u.id === userId || u.uid === userId);
+    if (!target) {
+      throw new Error("Користувача не знайдено");
+    }
+    const me = currentUser(s);
+    if (
+      target.role === "admin" ||
+      target.id === me?.id ||
+      (authSession.uid && (target.id === authSession.uid || target.uid === authSession.uid))
+    ) {
+      throw new Error(
+        "Неможливо видалити обліковий запис адміністратора або поточний активний акаунт.",
+      );
+    }
+
+    const uidMatch = target.uid ?? target.id;
+    const realListingsCount = s.listings.filter(
+      (l) =>
+        !l.isDemo &&
+        !l.isTest &&
+        !isListingDeleted(l) &&
+        (l.hostId === target.id || l.hostUid === uidMatch),
+    ).length;
+    if (realListingsCount > 0) {
+      throw new Error(
+        `Неможливо видалити акаунт: у користувача є реальні об'єкти (${realListingsCount} шт.). Спочатку видаліть об'єкти або заблокуйте користувача.`,
+      );
+    }
+
+    const realBookingsCount = s.bookings.filter(
+      (b) =>
+        !b.isTest &&
+        (b.travelerId === target.id ||
+          b.travelerUid === uidMatch ||
+          b.hostId === target.id ||
+          b.hostUid === uidMatch),
+    ).length;
+    if (realBookingsCount > 0) {
+      throw new Error(
+        `Неможливо видалити акаунт: у користувача є пов'язані реальні бронювання (${realBookingsCount} шт.). Для обмеження доступу використайте «Блокувати».`,
+      );
+    }
+
+    const realCommissionsCount = (s.commissionEntries ?? []).filter(
+      (c) => !c.isTest && (c.hostId === target.id || c.hostUid === uidMatch),
+    ).length;
+    if (realCommissionsCount > 0) {
+      throw new Error(
+        `Неможливо видалити акаунт: є пов'язані комісійні нарахування (${realCommissionsCount} шт.). Використайте «Блокувати».`,
+      );
+    }
+
+    prevUser = target;
+    removed = true;
+    const next: AppState = {
+      ...s,
+      users: s.users.filter((u) => u.id !== target.id),
+      notifications: s.notifications.filter(
+        (n) => n.userId !== target.id && n.userUid !== uidMatch,
+      ),
+    };
+    auditEntry = makeAuditEntry(
+      next,
+      "Видалено обліковий запис користувача",
+      `${target.name} (${target.email})${cleanReason ? ` — ${cleanReason}` : ""}`,
+    );
+    return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (removed && prevUser && canWriteSupabase()) {
+    const deletedSnapshot = prevUser;
+    return persistAdminDeleteUser(
+      deletedSnapshot.id,
+      auditEntry,
+      authSession.uid ?? undefined,
+    ).catch(async (err) => {
+      setState((s) => ({
+        ...s,
+        users: s.users.some((u) => u.id === deletedSnapshot.id)
+          ? s.users
+          : [deletedSnapshot, ...s.users],
+      }));
+      reportAsyncError(err, "Не вдалося видалити користувача");
+      await refreshFromSupabase();
+      throw err;
+    });
+  }
+  return Promise.resolve();
 };
 
 export const setUserStatus = (id: string, status: User["status"], reason: string) => {
@@ -3178,6 +3416,27 @@ export const removeCity = (regionId: string, city: string) => {
 
 export const updateSettings = (patch: Partial<Settings>, reason = "") => {
   assertCommercialWriteAllowed({ adminOnly: true });
+  if (patch.commissionPct !== undefined) {
+    const pct = Number(patch.commissionPct);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+      throw new Error("Глобальна ставка комісії повинна бути в межах від 0% до 50%");
+    }
+    patch = { ...patch, commissionPct: Math.round(pct * 100) / 100 };
+  }
+  if (patch.commissionDueDays !== undefined) {
+    const due = Math.round(Number(patch.commissionDueDays));
+    if (!Number.isFinite(due) || due < 1 || due > 60) {
+      throw new Error("Термін сплати комісії повинен бути від 1 до 60 днів");
+    }
+    patch = { ...patch, commissionDueDays: due };
+  }
+  if (patch.overdueRestrictionDays !== undefined) {
+    const over = Math.round(Number(patch.overdueRestrictionDays));
+    if (!Number.isFinite(over) || over < 1 || over > 90) {
+      throw new Error("Термін обмеження нових бронювань повинен бути від 1 до 90 днів");
+    }
+    patch = { ...patch, overdueRestrictionDays: over };
+  }
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
   const rateChanges: CommissionRateChange[] = [];

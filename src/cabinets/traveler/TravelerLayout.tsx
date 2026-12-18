@@ -249,9 +249,9 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                     setRole("admin");
                     void navigate({ to: "/control" });
                   }}
-                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-neutral-700 whitespace-nowrap transition-colors hover:bg-white/60 hover:text-neutral-950 xl:inline-flex"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-slate-800 sm:inline-flex"
                 >
-                  <ShieldCheck className="size-3.5" /> Адмін
+                  <ShieldCheck className="size-3.5" /> Адмін-панель
                 </button>
               )}
               <button

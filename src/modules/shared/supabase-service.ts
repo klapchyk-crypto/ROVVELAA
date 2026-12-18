@@ -2250,3 +2250,71 @@ export async function persistRunStayAndCommissionAutomation(
   }
   return (data as Record<string, unknown> | null) ?? null;
 }
+
+export async function persistAdminDeleteBooking(
+  bookingId: string,
+  auditEntry?: AuditEntry,
+  actorUid?: string,
+): Promise<void> {
+  const client = getClient();
+  // Release any calendar locks tied to this booking first
+  await client.from("availability").delete().eq("booking_id", bookingId);
+  // Attempt deletion with select to confirm RLS actually deleted the row
+  const { data, error } = await client
+    .from("bookings")
+    .delete()
+    .eq("id", bookingId)
+    .select("id");
+  if (error) {
+    if (error.code === "23503" || /foreign key/i.test(error.message)) {
+      throw new Error(
+        "Неможливо видалити бронювання: у базі даних є пов'язані фінансові записи або відгуки.",
+      );
+    }
+    throw new Error(
+      `Не вдалося видалити бронювання в Supabase (${error.message}). Перевірте права RLS DELETE для адміністратора.`,
+    );
+  }
+  if (!data || data.length === 0) {
+    throw new Error(
+      "Supabase RLS заблокував видалення запису з таблиці bookings (потрібна політика DELETE або RPC для адміністратора). Використайте скасування бронювання або додайте адмін-політику DELETE у Supabase.",
+    );
+  }
+  if (auditEntry) {
+    await persistAuditOnly(auditEntry, actorUid);
+  }
+}
+
+export async function persistAdminDeleteUser(
+  userId: string,
+  auditEntry?: AuditEntry,
+  actorUid?: string,
+): Promise<void> {
+  const client = getClient();
+  await client.from("favorites").delete().eq("user_id", userId);
+  await client.from("notifications").delete().eq("user_id", userId);
+  const { data, error } = await client
+    .from("profiles")
+    .delete()
+    .eq("id", userId)
+    .select("id");
+  if (error) {
+    if (error.code === "23503" || /foreign key/i.test(error.message)) {
+      throw new Error(
+        "Неможливо видалити профіль: у базі даних існують пов'язані записи. Замість видалення заблокуйте обліковий запис.",
+      );
+    }
+    throw new Error(
+      `Не вдалося видалити профіль у Supabase (${error.message}). Використайте блокування або видаліть акаунт через Supabase Dashboard.`,
+    );
+  }
+  if (!data || data.length === 0) {
+    throw new Error(
+      "Supabase RLS не дозволяє пряме видалення з таблиці profiles із клієнта (потрібен Service Role або RPC). Для обмеження доступу використайте «Блокувати».",
+    );
+  }
+  if (auditEntry) {
+    await persistAuditOnly(auditEntry, actorUid);
+  }
+}
+
