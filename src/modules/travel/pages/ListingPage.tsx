@@ -278,7 +278,7 @@ function BookingCard({
             "Дати закріплено в календарі. Оплата проживання — безпосередньо власнику при заселенні.",
         },
       );
-      void navigate({ to: "/trips" });
+      void navigate({ to: "/account/bookings" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося створити бронювання");
     } finally {
@@ -559,7 +559,7 @@ export function ListingPage() {
       setMsgText("");
       setMsgOpen(false);
       toast.success("Повідомлення надіслано власнику", {
-        description: "Продовжити переписку можна у розділі «Бронювання».",
+        description: "Продовжити переписку можна у розділі «Повідомлення» в кабінеті мандрівника.",
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося надіслати повідомлення");

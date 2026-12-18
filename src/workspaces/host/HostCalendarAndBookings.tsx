@@ -137,15 +137,14 @@ export function HostCalendarPage() {
   const dayBooking = useMemo(() => {
     if (!inspectedDay || !listing) return null;
     return (
-      app.bookings.find(
+      relevantBookings.find(
         (b) =>
-          b.listingId === listing.id &&
-          !["cancelled", "rejected"].includes(b.status) &&
+          !["cancelled", "rejected", "no_show"].includes(b.status) &&
           b.from <= inspectedDay &&
           inspectedDay < b.to,
       ) ?? null
     );
-  }, [app.bookings, listing, inspectedDay]);
+  }, [relevantBookings, listing, inspectedDay]);
 
   const handleRangeAction = (action: "block" | "unblock") => {
     if (!listing || !rangeFrom || !rangeTo) {
@@ -767,7 +766,11 @@ export function HostBookingsPage() {
             (() => {
               const current = app.bookings.find((x) => x.id === inspect.id) ?? inspect;
               const listing = app.listings.find((l) => l.id === current.listingId);
-              const guest = app.users.find((u) => u.id === current.travelerId);
+              const guest = app.users.find(
+                (u) =>
+                  u.id === current.travelerId ||
+                  (current.travelerUid && u.uid === current.travelerUid),
+              );
               return (
                 <div className="mt-3 space-y-4 text-sm">
                   <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-3.5">
@@ -802,7 +805,63 @@ export function HostBookingsPage() {
                     </div>
                   </div>
 
+                  {(current.hostStayConfirmation === "confirmed" ||
+                    current.travelerStayConfirmation === "confirmed") && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                      {current.hostStayConfirmation === "confirmed" &&
+                      current.travelerStayConfirmation === "confirmed"
+                        ? "Обидві сторони підтвердили проживання та пряму оплату. Бронювання завершено, комісію нараховано."
+                        : current.hostStayConfirmation === "confirmed"
+                          ? "Ви підтвердили проживання та оплату — очікуємо підтвердження мандрівника для завершення."
+                          : "Мандрівник підтвердив проживання та пряму оплату — підтвердіть зі свого боку для завершення."}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap gap-2">
+                    {["pending", "awaiting_payment"].includes(current.status) && (
+                      <>
+                        <Button
+                          size="sm"
+                          className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                          onClick={() => {
+                            try {
+                              setBookingStatus(current.id, "confirmed");
+                              toast.success("Бронювання підтверджено");
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Помилка");
+                            }
+                          }}
+                        >
+                          <Check className="size-4" /> Підтвердити бронювання
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-rose-700 hover:bg-rose-50"
+                          onClick={() =>
+                            setConfirmAction({
+                              title: "Відхилити запит на бронювання?",
+                              description: "Вкажіть коротку причину — гість отримає сповіщення.",
+                              confirmLabel: "Відхилити",
+                              destructive: true,
+                              reasonLabel: "Причина відхилення",
+                              onConfirm: (reason) => {
+                                try {
+                                  rejectBooking(current.id, reason);
+                                  toast.success("Запит відхилено");
+                                  setInspect(null);
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : "Помилка");
+                                }
+                              },
+                            })
+                          }
+                        >
+                          <X className="size-4" /> Відхилити
+                        </Button>
+                      </>
+                    )}
+
                     {current.status === "confirmed" && (
                       <Button
                         size="sm"
@@ -858,14 +917,22 @@ export function HostBookingsPage() {
                             className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
                             onClick={() => {
                               try {
-                                submitStayConfirmation(current.id, "host", "confirmed");
-                                toast.success("Факт проживання підтверджено");
+                                const res = submitStayConfirmation(
+                                  current.id,
+                                  "host",
+                                  "confirmed",
+                                );
+                                toast.success(
+                                  res.status === "completed"
+                                    ? "Проживання та оплату підтверджено обома сторонами"
+                                    : "Ваше підтвердження зафіксовано — очікуємо підтвердження гостя",
+                                );
                               } catch (err) {
                                 toast.error(err instanceof Error ? err.message : "Помилка");
                               }
                             }}
                           >
-                            Підтвердити проживання
+                            Підтвердити проживання та оплату
                           </Button>
                           <Button
                             size="sm"

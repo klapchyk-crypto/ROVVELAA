@@ -471,14 +471,20 @@ export function ControlHostsPage() {
           (b) => (b.hostId === u.id || (u.uid && b.hostUid === u.uid)) && !b.isTest,
         );
         const gmv = bookings
-          .filter((b) => ["confirmed", "checked_in", "completed"].includes(b.status))
+          .filter((b) =>
+            ["confirmed", "checked_in", "awaiting_stay_confirmation", "completed"].includes(
+              b.status,
+            ),
+          )
           .reduce((s, b) => s + b.total, 0);
         const debt = (app.commissionEntries ?? [])
           .filter(
             (c) =>
               (c.hostId === u.id || (u.uid && c.hostUid === u.uid)) &&
               !c.isTest &&
-              ["unpaid", "partial", "overdue", "accrued", "partially_paid"].includes(c.status),
+              ["unpaid", "partial", "overdue", "accrued", "partially_paid", "adjusted"].includes(
+                c.status,
+              ),
           )
           .reduce((s, c) => s + Math.max(0, c.commissionAmount - c.paidAmount), 0);
         return {

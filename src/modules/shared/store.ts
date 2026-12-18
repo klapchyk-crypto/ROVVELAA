@@ -1418,7 +1418,7 @@ export function createBooking(
         ? `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) автоматично підтверджено. Оплата здійснюється безпосередньо власнику при заселенні.`
         : `Заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) надіслано власнику.`,
       emailTo: travelerUser?.email,
-      link: "/trips",
+      link: "/account/bookings",
       bookingId: bSnap.id,
     });
   }
@@ -1609,7 +1609,7 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} підтверджено`,
         body: `Власник підтвердив ваше бронювання «${listingTitle}» на ${bSnap.from} — ${bSnap.to}. Дати закріплено за вами.`,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       void emitCommercialNotification({
@@ -1633,7 +1633,7 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} відхилено`,
         body: `Власник відхилив заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}).${reasonSuffix}`,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       void emitCommercialNotification({
@@ -1656,7 +1656,7 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} скасовано`,
         body: `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}) скасовано.${cleanReason ? ` Причина: ${cleanReason}.` : ""}`,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       void emitCommercialNotification({
@@ -1679,7 +1679,7 @@ export const setBookingStatus = (
         title: `Проживання ${bSnap.id} завершено`,
         body: `Ваше проживання у «${listingTitle}» (${bSnap.from} — ${bSnap.to}) завершено. Ви можете залишити відгук про об'єкт.`,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       if (accruedCommission) {
@@ -3621,7 +3621,7 @@ export function recordBookingPaymentConfirmed(
     title: `Оплату за бронювання ${bLocked.id} підтверджено`,
     body: `Оплату ${bLocked.total} ${bLocked.currency ?? "UAH"} перевірено сервером (${mode === "test" ? "Тестовий режим" : provider}). Бронювання автоматично підтверджено! Код: ${transactionRef}.`,
     emailTo: traveler?.email,
-    link: "/trips",
+    link: "/account/bookings",
   });
   void emitCommercialNotification({
     userId: bLocked.hostId,
@@ -3859,7 +3859,7 @@ export async function cancelBookingWithPolicyRefund(
       ? `${refundReason} Сума повернення: ${refundDelta} ${b.currency ?? "UAH"} (${refundPercent}%).`
       : "Бронювання скасовано.",
     emailTo: traveler?.email,
-    link: "/trips",
+    link: "/account/bookings",
   });
   void emitCommercialNotification({
     userId: b.hostId,
@@ -4068,7 +4068,7 @@ export async function adminIssueRefund(
       : `Часткове повернення за ${bookingId}`,
     body: `Повернено ${confirmedAmount} ${b.currency ?? "UAH"}. Код: ${refundRef}. Причина: ${cleanReason}`,
     emailTo: traveler?.email,
-    link: "/trips",
+    link: "/account/bookings",
   });
   void emitCommercialNotification({
     userId: b.hostId,
@@ -4718,7 +4718,7 @@ export function markBookingCheckedIn(bookingId: string): void {
       title: `Заселення підтверджено (${bSnap.id})`,
       body: `Власник підтвердив ваше заселення в «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Гарного відпочинку!`,
       emailTo: traveler?.email,
-      link: "/trips",
+      link: "/account/bookings",
       bookingId: bSnap.id,
     });
   }
@@ -4790,7 +4790,7 @@ export function updateHostPaymentStatus(
       title: `Відкрито перевірку оплати (${bSnap.id})`,
       body: `Власник повідомив про спір щодо оплати за «${listingTitle}». Бронювання передано на перевірку адміністратору ROVVELA.`,
       emailTo: traveler?.email,
-      link: "/trips",
+      link: "/account/bookings",
       bookingId: bSnap.id,
     });
   }
@@ -4879,6 +4879,13 @@ export function submitStayConfirmation(
     updated = {
       ...b,
       status: nextStatus,
+      ...(nextStatus === "completed"
+        ? {
+            paymentStatus: "paid" as const,
+            hostPaymentStatus: "owner_confirmed" as const,
+            hostPaymentConfirmedAt: b.hostPaymentConfirmedAt ?? ts,
+          }
+        : {}),
       hostStayConfirmation: nextHostConf,
       travelerStayConfirmation: nextTravelerConf,
       ...(actorRole === "host" ? { hostStayConfirmedAt: ts } : {}),
@@ -4940,7 +4947,7 @@ export function submitStayConfirmation(
         title: `Проживання ${bSnap.id} завершено`,
         body: `Обидві сторони підтвердили проживання в «${listingTitle}». Дякуємо за подорож з ROVVELA — ви можете залишити відгук.`,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       void emitCommercialNotification({
@@ -4964,7 +4971,7 @@ export function submitStayConfirmation(
           title: `Нараховано комісію за ${bSnap.id}`,
           body: `Нараховано комісію ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%) за «${listingTitle}». Сплатіть до ${entry.dueAt}.`,
           emailTo: host?.email,
-          link: "/host/income",
+          link: "/host/commissions",
           bookingId: bSnap.id,
         });
       }
@@ -4978,7 +4985,7 @@ export function submitStayConfirmation(
         title: `Бронювання ${bSnap.id} потребує перевірки`,
         body: msg,
         emailTo: traveler?.email,
-        link: "/trips",
+        link: "/account/bookings",
         bookingId: bSnap.id,
       });
       void emitCommercialNotification({
@@ -5077,7 +5084,7 @@ export function openBookingDispute(
       title: `Спір по бронюванню ${bSnap.id}`,
       body,
       emailTo: traveler?.email,
-      link: "/trips",
+      link: "/account/bookings",
       bookingId: bSnap.id,
     });
     void emitCommercialNotification({
@@ -5180,7 +5187,7 @@ export function resolveBookingDispute(
       title: `Рішення по спору (${bSnap.id})`,
       body,
       emailTo: traveler?.email,
-      link: "/trips",
+      link: "/account/bookings",
       bookingId: bSnap.id,
     });
     void emitCommercialNotification({
@@ -5204,7 +5211,7 @@ export function resolveBookingDispute(
         title: `Нараховано комісію за ${bSnap.id}`,
         body: `За результатами перевірки нараховано комісію ${cEntry.commissionAmount} ${cEntry.currency}. Строк сплати: до ${cEntry.dueAt}.`,
         emailTo: host?.email,
-        link: "/host/income",
+        link: "/host/commissions",
         bookingId: bSnap.id,
       });
     }
@@ -5333,7 +5340,7 @@ export function recordCommissionPayment(
           : `Залишок до сплати: ${remainingAfter} ${entrySnap.currency}.`
       }`,
       emailTo: host?.email,
-      link: "/host/income",
+      link: "/host/commissions",
       bookingId: entrySnap.bookingId,
     });
   }
@@ -5422,7 +5429,7 @@ export function adjustCommissionEntry(
       title: `Комісію скориговано (${entrySnap.bookingId})`,
       body: `Адміністратор змінив суму комісії з ${oldAmount} на ${cleanAmount} ${entrySnap.currency}. Причина: ${cleanReason}.`,
       emailTo: host?.email,
-      link: "/host/income",
+      link: "/host/commissions",
       bookingId: entrySnap.bookingId,
     });
   }
@@ -5560,7 +5567,7 @@ export function setHostBookingRestriction(
         ? `${cleanReason}. Уже підтверджені бронювання гостей залишаються чинними.`
         : "Обмеження на прийом нових бронювань знято. Дякуємо за врегулювання розрахунків.",
       emailTo: hostSnap.email,
-      link: "/host/income",
+      link: "/host/commissions",
     });
   }
 }
@@ -5644,7 +5651,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Нагадування про заїзд (${b.id})`,
             body: `Ваш заїзд у «${title}» заплановано на ${b.from}. Оплата проживання (${b.total} ${b.currency ?? "UAH"}) здійснюється безпосередньо власнику при заселенні.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/trips",
+            link: "/account/bookings",
             bookingId: b.id,
           });
         }
@@ -5675,7 +5682,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           title: `Підтвердіть проживання (${b.id})`,
           body: `Проживання у «${title}» (${b.from} — ${b.to}) завершилось. Підтвердіть факт проживання до ${deadline} або повідомте про проблему.`,
           ...(traveler?.email ? { emailTo: traveler.email } : {}),
-          link: "/trips",
+          link: "/account/bookings",
           bookingId: b.id,
         });
         pendingNotifications.push({
@@ -5721,7 +5728,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Бронювання ${b.id} передано на перевірку`,
             body: `Строк підтвердження проживання у «${title}» сплив без відповіді обох сторін. Адміністратор ROVVELA перевірить деталі.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/trips",
+            link: "/account/bookings",
             bookingId: b.id,
           });
           return {
@@ -5750,7 +5757,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Нагадування: підтвердіть проживання (${b.id})`,
             body: `Будь ласка, підтвердіть факт проживання у «${title}» до ${deadline}.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/trips",
+            link: "/account/bookings",
             bookingId: b.id,
           });
         }
@@ -5809,7 +5816,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Прострочено сплату комісії (${entry.bookingId})`,
             body: `Комісія ${remaining} ${entry.currency} за бронювання ${entry.bookingId} прострочена (строк: ${entry.dueAt}). Перерахуйте комісію, щоб уникнути обмеження нових бронювань.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/income",
+            link: "/host/commissions",
             bookingId: entry.bookingId,
           });
         }
@@ -5830,7 +5837,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
                 : `Нагадування про сплату комісії (${entry.bookingId})`,
             body: `До сплати залишилось ${remaining} ${entry.currency} за бронювання ${entry.bookingId}. Кінцевий строк: ${entry.dueAt}.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/income",
+            link: "/host/commissions",
             bookingId: entry.bookingId,
           });
         }
@@ -5851,7 +5858,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           title: "Прийом нових бронювань обмежено через прострочення комісії",
           body: `Через прострочення сплати комісії ROVVELA понад ${restrictDays} дн. прийом нових бронювань тимчасово обмежено. Уже підтверджені бронювання залишаються чинними.`,
           ...(u.email ? { emailTo: u.email } : {}),
-          link: "/host/income",
+          link: "/host/commissions",
         });
         return {
           ...u,

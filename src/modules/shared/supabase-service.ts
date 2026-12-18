@@ -328,8 +328,12 @@ function mapBookingRow(row: Record<string, unknown>): Booking {
     ...(typeof row["host_payment_status"] === "string"
       ? { hostPaymentStatus: row["host_payment_status"] as HostPaymentStatus }
       : { hostPaymentStatus: "awaiting_onsite" as HostPaymentStatus }),
-    ...(typeof row["host_payment_confirmed_at"] === "string"
-      ? { hostPaymentConfirmedAt: row["host_payment_confirmed_at"] }
+    ...(typeof (row["host_payment_marked_at"] ?? row["host_payment_confirmed_at"]) === "string"
+      ? {
+          hostPaymentConfirmedAt: String(
+            row["host_payment_marked_at"] ?? row["host_payment_confirmed_at"],
+          ),
+        }
       : {}),
     ...(typeof row["host_payment_note"] === "string" && row["host_payment_note"]
       ? { hostPaymentNote: row["host_payment_note"] }
@@ -356,8 +360,13 @@ function mapBookingRow(row: Record<string, unknown>): Booking {
     ...(typeof row["stay_confirmation_requested_at"] === "string"
       ? { stayConfirmationRequestedAt: row["stay_confirmation_requested_at"] }
       : {}),
-    ...(typeof row["stay_confirmation_deadline"] === "string"
-      ? { stayConfirmationDeadline: row["stay_confirmation_deadline"] }
+    ...(typeof (row["stay_confirmation_deadline_at"] ?? row["stay_confirmation_deadline"]) ===
+    "string"
+      ? {
+          stayConfirmationDeadline: String(
+            row["stay_confirmation_deadline_at"] ?? row["stay_confirmation_deadline"],
+          ),
+        }
       : {}),
     ...(typeof row["dispute_type"] === "string" && row["dispute_type"]
       ? { disputeType: row["dispute_type"] as BookingDisputeType }
@@ -381,7 +390,12 @@ function mapBookingRow(row: Record<string, unknown>): Booking {
       ? { disputeResolvedAt: row["dispute_resolved_at"] }
       : {}),
     ...(row["actual_nights"] != null ? { actualNights: Number(row["actual_nights"]) } : {}),
-    ...(row["actual_total"] != null ? { actualTotal: Number(row["actual_total"]) } : {}),
+    ...((row["actual_total_amount"] ?? row["actual_total"]) != null
+      ? {
+          actualTotal: Number(row["actual_total_amount"] ?? row["actual_total"]),
+          actualTotalAmount: Number(row["actual_total_amount"] ?? row["actual_total"]),
+        }
+      : {}),
     ...(row["is_test"] ? { isTest: true } : {}),
   };
 }
@@ -681,6 +695,7 @@ function mapBookingLocks(rows: Record<string, unknown>[]): BookingLock[] {
 }
 
 function mapCommissionEntryRow(row: Record<string, unknown>): CommissionEntry {
+  const created = String(row["created_at"] ?? nowIso());
   return {
     id: String(row["id"] ?? ""),
     bookingId: String(row["booking_id"] ?? ""),
@@ -695,9 +710,13 @@ function mapCommissionEntryRow(row: Record<string, unknown>): CommissionEntry {
       ? row["currency"]
       : "UAH") as CommissionEntry["currency"],
     status: String(row["status"] ?? "unpaid") as CommissionEntryStatus,
-    accruedAt: String(row["accrued_at"] ?? nowIso()),
+    accruedAt: String(row["accrued_at"] ?? created),
     dueAt: String(row["due_at"] ?? toISODate(new Date())).slice(0, 10),
     ...(typeof row["paid_at"] === "string" ? { paidAt: row["paid_at"] } : {}),
+    ...(typeof row["last_reminder_at"] === "string"
+      ? { lastReminderAt: row["last_reminder_at"] }
+      : {}),
+    ...(row["reminders_count"] != null ? { remindersCount: Number(row["reminders_count"]) } : {}),
     ...(typeof row["adjustment_reason"] === "string" && row["adjustment_reason"]
       ? { adjustmentReason: row["adjustment_reason"] }
       : {}),
@@ -705,12 +724,14 @@ function mapCommissionEntryRow(row: Record<string, unknown>): CommissionEntry {
       ? { adjustedBy: row["adjusted_by"] }
       : {}),
     ...(typeof row["adjusted_at"] === "string" ? { adjustedAt: row["adjusted_at"] } : {}),
-    createdAt: String(row["created_at"] ?? nowIso()),
-    updatedAt: String(row["updated_at"] ?? nowIso()),
+    ...(row["is_test"] ? { isTest: true } : {}),
+    createdAt: created,
+    updatedAt: String(row["updated_at"] ?? created),
   };
 }
 
 function mapCommissionPaymentRow(row: Record<string, unknown>): CommissionPayment {
+  const recordedByUid = row["recorded_by_uid"] ?? row["confirmed_by_uid"];
   return {
     id: String(row["id"] ?? ""),
     commissionEntryId: String(row["commission_entry_id"] ?? ""),
@@ -724,26 +745,25 @@ function mapCommissionPaymentRow(row: Record<string, unknown>): CommissionPaymen
     paymentDate: String(row["payment_date"] ?? toISODate(new Date())).slice(0, 10),
     reference: String(row["reference"] ?? ""),
     note: String(row["note"] ?? ""),
-    confirmedBy: String(row["confirmed_by"] ?? "Адміністратор"),
-    ...(typeof row["confirmed_by_uid"] === "string"
-      ? { confirmedByUid: row["confirmed_by_uid"] }
-      : {}),
+    confirmedBy: String(row["recorded_by"] ?? row["confirmed_by"] ?? "Адміністратор"),
+    ...(typeof recordedByUid === "string" ? { confirmedByUid: recordedByUid } : {}),
     createdAt: String(row["created_at"] ?? nowIso()),
   };
 }
 
 function mapCommissionRateChangeRow(row: Record<string, unknown>): CommissionRateChange {
+  const prevPct = row["previous_pct"] ?? row["old_pct"];
   return {
     id: String(row["id"] ?? ""),
     scope: String(row["scope"] ?? "global") as CommissionRateChange["scope"],
     ...(typeof row["target_id"] === "string" ? { targetId: row["target_id"] } : {}),
     targetLabel: String(row["target_label"] ?? ""),
-    oldPct: row["old_pct"] != null ? Number(row["old_pct"]) : null,
+    oldPct: prevPct != null ? Number(prevPct) : null,
     newPct: row["new_pct"] != null ? Number(row["new_pct"]) : null,
     reason: String(row["reason"] ?? ""),
     changedBy: String(row["changed_by"] ?? "Адміністратор"),
     ...(typeof row["changed_by_uid"] === "string" ? { changedByUid: row["changed_by_uid"] } : {}),
-    changedAt: String(row["changed_at"] ?? nowIso()),
+    changedAt: String(row["created_at"] ?? row["effective_from"] ?? row["changed_at"] ?? nowIso()),
   };
 }
 
@@ -981,7 +1001,7 @@ export async function loadAuthenticatedUserData(
     client
       .from("commission_entries")
       .select("*")
-      .order("accrued_at", { ascending: false })
+      .order("created_at", { ascending: false })
       .limit(500)
       .then((r) => (r.error ? { data: [] as Record<string, unknown>[] } : r)),
     client
@@ -994,7 +1014,7 @@ export async function loadAuthenticatedUserData(
       ? client
           .from("commission_rate_history")
           .select("*")
-          .order("changed_at", { ascending: false })
+          .order("created_at", { ascending: false })
           .limit(200)
           .then((r) => (r.error ? { data: [] as Record<string, unknown>[] } : r))
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
@@ -2070,7 +2090,6 @@ export async function persistSubmitStayConfirmation(params: {
   const client = getClient();
   const { error } = await client.rpc("submit_stay_confirmation_atomic", {
     p_booking_id: params.bookingId,
-    p_actor_role: params.actorRole,
     p_outcome: params.outcome,
     p_note: params.note ?? "",
     p_actual_nights: params.actualNights ?? null,
@@ -2119,7 +2138,7 @@ export async function persistRecordCommissionPayment(params: {
 }): Promise<void> {
   const client = getClient();
   const { error } = await client.rpc("record_commission_payment_atomic", {
-    p_entry_id: params.entryId,
+    p_commission_entry_id: params.entryId,
     p_amount: params.amount,
     p_payment_date: params.paymentDate,
     p_reference: params.reference,
@@ -2135,7 +2154,7 @@ export async function persistAdjustCommissionEntry(
 ): Promise<void> {
   const client = getClient();
   const { error } = await client.rpc("adjust_commission_entry_atomic", {
-    p_entry_id: entryId,
+    p_commission_entry_id: entryId,
     p_new_amount: newAmount,
     p_reason: reason,
   });
@@ -2175,14 +2194,15 @@ export async function persistCommissionRateChange(change: CommissionRateChange):
   const { error } = await client.from("commission_rate_history").insert({
     id: change.id,
     scope: change.scope,
-    target_id: change.targetId ?? null,
+    target_id: change.targetId || "global",
     target_label: change.targetLabel,
-    old_pct: change.oldPct,
+    previous_pct: change.oldPct,
     new_pct: change.newPct,
     reason: change.reason,
     changed_by: change.changedBy,
     changed_by_uid: change.changedByUid ?? null,
-    changed_at: change.changedAt,
+    effective_from: change.changedAt,
+    created_at: change.changedAt,
   });
   if (error && !/does not exist|schema cache|relation/i.test(error.message)) {
     throw new Error(error.message);

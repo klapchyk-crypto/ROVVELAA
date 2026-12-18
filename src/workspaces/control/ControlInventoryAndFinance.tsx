@@ -487,9 +487,15 @@ export function ControlBookingsPage() {
   const live = app.bookings
     .filter((b) => !b.isTest)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const activeBookingStatuses = [
+    "pending",
+    "awaiting_payment",
+    "confirmed",
+    "checked_in",
+    "awaiting_stay_confirmation",
+  ];
   const visible = live.filter((b) => {
-    if (filter === "active" && !["pending", "confirmed", "checked_in"].includes(b.status))
-      return false;
+    if (filter === "active" && !activeBookingStatuses.includes(b.status)) return false;
     if (filter === "disputed" && b.status !== "needs_review" && !b.disputeOpenedAt) return false;
     if (filter === "completed" && b.status !== "completed") return false;
     if (filter === "cancelled" && !["cancelled", "rejected", "no_show"].includes(b.status))
@@ -518,8 +524,7 @@ export function ControlBookingsPage() {
             {
               value: "active",
               label: "Активні",
-              count: live.filter((b) => ["pending", "confirmed", "checked_in"].includes(b.status))
-                .length,
+              count: live.filter((b) => activeBookingStatuses.includes(b.status)).length,
             },
             {
               value: "disputed",
@@ -597,19 +602,25 @@ export function ControlBookingsPage() {
                           >
                             <Scale className="size-3.5" /> Рішення
                           </Button>
-                          {b.paymentStatus === "paid" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                setRefundTarget(b);
-                                setRefundAmount(String(b.total));
-                                setRefundReason("");
-                              }}
-                            >
-                              Повернення
-                            </Button>
-                          )}
+                          {b.paymentStatus === "paid" &&
+                            app.payments.some(
+                              (p) =>
+                                p.bookingId === b.id &&
+                                p.type === "payment" &&
+                                p.status === "success",
+                            ) && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setRefundTarget(b);
+                                  setRefundAmount(String(b.total));
+                                  setRefundReason("");
+                                }}
+                              >
+                                Повернення
+                              </Button>
+                            )}
                         </div>
                       </td>
                     </tr>
@@ -756,10 +767,14 @@ export function ControlCommissionsPage() {
   );
 
   const visible = entries.filter((c) => {
+    const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
     if (statusFilter === "unpaid")
-      return ["unpaid", "partial", "accrued", "partially_paid"].includes(c.status);
+      return (
+        ["unpaid", "partial", "accrued", "partially_paid", "adjusted"].includes(c.status) &&
+        remaining > 0
+      );
     if (statusFilter === "overdue") return c.status === "overdue";
-    if (statusFilter === "paid") return ["paid", "waived"].includes(c.status);
+    if (statusFilter === "paid") return ["paid", "waived"].includes(c.status) || remaining === 0;
     return true;
   });
 
@@ -806,8 +821,10 @@ export function ControlCommissionsPage() {
           {
             value: "unpaid",
             label: "Очікують оплати",
-            count: entries.filter((c) =>
-              ["unpaid", "partial", "accrued", "partially_paid"].includes(c.status),
+            count: entries.filter(
+              (c) =>
+                ["unpaid", "partial", "accrued", "partially_paid", "adjusted"].includes(c.status) &&
+                c.commissionAmount > c.paidAmount,
             ).length,
           },
           {

@@ -380,10 +380,14 @@ export function HostCommissionsPage() {
     : app.settings.commissionPct;
 
   const visible = myEntries.filter((e) => {
+    const remaining = Math.max(0, e.commissionAmount - e.paidAmount);
     if (statusFilter === "unpaid")
-      return ["unpaid", "partial", "accrued", "partially_paid"].includes(e.status);
+      return (
+        ["unpaid", "partial", "accrued", "partially_paid", "adjusted"].includes(e.status) &&
+        remaining > 0
+      );
     if (statusFilter === "overdue") return e.status === "overdue";
-    if (statusFilter === "paid") return ["paid", "waived"].includes(e.status);
+    if (statusFilter === "paid") return ["paid", "waived"].includes(e.status) || remaining === 0;
     return true;
   });
 
@@ -391,7 +395,7 @@ export function HostCommissionsPage() {
     <WorkspacePage>
       <PageTitle
         title="Комісії ROVVELA"
-        subtitle={`Комісія нараховується лише за фактично завершені проживання. Ваша поточна ставка: ${effectiveRate}% (строк сплати: ${app.settings.commissionDueDays ?? 14} днів).`}
+        subtitle={`Комісія нараховується лише за фактично завершеними проживаннями. Ваша поточна ставка: ${effectiveRate}% (строк сплати: ${app.settings.commissionDueDays ?? 14} днів).`}
       />
 
       <MetricStrip
@@ -420,8 +424,10 @@ export function HostCommissionsPage() {
           {
             value: "unpaid",
             label: "До сплати",
-            count: myEntries.filter((e) =>
-              ["unpaid", "partial", "accrued", "partially_paid"].includes(e.status),
+            count: myEntries.filter(
+              (e) =>
+                ["unpaid", "partial", "accrued", "partially_paid", "adjusted"].includes(e.status) &&
+                e.commissionAmount > e.paidAmount,
             ).length,
           },
           {
@@ -515,7 +521,11 @@ export function HostCommissionPaymentsPage() {
         ? (app.commissionEntries ?? []).filter(
             (c) =>
               (c.hostId === me.id || (me.uid && c.hostUid === me.uid)) &&
-              ["unpaid", "partial", "overdue", "accrued", "partially_paid"].includes(c.status),
+              !c.isTest &&
+              ["unpaid", "partial", "overdue", "accrued", "partially_paid", "adjusted"].includes(
+                c.status,
+              ) &&
+              c.commissionAmount > c.paidAmount,
           )
         : [],
     [app.commissionEntries, me],

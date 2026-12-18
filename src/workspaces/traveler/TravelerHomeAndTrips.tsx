@@ -723,6 +723,17 @@ export function TravelerBookingsPage() {
                           ? ` · ${DIRECT_PAYMENT_METHOD_LABELS[b.paymentMethod]}`
                           : ""}
                       </p>
+                      {(b.hostStayConfirmation === "confirmed" ||
+                        b.travelerStayConfirmation === "confirmed") && (
+                        <p className="mt-1 text-xs font-medium text-[#0F4C45]">
+                          {b.hostStayConfirmation === "confirmed" &&
+                          b.travelerStayConfirmation === "confirmed"
+                            ? "Обидві сторони підтвердили проживання та пряму оплату"
+                            : b.travelerStayConfirmation === "confirmed"
+                              ? "Ви підтвердили проживання та оплату · очікуємо підтвердження власника"
+                              : "Власник підтвердив проживання та оплату · очікує вашого підтвердження"}
+                        </p>
+                      )}
                       {(b.rejectionReason || b.refundReason || b.disputeReason) && (
                         <p className="mt-1.5 text-xs text-amber-700">
                           Примітка: {b.disputeReason || b.refundReason || b.rejectionReason}
@@ -749,8 +760,12 @@ export function TravelerBookingsPage() {
                           className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
                           onClick={() => {
                             try {
-                              submitStayConfirmation(b.id, "traveler", "confirmed");
-                              toast.success("Проживання підтверджено");
+                              const res = submitStayConfirmation(b.id, "traveler", "confirmed");
+                              toast.success(
+                                res.status === "completed"
+                                  ? "Проживання та оплату підтверджено обома сторонами"
+                                  : "Ваше підтвердження зафіксовано — очікуємо підтвердження власника",
+                              );
                             } catch (err) {
                               toast.error(
                                 err instanceof Error ? err.message : "Помилка підтвердження",
@@ -758,7 +773,7 @@ export function TravelerBookingsPage() {
                             }
                           }}
                         >
-                          <CheckCircle2 className="size-3.5" /> Підтвердити проживання
+                          <CheckCircle2 className="size-3.5" /> Підтвердити проживання та оплату
                         </Button>
                       )}
                       {b.status === "completed" && !alreadyReviewed && (
