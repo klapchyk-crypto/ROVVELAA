@@ -15,16 +15,14 @@ import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 const LINKS = [
   { to: "/", label: "Карта", icon: MapIcon },
-  { to: "/favorites", label: "Обране", icon: Heart },
-  { to: "/trips", label: "Бронювання", icon: CalendarCheck },
-  { to: "/profile", label: "Профіль", icon: User },
+  { to: "/account/favorites", label: "Обране", icon: Heart },
+  { to: "/account/bookings", label: "Бронювання", icon: CalendarCheck },
+  { to: "/account/profile", label: "Профіль", icon: User },
 ] as const;
 
 function emailBadge(status: string) {
-  if (status === "sent") return "Email надіслано";
-  if (status === "queued_unconfigured") return "В кабінеті · Email не підключено";
-  if (status === "failed") return "В кабінеті · Помилка email";
-  return "В кабінеті";
+  if (status === "sent") return "Надіслано на email";
+  return "У кабінеті";
 }
 
 export function TravelNavLinks() {
@@ -131,7 +129,7 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
         {children}
       </main>
       <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t px-3 pb-8 pt-5 text-xs text-muted-foreground sm:px-5">
-        <span>© {new Date().getFullYear()} ROVVELA NEXT · Україна</span>
+        <span>© {new Date().getFullYear()} ROVVELA · Україна</span>
         <nav
           aria-label="Юридичні документи"
           className="flex flex-wrap items-center gap-x-4 gap-y-1.5"

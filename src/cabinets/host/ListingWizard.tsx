@@ -848,5 +848,13 @@ export function ListingWizard() {
 }
 
 export function HostAddListingPage() {
-  return <ListingWizard />;
+  const app = useApp();
+
+  useEffect(() => {
+    if (app.draft && app.draft.listingId) {
+      clearDraft();
+    }
+  }, [app.draft]);
+
+  return <ListingWizard key={app.draft?.listingId ? "reset-new" : "new-listing"} />;
 }

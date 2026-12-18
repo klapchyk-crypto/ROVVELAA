@@ -662,12 +662,34 @@ export function HostEditListingPage({ listingId }: { listingId?: string } = {}) 
   const params = useParams({ strict: false }) as { id?: string };
   const targetId = listingId ?? params.id;
   const app = useApp();
+  const session = useAuthSession();
+  const targetListing = useMemo(
+    () => (targetId ? app.listings.find((l) => l.id === targetId && l.status !== "deleted") : undefined),
+    [app.listings, targetId],
+  );
 
   useEffect(() => {
-    if (targetId && app.draft?.listingId !== targetId) {
+    if (targetId && targetListing && app.draft?.listingId !== targetId) {
       editListingAsDraft(targetId, 1);
     }
-  }, [targetId, app.draft?.listingId]);
+  }, [targetId, targetListing, app.draft?.listingId]);
 
-  return <ListingWizard />;
+  if (targetId && !targetListing && !session.syncing) {
+    return (
+      <Panel>
+        <EmptyState
+          icon={Building2}
+          title="Об'єкт не знайдено"
+          description="Можливо, його було видалено або у вас немає прав для редагування цього оголошення."
+          action={
+            <Button asChild variant="outline">
+              <Link to="/host/listings">Повернутися до моїх об'єктів</Link>
+            </Button>
+          }
+        />
+      </Panel>
+    );
+  }
+
+  return <ListingWizard key={targetId || "edit"} />;
 }

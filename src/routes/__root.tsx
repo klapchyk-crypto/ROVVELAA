@@ -25,6 +25,25 @@ import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
+const LEGACY_PATH_REDIRECTS: Record<string, string> = {
+  "/register": "/login",
+  "/signup": "/login",
+  "/sign-up": "/login",
+  "/signin": "/login",
+  "/sign-in": "/login",
+  "/auth": "/login",
+  "/owner": "/host",
+  "/owners": "/host",
+  "/traveler": "/account",
+  "/cabinet": "/account",
+  "/dashboard": "/account",
+  "/bookings": "/account/bookings",
+  "/messages": "/account/messages",
+  "/notifications": "/account/notifications",
+  "/settings": "/account/profile",
+  "/support": "/account/support",
+};
+
 function getRescuedNotFoundHref(): string | null {
   if (typeof window === "undefined") return null;
   const normalized = normalizeSpaInitialPath(
@@ -38,13 +57,32 @@ function getRescuedNotFoundHref(): string | null {
       ? normalized.slice(basePrefix.length) || "/"
       : normalized;
   }
-  const trimmedPath = window.location.pathname.replace(/\/+$/, "");
+  const basePrefix = getAppBasePath();
+  const rawPath = window.location.pathname;
+  const relativePath =
+    basePrefix && rawPath.startsWith(basePrefix) ? rawPath.slice(basePrefix.length) || "/" : rawPath;
+  const trimmedPath = relativePath.replace(/\/+$/, "").toLowerCase();
+
   if (
     trimmedPath.endsWith("/auth/callback") ||
     hasAuthCallbackParams(window.location.search, window.location.hash)
   ) {
     return `/auth/callback${window.location.search}${window.location.hash}`;
   }
+
+  if (trimmedPath in LEGACY_PATH_REDIRECTS) {
+    return `${LEGACY_PATH_REDIRECTS[trimmedPath]}${window.location.search}`;
+  }
+  if (trimmedPath.startsWith("/owner/")) {
+    return `/host${trimmedPath.slice("/owner".length)}${window.location.search}`;
+  }
+  if (trimmedPath.startsWith("/traveler/")) {
+    return `/account${trimmedPath.slice("/traveler".length)}${window.location.search}`;
+  }
+  if (trimmedPath.startsWith("/cabinet/")) {
+    return `/account${trimmedPath.slice("/cabinet".length)}${window.location.search}`;
+  }
+
   return null;
 }
 
@@ -59,11 +97,11 @@ function NotFoundComponent() {
 
   if (rescuedHref) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <div className="max-w-md text-center">
-          <div className="mx-auto size-9 animate-spin rounded-full border-2 border-border border-t-primary" />
-          <h1 className="mt-5 text-xl font-semibold text-foreground">Завершуємо перехід…</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
+      <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
+        <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
+          <div className="mx-auto size-9 animate-spin rounded-full border-2 border-neutral-300 border-t-[#0F4C45]" />
+          <h1 className="mt-5 text-xl font-semibold text-neutral-950">Завершуємо перехід…</h1>
+          <p className="mt-2 text-sm text-neutral-600">
             Перенаправляємо вас до відповідного розділу ROVVELA.
           </p>
         </div>
@@ -72,25 +110,32 @@ function NotFoundComponent() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">Сторінку не знайдено</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Такої сторінки немає або її перенесено.
+    <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
+      <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0F4C45]">ROVVELA</p>
+        <h1 className="mt-2 font-display text-6xl font-bold text-neutral-950">404</h1>
+        <h2 className="mt-3 text-xl font-semibold text-neutral-950">Сторінку не знайдено</h2>
+        <p className="mt-2 text-sm text-neutral-600">
+          Такої сторінки немає або її адресу було оновлено.
         </p>
         {typeof window !== "undefined" && window.location.pathname && (
-          <p className="mt-1 font-mono text-xs text-muted-foreground/70 break-all">
+          <p className="mt-2 break-all font-mono text-xs text-neutral-400">
             {window.location.pathname}
           </p>
         )}
-        <div className="mt-6">
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           <Link
             to="/"
             search={{}}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex h-11 items-center justify-center rounded-xl bg-[#0F4C45] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0B3B35]"
           >
             На головну
+          </Link>
+          <Link
+            to="/account"
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-neutral-300 bg-white/70 px-5 text-sm font-medium text-neutral-800 transition-colors hover:bg-white"
+          >
+            Особистий кабінет
           </Link>
         </div>
       </div>
@@ -106,27 +151,27 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   }, [error]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+    <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
+      <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
+        <h1 className="text-xl font-semibold tracking-tight text-neutral-950">
           Сторінка не завантажилася
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Щось пішло не так. Спробуйте оновити сторінку або поверніться на головну.
+        <p className="mt-2 text-sm text-neutral-600">
+          Щось пішло не так. Спробуйте оновити сторінку або поверніться на головну карту.
         </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
           <button
             onClick={() => {
               router.invalidate();
               reset();
             }}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex h-11 items-center justify-center rounded-xl bg-[#0F4C45] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0B3B35]"
           >
             Спробувати ще раз
           </button>
           <a
             href={getAppBasePath() ? `${getAppBasePath()}/` : "/"}
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-neutral-300 bg-white/70 px-5 text-sm font-medium text-neutral-800 transition-colors hover:bg-white"
           >
             На головну
           </a>

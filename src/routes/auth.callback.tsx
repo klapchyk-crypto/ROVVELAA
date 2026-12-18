@@ -123,7 +123,7 @@ function AuthCallbackPage() {
   return (
     <TravelShell>
       <div className="mx-auto max-w-md py-12">
-        <div className="rounded-xl border bg-card p-6 text-center shadow-(--shadow-card)">
+        <div className="glass-sheet rounded-3xl p-7 text-center">
           {status === "loading" && (
             <>
               <div className="mx-auto size-9 animate-spin rounded-full border-2 border-border border-t-primary" />

@@ -819,6 +819,9 @@ export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
   const listingRows: Record<string, unknown>[] = [];
   for (const row of rawListingRows) {
     const id = String(row["id"] ?? "");
+    if (row["deleted_at"] || row["status"] === "deleted") {
+      continue;
+    }
     if (isDemoListingRow(row)) {
       if (id) demoListingIds.add(id);
     } else {
@@ -1037,6 +1040,9 @@ export async function loadAuthenticatedUserData(
   const listingRows: Record<string, unknown>[] = [];
   for (const row of rawListingRows) {
     const id = String(row["id"] ?? "");
+    if (row["deleted_at"] || row["status"] === "deleted") {
+      continue;
+    }
     if (isDemoListingRow(row)) {
       if (id) demoListingIds.add(id);
     } else {
@@ -1103,9 +1109,10 @@ export async function loadAuthenticatedUserData(
   const commissionRateHistory = (
     (commissionRateHistoryRes.data ?? []) as Record<string, unknown>[]
   ).map(mapCommissionRateChangeRow);
+  const canSeeTestRecords = isAdmin || Boolean(currentUserRecord.isTester);
   const notifications = ((notifsRes.data ?? []) as Record<string, unknown>[])
     .map(mapNotificationRow)
-    .filter((n) => !demoUserIds.has(n.userId));
+    .filter((n) => !demoUserIds.has(n.userId) && (canSeeTestRecords || !n.isTest));
   const notices = mapHostNoticesFromNotifications(notifications);
   const threads = mapMessagesToThreads((messagesRes.data ?? []) as Record<string, unknown>[]).filter(
     (t) =>
@@ -1452,9 +1459,13 @@ export async function persistListing(
   if (error) throw new Error(error.message);
 
   // Sync listing_photos
-  await client.from("listing_photos").delete().eq("listing_id", listing.id);
+  const { error: delPhotosErr } = await client
+    .from("listing_photos")
+    .delete()
+    .eq("listing_id", listing.id);
+  if (delPhotosErr) throw new Error(`Не вдалося оновити фото об'єкта: ${delPhotosErr.message}`);
   if (listing.photos.length > 0) {
-    await client.from("listing_photos").insert(
+    const { error: insPhotosErr } = await client.from("listing_photos").insert(
       listing.photos.map((url, idx) => ({
         listing_id: listing.id,
         storage_bucket: "listing-photos",
@@ -1463,20 +1474,30 @@ export async function persistListing(
         is_cover: idx === 0,
       })),
     );
+    if (insPhotosErr) throw new Error(`Не вдалося зберегти фото об'єкта: ${insPhotosErr.message}`);
   }
 
   // Sync listing_amenities
-  await client.from("listing_amenities").delete().eq("listing_id", listing.id);
+  const { error: delAmenErr } = await client
+    .from("listing_amenities")
+    .delete()
+    .eq("listing_id", listing.id);
+  if (delAmenErr) throw new Error(`Не вдалося оновити зручності: ${delAmenErr.message}`);
   if (listing.amenities.length > 0) {
-    await client.from("listing_amenities").insert(
-      listing.amenities.map((code) => ({ listing_id: listing.id, amenity_code: code })),
-    );
+    const { error: insAmenErr } = await client
+      .from("listing_amenities")
+      .insert(listing.amenities.map((code) => ({ listing_id: listing.id, amenity_code: code })));
+    if (insAmenErr) throw new Error(`Не вдалося зберегти зручності: ${insAmenErr.message}`);
   }
 
   // Sync seasonal_prices
-  await client.from("seasonal_prices").delete().eq("listing_id", listing.id);
+  const { error: delSeasonErr } = await client
+    .from("seasonal_prices")
+    .delete()
+    .eq("listing_id", listing.id);
+  if (delSeasonErr) throw new Error(`Не вдалося оновити сезонні ціни: ${delSeasonErr.message}`);
   if (listing.seasonal.length > 0) {
-    await client.from("seasonal_prices").insert(
+    const { error: insSeasonErr } = await client.from("seasonal_prices").insert(
       listing.seasonal.map((sp) => ({
         id: sp.id,
         listing_id: listing.id,
@@ -1486,14 +1507,16 @@ export async function persistListing(
         nightly_price: sp.price,
       })),
     );
+    if (insSeasonErr) throw new Error(`Не вдалося зберегти сезонні ціни: ${insSeasonErr.message}`);
   }
 
   // Sync host-blocked calendar dates in availability (never touch booked locks!)
-  await client
+  const { error: delAvailErr } = await client
     .from("availability")
     .delete()
     .eq("listing_id", listing.id)
     .eq("status", "blocked");
+  if (delAvailErr) throw new Error(`Не вдалося оновити календар: ${delAvailErr.message}`);
   if (listing.blockedDates.length > 0) {
     const withReasonRows = listing.blockedDates.map((day) => ({
       listing_id: listing.id,
@@ -1507,7 +1530,7 @@ export async function persistListing(
       .upsert(withReasonRows, { onConflict: "listing_id,day", ignoreDuplicates: true });
     // Graceful fallback if migration 0011 (`availability.reason`) has not been applied yet
     if (avErr && /reason|schema cache|column/i.test(avErr.message)) {
-      await client.from("availability").upsert(
+      const { error: fallbackAvErr } = await client.from("availability").upsert(
         listing.blockedDates.map((day) => ({
           listing_id: listing.id,
           day,
@@ -1516,6 +1539,11 @@ export async function persistListing(
         })),
         { onConflict: "listing_id,day", ignoreDuplicates: true },
       );
+      if (fallbackAvErr) {
+        throw new Error(`Не вдалося зберегти заблоковані дати: ${fallbackAvErr.message}`);
+      }
+    } else if (avErr) {
+      throw new Error(`Не вдалося зберегти заблоковані дати: ${avErr.message}`);
     }
   }
 

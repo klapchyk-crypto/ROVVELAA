@@ -48,7 +48,7 @@ export function LegalIndexPage() {
       <div className="space-y-6">
         <PageHeader
           title="Юридичні документи ROVVELA"
-          description={`Повний пакет із ${docs.length} правил і політик платформи для України (українська мова · GDPR-сумісна структура, готова до локалізації).`}
+          description={`Офіційний пакет із ${docs.length} правил, політик конфіденційності та умов співпраці платформи ROVVELA.`}
         />
 
         <div className="space-y-6">
@@ -65,7 +65,7 @@ export function LegalIndexPage() {
                       key={docItem.slug}
                       to="/legal/$slug"
                       params={{ slug: docItem.slug }}
-                      className="group rounded-xl border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-accent/40"
+                      className="glass-card group rounded-2xl p-4 transition-all hover:border-primary/40 hover:bg-white/85"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="flex items-center gap-2 font-medium group-hover:text-primary">
@@ -139,7 +139,7 @@ export function LegalDocPage() {
           </aside>
 
           {current && (
-            <Card className="space-y-5 p-6 sm:p-8">
+            <Card className="glass-sheet space-y-5 rounded-2xl border-0 p-6 sm:p-8">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
                 <div>
                   <h1 className="text-2xl font-semibold">{current.title}</h1>

@@ -870,6 +870,13 @@ export function AdminSettingsPage({ initialTab = "general" }: { initialTab?: Set
   const [overdueDays, setOverdueDays] = useState(String(app.settings.overdueRestrictionDays ?? 14));
   const [supportEmail, setSupportEmail] = useState(app.settings.supportEmail);
   const [premoderation, setPremoderation] = useState(app.settings.premoderation);
+  const [operatorLegalName, setOperatorLegalName] = useState(app.settings.operatorLegalName ?? "ROVVELA");
+  const [operatorStatus, setOperatorStatus] = useState(app.settings.operatorStatus ?? "");
+  const [operatorEdrpou, setOperatorEdrpou] = useState(app.settings.operatorEdrpou ?? "");
+  const [operatorAddress, setOperatorAddress] = useState(app.settings.operatorAddress ?? "");
+  const [operatorContactEmail, setOperatorContactEmail] = useState(
+    app.settings.operatorContactEmail ?? app.settings.supportEmail,
+  );
 
   const [newRegionName, setNewRegionName] = useState("");
   const [cityInputs, setCityInputs] = useState<Record<string, string>>({});
@@ -963,6 +970,55 @@ export function AdminSettingsPage({ initialTab = "general" }: { initialTab?: Set
             />
             <span>Премодерація нових об'єктів перед публікацією</span>
           </label>
+          <div className="mt-6 border-t border-neutral-200/70 pt-5">
+            <p className="text-sm font-semibold text-neutral-950">
+              Реквізити оператора платформи (для юридичних документів)
+            </p>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              Автоматично підставляються в угоду користувача, публічну оферту та договір власника.
+            </p>
+            <div className="mt-4 grid max-w-2xl gap-4 sm:grid-cols-2">
+              <Field label="Найменування оператора">
+                <input
+                  value={operatorLegalName}
+                  onChange={(e) => setOperatorLegalName(e.target.value)}
+                  className={fieldInputClass}
+                />
+              </Field>
+              <Field label="Організаційно-правова форма">
+                <input
+                  value={operatorStatus}
+                  onChange={(e) => setOperatorStatus(e.target.value)}
+                  className={fieldInputClass}
+                />
+              </Field>
+              <Field label="Код ЄДРПОУ / ІПН">
+                <input
+                  value={operatorEdrpou}
+                  onChange={(e) => setOperatorEdrpou(e.target.value)}
+                  placeholder="Зазначається оператором"
+                  className={fieldInputClass}
+                />
+              </Field>
+              <Field label="Контактний email для документів">
+                <input
+                  value={operatorContactEmail}
+                  onChange={(e) => setOperatorContactEmail(e.target.value)}
+                  className={fieldInputClass}
+                />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Юридична адреса">
+                  <input
+                    value={operatorAddress}
+                    onChange={(e) => setOperatorAddress(e.target.value)}
+                    className={fieldInputClass}
+                  />
+                </Field>
+              </div>
+            </div>
+          </div>
+
           <div className="mt-5">
             <Button
               className="bg-slate-900 text-white hover:bg-slate-800"
@@ -975,8 +1031,13 @@ export function AdminSettingsPage({ initialTab = "general" }: { initialTab?: Set
                       overdueRestrictionDays: Number(overdueDays),
                       supportEmail: supportEmail.trim(),
                       premoderation,
+                      operatorLegalName: operatorLegalName.trim(),
+                      operatorStatus: operatorStatus.trim(),
+                      operatorEdrpou: operatorEdrpou.trim(),
+                      operatorAddress: operatorAddress.trim(),
+                      operatorContactEmail: operatorContactEmail.trim(),
                     },
-                    "Оновлення системних налаштувань у ROVVELA CONTROL",
+                    "Оновлення системних налаштувань і реквізитів оператора у ROVVELA CONTROL",
                   );
                   toast.success("Налаштування збережено");
                 } catch (err) {

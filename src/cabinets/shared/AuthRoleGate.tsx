@@ -98,9 +98,9 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
 
   if (!hydrated || !session.authReady || (session.syncing && !session.accountRole && session.uid)) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-white p-6">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="size-7 animate-spin rounded-full border-2 border-neutral-200 border-t-[#0F4C45]" />
+      <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
+        <div className="glass-sheet flex flex-col items-center gap-3 rounded-3xl px-8 py-6 text-center">
+          <div className="size-7 animate-spin rounded-full border-2 border-neutral-300 border-t-[#0F4C45]" />
           <p className="text-sm text-neutral-600">Завантаження кабінету…</p>
         </div>
       </div>
@@ -115,9 +115,11 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
           ? "Кабінет власника (HOST)"
           : "Особистий кабінет мандрівника";
     return (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-        <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8">
-          <p className="text-xs font-medium text-[#0F4C45]">{productLabel}</p>
+      <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
+        <div className="glass-sheet w-full max-w-md rounded-3xl p-8">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F4C45]">
+            {productLabel}
+          </p>
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-neutral-950">
             {title}
           </h1>
@@ -127,12 +129,16 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
           </p>
           <div className="mt-6 flex flex-wrap gap-2.5">
             <Button
-              className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+              className="h-11 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
               onClick={() => void navigate({ to: "/login" })}
             >
               Увійти або зареєструватися
             </Button>
-            <Button variant="outline" onClick={() => void navigate({ to: "/", search: {} })}>
+            <Button
+              variant="outline"
+              className="h-11 rounded-xl bg-white/60"
+              onClick={() => void navigate({ to: "/", search: {} })}
+            >
               До каталогу
             </Button>
           </div>
@@ -143,7 +149,7 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
 
   if (!session.emailVerified) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
+      <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
         <div className="w-full max-w-lg">
           <EmailVerificationCard />
         </div>
@@ -154,9 +160,9 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
   if (requiredRole === "admin") {
     if (serverAdminStatus === "checking") {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-white p-6">
-          <div className="flex flex-col items-center gap-3">
-            <div className="size-7 animate-spin rounded-full border-2 border-neutral-200 border-t-slate-900" />
+        <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
+          <div className="glass-sheet flex flex-col items-center gap-3 rounded-3xl px-8 py-6">
+            <div className="size-7 animate-spin rounded-full border-2 border-neutral-300 border-t-slate-900" />
             <p className="text-sm text-neutral-600">Перевірка прав адміністратора…</p>
           </div>
         </div>
@@ -164,9 +170,9 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
     }
     if (!session.isAdmin || serverAdminStatus === "denied") {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-          <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8">
-            <div className="mb-4 grid size-10 place-items-center rounded-lg bg-red-50 text-red-700">
+        <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
+          <div className="glass-sheet w-full max-w-md rounded-3xl p-8">
+            <div className="mb-4 grid size-10 place-items-center rounded-xl bg-red-500/10 text-red-700">
               <ShieldAlert className="size-5" />
             </div>
             <h1 className="font-display text-xl font-semibold text-neutral-950">
@@ -176,7 +182,7 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
               Панель ROVVELA CONTROL доступна лише підтвердженим адміністраторам платформи.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => void navigate({ to: "/account" })}>
+              <Button variant="outline" className="bg-white/60" onClick={() => void navigate({ to: "/account" })}>
                 До кабінету мандрівника
               </Button>
               <Button variant="ghost" onClick={() => void navigate({ to: "/", search: {} })}>
@@ -197,9 +203,11 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
 
     if (!canBeHost || !hasAgreement) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-          <div className="w-full max-w-xl rounded-xl border border-neutral-200 bg-white p-8">
-            <p className="text-xs font-medium text-[#0F4C45]">ROVVELA HOST</p>
+        <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
+          <div className="glass-sheet w-full max-w-xl rounded-3xl p-8">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F4C45]">
+              ROVVELA HOST
+            </p>
             <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-neutral-950">
               Кабінет власника (HOST)
             </h1>
@@ -207,7 +215,7 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
               Публікуйте житло по всій Україні, керуйте календарем доступності, приймайте прямі
               оплати від гостей та відстежуйте комісію ROVVELA 10% за фактично завершені проживання.
             </p>
-            <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-xs leading-relaxed text-neutral-700">
+            <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-white/60 p-4 text-xs leading-relaxed text-neutral-700">
               <input
                 type="checkbox"
                 checked={hostAgreedChecked}

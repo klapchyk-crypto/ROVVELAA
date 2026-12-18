@@ -41,13 +41,13 @@ export function PaymentCheckoutPage() {
     <TravelShell>
       <div className="mx-auto max-w-2xl px-4 py-8 md:px-6">
         <Link
-          to="/trips"
+          to="/account/bookings"
           className="mb-5 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" /> Повернутися до моїх бронювань
         </Link>
 
-        <Card className="space-y-5 p-6 sm:p-8">
+        <Card className="glass-sheet space-y-5 rounded-2xl border-0 p-6 sm:p-8">
           <div className="flex items-start gap-3">
             <Wallet className="mt-0.5 size-6 shrink-0 text-primary" />
             <div className="space-y-1">
@@ -109,7 +109,9 @@ export function PaymentCheckoutPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void nav({ to: "/trips" })}>Перейти до моїх бронювань</Button>
+            <Button onClick={() => void nav({ to: "/account/bookings" })}>
+              Перейти до моїх бронювань
+            </Button>
             <Button variant="outline" onClick={() => void nav({ to: "/" })}>
               <ShieldCheck className="mr-1.5 size-4" /> На карту України
             </Button>

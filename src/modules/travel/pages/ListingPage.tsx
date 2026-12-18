@@ -287,7 +287,7 @@ function BookingCard({
   };
 
   return (
-    <aside className="rounded-xl border bg-card p-5 shadow-(--shadow-float) lg:sticky lg:top-20">
+    <aside className="glass-sheet rounded-2xl p-5 lg:sticky lg:top-20">
       <div className="flex items-baseline justify-between gap-2">
         <p>
           <span className="tabular font-display text-2xl font-semibold">
