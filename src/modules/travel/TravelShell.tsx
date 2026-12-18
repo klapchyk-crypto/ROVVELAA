@@ -58,13 +58,13 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
   const hasUnread = myNotifications.some((n) => !n.read);
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-1.5 px-2.5 sm:gap-2 sm:px-5">
+    <div className="rovvela-canvas min-h-screen">
+      <header className="glass-nav sticky top-0 z-30 border-b">
+        <div className="mx-auto flex h-15 max-w-7xl items-center gap-1.5 px-2.5 sm:gap-2 sm:px-5">
           <Logo sub="TRAVEL" />
           <Link
             to="/about"
-            className="ml-2 flex h-9 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:text-foreground sm:ml-4"
+            className="ml-2 flex h-9 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-neutral-700 transition-colors hover:bg-white/60 hover:text-neutral-950 data-[status=active]:bg-white/80 data-[status=active]:text-neutral-950 sm:ml-4"
           >
             Про нас
           </Link>

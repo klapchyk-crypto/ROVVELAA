@@ -204,9 +204,113 @@ export function HostBookingsPage({ initialTab = "all" }: { initialTab?: BookingT
             description="Нові запити та підтверджені проживання гостей з'являться у цьому списку."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            {/* Mobile HutsHub Card List */}
+            <div className="divide-y divide-neutral-900/[0.08] md:hidden">
+              {filtered.map((b) => {
+                const listing = listingsById.get(b.listingId);
+                const guest =
+                  usersById.get(b.travelerId) ??
+                  (b.travelerUid ? usersById.get(b.travelerUid) : undefined);
+                const canConfirmStay =
+                  (b.status === "confirmed" ||
+                    b.status === "checked_in" ||
+                    b.status === "awaiting_stay_confirmation") &&
+                  b.hostStayConfirmation !== "confirmed";
+
+                return (
+                  <div key={b.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-display text-sm font-semibold text-neutral-950">
+                          {listing?.title ?? "Об'єкт"}
+                        </p>
+                        <p className="mt-0.5 text-xs text-neutral-600">
+                          {guest?.name ?? "Гість"} · {b.guests} гостей · #{b.id.slice(0, 8)}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-display text-sm font-semibold text-neutral-950 tabular-nums">
+                        {money(b.total, b.currency ?? "UAH")}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-700 tabular-nums">
+                      <span>
+                        {fmtRange(b.from, b.to)} · {b.nights} ночей
+                      </span>
+                      <BookingStatusLabel status={b.status} />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {b.status === "pending" && (
+                        <>
+                          <Button
+                            size="sm"
+                            className="h-10 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                            onClick={() => {
+                              try {
+                                setBookingStatus(b.id, "confirmed");
+                                toast.success("Бронювання підтверджено");
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Помилка");
+                              }
+                            }}
+                          >
+                            Підтвердити
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-10 rounded-xl bg-white/80"
+                            onClick={() =>
+                              setConfirmReq({
+                                title: "Відхилити запит?",
+                                description: "Вкажіть причину відхилення для гостя.",
+                                confirmLabel: "Відхилити",
+                                destructive: true,
+                                reasonLabel: "Причина відхилення",
+                                onConfirm: (reason) => {
+                                  try {
+                                    rejectBooking(b.id, reason);
+                                    toast.success("Запит відхилено");
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Помилка");
+                                  }
+                                },
+                              })
+                            }
+                          >
+                            Відхилити
+                          </Button>
+                        </>
+                      )}
+                      {canConfirmStay && (
+                        <Button
+                          size="sm"
+                          className="h-10 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                          onClick={() => handleStayConfirm(b.id, "confirmed")}
+                        >
+                          Підтвердити проживання та оплату
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-10 rounded-xl bg-white/80"
+                        onClick={() => setSelectedId(b.id)}
+                      >
+                        Деталі
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Operational Table */}
+            <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[740px] text-left text-sm">
-              <thead className="border-b border-neutral-200 bg-neutral-50/80 text-xs font-medium text-neutral-500">
+              <thead className="border-b border-neutral-900/[0.08] bg-white/50 text-xs font-medium text-neutral-600">
                 <tr>
                   <th className="px-5 py-3">Об'єкт і гість</th>
                   <th className="px-4 py-3">Дати</th>
@@ -317,12 +421,13 @@ export function HostBookingsPage({ initialTab = "all" }: { initialTab?: BookingT
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Panel>
 
       {/* Booking detail modal */}
       <Dialog open={Boolean(selectedBooking)} onOpenChange={(o) => !o && setSelectedId(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="glass-sheet max-w-lg rounded-3xl border-white/75">
           {selectedBooking && (() => {
             const listing = listingsById.get(selectedBooking.listingId);
             const guest = usersById.get(selectedBooking.travelerId);
@@ -700,6 +805,25 @@ export function HostCalendarPage() {
             title={listing.title}
             description={`Базова ціна: ${money(listing.price, listing.currency)}/ніч · Мін. ночей: ${listing.minNights}`}
           >
+            {/* Crystal-clear HutsHub visual legend */}
+            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-neutral-900/[0.08] bg-white/60 px-3.5 py-2.5 text-xs text-neutral-700">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-3 rounded-sm border border-neutral-300 bg-white" />
+                Вільно
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-3 rounded-sm bg-[#0F4C45]" />
+                Заброньовано
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-3 rounded-sm bg-amber-400" />
+                Очікує запит
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-3 rounded-sm bg-neutral-400" />
+                Закрито власником
+              </span>
+            </div>
             <DateGrid
               mode="owner"
               blocked={listing.blockedDates}

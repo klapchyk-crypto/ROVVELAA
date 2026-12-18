@@ -234,7 +234,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
 
   return (
     <AuthRoleGate requiredRole="admin" productLabel="ROVVELA CONTROL">
-      <div className="flex min-h-screen bg-[#F8FAFC] text-neutral-950">
+      <div className="rovvela-canvas flex min-h-screen text-neutral-950">
         {/* Desktop fixed sidebar */}
         <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 lg:block">
           {sidebarContent}
@@ -244,7 +244,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
         {drawerOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
-              className="fixed inset-0 bg-slate-950/50"
+              className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
               onClick={() => setDrawerOpen(false)}
             />
             <div className="relative z-10 h-full w-72 max-w-[85vw]">{sidebarContent}</div>
@@ -253,7 +253,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
 
         {/* Main analytical workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur-sm sm:px-6 lg:px-8">
+          <header className="glass-nav sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -302,7 +302,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
         <nav
           data-testid="control-mobile-bottom-nav"
           aria-label="Швидка навігація адміністратора"
-          className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white lg:hidden"
+          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-5 border-t lg:hidden"
         >
           {mobileTabs.map((tab) => {
             const active = isRouteActive(pathname, tab);

@@ -597,7 +597,7 @@ export function SearchBar({
           role="dialog"
           aria-label="Вибір населеного пункту"
           data-testid="search-popover-destination"
-          className="absolute left-0 top-full z-50 mt-2.5 w-[min(92vw,26rem)] animate-rise rounded-xl border bg-popover p-4 text-popover-foreground shadow-float"
+          className="glass-sheet absolute left-0 top-full z-50 mt-2.5 w-[min(92vw,26rem)] animate-rise rounded-2xl p-4 text-neutral-950"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-foreground">Куди їдемо?</span>
@@ -715,7 +715,7 @@ export function SearchBar({
 
       {/* INDEPENDENT POPOVER 2: Calendar Range Picker */}
       {activePanel === "dates" && (
-        <div className="absolute left-1/2 top-full z-50 mt-2.5 w-[min(92vw,22rem)] -translate-x-1/2 animate-rise rounded-xl border bg-popover p-4 text-popover-foreground shadow-float">
+        <div className="glass-sheet absolute left-1/2 top-full z-50 mt-2.5 w-[min(92vw,22rem)] -translate-x-1/2 animate-rise rounded-2xl p-4 text-neutral-950">
           <RangeCalendarPanel
             from={draft.from}
             to={draft.to}
@@ -739,7 +739,7 @@ export function SearchBar({
           role="dialog"
           aria-label="Вибір кількості гостей"
           data-testid="search-popover-guests"
-          className="absolute right-0 top-full z-50 mt-2.5 w-[min(92vw,21rem)] animate-rise rounded-xl border bg-popover p-4 text-popover-foreground shadow-float"
+          className="glass-sheet absolute right-0 top-full z-50 mt-2.5 w-[min(92vw,21rem)] animate-rise rounded-2xl p-4 text-neutral-950"
         >
           <div className="mb-1 flex items-center justify-between border-b pb-2.5">
             <div>

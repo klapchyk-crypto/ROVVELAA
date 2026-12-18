@@ -16,13 +16,13 @@ export function fmtRange(from: string, to: string): string {
 }
 
 export const fieldInputClass =
-  "h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 transition-colors focus:border-[#0F4C45] focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/15 disabled:cursor-not-allowed disabled:bg-neutral-50";
+  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-sm text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60";
 
 export const fieldTextareaClass =
-  "w-full rounded-lg border border-neutral-200 bg-white px-3 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 transition-colors focus:border-[#0F4C45] focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/15 disabled:cursor-not-allowed disabled:bg-neutral-50";
+  "w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 py-2.5 text-sm text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60";
 
 export const fieldSelectClass =
-  "h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 transition-colors focus:border-[#0F4C45] focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/15";
+  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-sm text-neutral-950 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18";
 
 /** Clean page header with optional right-aligned actions. */
 export function CabinetHeader({
@@ -35,13 +35,13 @@ export function CabinetHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 border-b border-neutral-200/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-3 border-b border-neutral-900/[0.08] pb-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-neutral-950 text-balance">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-neutral-950 text-balance sm:text-[28px]">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-neutral-600">{subtitle}</p>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-neutral-600">{subtitle}</p>
         )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -49,7 +49,7 @@ export function CabinetHeader({
   );
 }
 
-/** Single-elevation flat bordered section surface (no nested cards). */
+/** Translucent Glassmorphism section surface with subtle luminous border (no nested cards). */
 export function Panel({
   title,
   description,
@@ -67,17 +67,20 @@ export function Panel({
 }) {
   return (
     <section
-      className={cn("overflow-hidden rounded-xl border border-neutral-200/90 bg-white", className)}
+      className={cn(
+        "glass-card overflow-hidden rounded-2xl transition-shadow duration-200",
+        className,
+      )}
     >
       {(title || description || action) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-900/[0.07] px-5 py-4">
           <div className="min-w-0">
             {title && (
               <h2 className="font-display text-base font-semibold tracking-tight text-neutral-950">
                 {title}
               </h2>
             )}
-            {description && <p className="mt-0.5 text-xs text-neutral-500">{description}</p>}
+            {description && <p className="mt-0.5 text-xs text-neutral-600">{description}</p>}
           </div>
           {action && <div className="shrink-0">{action}</div>}
         </div>
@@ -87,7 +90,7 @@ export function Panel({
   );
 }
 
-/** Stripe-inspired crisp metric strip separated by hairline dividers. */
+/** Translucent metric strip separated by hairline dividers. */
 export interface MetricCell {
   label: string;
   value: string | number;
@@ -105,13 +108,13 @@ export function KpiRow({ items, columns = 4 }: { items: MetricCell[]; columns?: 
   return (
     <div
       className={cn(
-        "grid divide-y divide-neutral-200/80 overflow-hidden rounded-xl border border-neutral-200/90 bg-white sm:divide-x sm:divide-y-0",
+        "glass-card grid divide-y divide-neutral-900/[0.07] overflow-hidden rounded-2xl sm:divide-x sm:divide-y-0",
         colsClass,
       )}
     >
       {items.map((item) => (
-        <div key={item.label} className="px-5 py-4">
-          <p className="text-xs font-medium text-neutral-500">{item.label}</p>
+        <div key={item.label} className="px-4 py-4 sm:px-5">
+          <p className="text-xs font-medium text-neutral-600">{item.label}</p>
           <p
             className={cn(
               "mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums",
@@ -126,7 +129,7 @@ export function KpiRow({ items, columns = 4 }: { items: MetricCell[]; columns?: 
           >
             {item.value}
           </p>
-          {item.note && <p className="mt-1 text-xs text-neutral-500">{item.note}</p>}
+          {item.note && <p className="mt-1 text-xs text-neutral-600">{item.note}</p>}
         </div>
       ))}
     </div>
@@ -190,7 +193,7 @@ export function CommissionStatusLabel({ status }: { status: CommissionEntryStatu
   return <StatusLabel tone={tone} label={COMMISSION_STATUS_LABELS[status] ?? status} />;
 }
 
-/** Interactive segmented filter buttons (single-line, keyboard accessible). */
+/** Interactive frosted-glass segmented filter buttons (single-line, touch-friendly). */
 export function FilterTabs<T extends string>({
   value,
   onChange,
@@ -201,7 +204,7 @@ export function FilterTabs<T extends string>({
   options: { value: T; label: string; count?: number }[];
 }) {
   return (
-    <div className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-neutral-100 p-1">
+    <div className="no-scrollbar glass-soft inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl p-1">
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -210,15 +213,15 @@ export function FilterTabs<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors",
+              "inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
               active
-                ? "bg-white text-neutral-950 shadow-xs"
-                : "text-neutral-600 hover:text-neutral-950",
+                ? "bg-white/90 text-neutral-950 shadow-xs"
+                : "text-neutral-700 hover:bg-white/45 hover:text-neutral-950",
             )}
           >
             <span>{opt.label}</span>
             {opt.count !== undefined && (
-              <span className="tabular-nums text-[11px] text-neutral-400">{opt.count}</span>
+              <span className="tabular-nums text-[11px] text-neutral-500">{opt.count}</span>
             )}
           </button>
         );
@@ -227,7 +230,7 @@ export function FilterTabs<T extends string>({
   );
 }
 
-/** Compact inline search box. */
+/** Compact inline frosted search box. */
 export function SearchBox({
   value,
   onChange,
@@ -241,13 +244,13 @@ export function SearchBox({
 }) {
   return (
     <div className={cn("relative", className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-400" />
+      <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-neutral-500" />
       <input
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={cn(fieldInputClass, "pl-9")}
+        className={cn(fieldInputClass, "pl-10")}
       />
     </div>
   );
@@ -266,13 +269,13 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="grid size-11 place-items-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-500">
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="glass-soft grid size-12 place-items-center rounded-2xl text-[#0F4C45]">
         <Icon className="size-5" />
       </div>
       <h3 className="mt-4 font-display text-base font-semibold text-neutral-950">{title}</h3>
       {description && (
-        <p className="mt-1.5 max-w-md text-sm leading-relaxed text-neutral-500">{description}</p>
+        <p className="mt-1.5 max-w-md text-sm leading-relaxed text-neutral-600">{description}</p>
       )}
       {action && <div className="mt-5">{action}</div>}
     </div>

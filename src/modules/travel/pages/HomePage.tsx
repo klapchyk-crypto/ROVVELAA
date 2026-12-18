@@ -178,39 +178,39 @@ function SelectedCard({
         width: `${placement.width}px`,
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[35] animate-rise rounded-xl border border-foreground/15 bg-card/95 text-card-foreground shadow-(--shadow-float) backdrop-blur-xl"
+      className="glass-sheet fixed z-[35] animate-rise rounded-2xl text-card-foreground"
     >
       {/* Subtle directional caret connecting the popup card visually to the clicked price marker */}
       {placement.side === "right" && placement.arrowOffset !== null && (
         <span
           aria-hidden="true"
           style={{ top: `${placement.arrowOffset}px` }}
-          className="pointer-events-none absolute -left-1.5 size-3 -translate-y-1/2 rotate-45 border-b border-l border-foreground/15 bg-card/95"
+          className="pointer-events-none absolute -left-1.5 size-3 -translate-y-1/2 rotate-45 border-b border-l border-white/70 bg-white/80"
         />
       )}
       {placement.side === "left" && placement.arrowOffset !== null && (
         <span
           aria-hidden="true"
           style={{ top: `${placement.arrowOffset}px` }}
-          className="pointer-events-none absolute -right-1.5 size-3 -translate-y-1/2 rotate-45 border-r border-t border-foreground/15 bg-card/95"
+          className="pointer-events-none absolute -right-1.5 size-3 -translate-y-1/2 rotate-45 border-r border-t border-white/70 bg-white/80"
         />
       )}
       {placement.side === "top" && placement.arrowOffset !== null && (
         <span
           aria-hidden="true"
           style={{ left: `${placement.arrowOffset}px` }}
-          className="pointer-events-none absolute -bottom-1.5 size-3 -translate-x-1/2 rotate-45 border-b border-r border-foreground/15 bg-card/95"
+          className="pointer-events-none absolute -bottom-1.5 size-3 -translate-x-1/2 rotate-45 border-b border-r border-white/70 bg-white/80"
         />
       )}
       {placement.side === "bottom" && placement.arrowOffset !== null && (
         <span
           aria-hidden="true"
           style={{ left: `${placement.arrowOffset}px` }}
-          className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-foreground/15 bg-card/95"
+          className="pointer-events-none absolute -top-1.5 size-3 -translate-x-1/2 rotate-45 border-l border-t border-white/70 bg-white/80"
         />
       )}
 
-      <div className="relative overflow-hidden rounded-xl">
+      <div className="relative overflow-hidden rounded-2xl">
         <Link
           to="/listing/$id"
           params={{ id: listing.id }}
@@ -223,6 +223,7 @@ function SelectedCard({
                 alt={listing.title}
                 width={1400}
                 height={933}
+                referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="size-full object-cover"
               />
@@ -694,7 +695,7 @@ export function HomePage() {
 
         <div className="mt-2 flex items-center gap-2 [&>*]:pointer-events-auto">
           <div
-            className="glass no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-full p-1"
+            className="glass-soft no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-full p-1"
             role="tablist"
             aria-label="Категорії"
           >
@@ -705,7 +706,7 @@ export function HomePage() {
               onClick={() => setSearch({ cat: "" })}
               className={cn(
                 chip,
-                !search.cat ? "bg-forest-deep text-ink-foreground" : "hover:bg-accent",
+                !search.cat ? "bg-forest-deep text-ink-foreground shadow-xs" : "hover:bg-white/60",
               )}
             >
               <LayoutGrid className="size-3.5" />
@@ -722,7 +723,7 @@ export function HomePage() {
                   onClick={() => setSearch({ cat: on ? "" : c.id })}
                   className={cn(
                     chip,
-                    on ? "bg-forest-deep text-ink-foreground" : "hover:bg-accent",
+                    on ? "bg-forest-deep text-ink-foreground shadow-xs" : "hover:bg-white/60",
                   )}
                 >
                   <CategoryIcon id={c.id} className="size-3.5" />
@@ -737,8 +738,8 @@ export function HomePage() {
                 type="button"
                 data-testid="filters-popover-trigger"
                 className={cn(
-                  "glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium",
-                  activeFilterCount > 0 && "border-ember",
+                  "glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-all hover:bg-white/75",
+                  activeFilterCount > 0 && "border-ember ring-1 ring-ember/40",
                 )}
               >
                 <SlidersHorizontal className="size-3.5" />
@@ -755,7 +756,7 @@ export function HomePage() {
             <PopoverContent
               align="end"
               sideOffset={10}
-              className="max-h-[75dvh] w-80 overflow-y-auto rounded-xl"
+              className="glass-sheet max-h-[75dvh] w-80 overflow-y-auto rounded-2xl border-white/75"
             >
               <p className="text-sm font-medium">Ціна за ніч</p>
               <p className="tabular mt-1 text-2xl font-display font-semibold">
@@ -845,8 +846,8 @@ export function HomePage() {
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
-          <span className="glass inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-[11px] font-medium text-foreground">
-            <MapPin className="size-3 shrink-0 text-primary" />
+          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-900">
+            <MapPin className="size-3 shrink-0 text-[#0F4C45]" />
             <span>
               {territoryLabel} ·{" "}
               <span data-testid="result-count">

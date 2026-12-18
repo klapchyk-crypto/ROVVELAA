@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { KeyRound, LifeBuoy, Mail, MessageSquare, Send, Shield, UserRound } from "lucide-react";
+import { KeyRound, LifeBuoy, LogOut, Mail, MessageSquare, Send, Shield, UserRound } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { fmtDate } from "@/modules/shared/format";
 import {
   createTicket,
   currentUser,
+  logoutAccount,
   markThreadRead,
   replyUserTicket,
   sendResetPasswordEmail,
@@ -83,8 +84,8 @@ export function TravelerMessagesPage() {
           />
         </Panel>
       ) : (
-        <div className="grid min-h-[480px] overflow-hidden rounded-xl border border-neutral-200 bg-white lg:grid-cols-[300px_1fr]">
-          <div className="divide-y divide-neutral-100 border-b border-neutral-200 lg:border-r lg:border-b-0">
+        <div className="glass-card grid min-h-[480px] overflow-hidden rounded-3xl lg:grid-cols-[300px_1fr]">
+          <div className="divide-y divide-neutral-900/[0.07] border-b border-neutral-900/[0.08] lg:border-r lg:border-b-0">
             {threads.map((t) => {
               const listing = app.listings.find((l) => l.id === t.listingId);
               const host = app.users.find((u) => u.id === t.hostId);
@@ -95,8 +96,8 @@ export function TravelerMessagesPage() {
                   key={t.id}
                   type="button"
                   onClick={() => setSelectedId(t.id)}
-                  className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors ${
-                    isSelected ? "bg-[#0F4C45]/[0.06]" : "hover:bg-neutral-50"
+                  className={`flex min-h-[68px] w-full items-start gap-3 px-4 py-3.5 text-left transition-colors ${
+                    isSelected ? "bg-[#0F4C45]/[0.09]" : "hover:bg-white/60"
                   }`}
                 >
                   <UserAvatar name={host?.name ?? "Власник"} avatarUrl={host?.avatarUrl} size="sm" />
@@ -344,10 +345,23 @@ export function TravelerProfilePage() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="w-full justify-start"
+                className="h-10 w-full justify-start rounded-xl"
                 onClick={() => void navigate({ to: "/account/support" })}
               >
                 <LifeBuoy className="size-4" /> Звернутися до підтримки
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-10 w-full justify-start rounded-xl text-red-700 hover:bg-red-50/80 hover:text-red-800"
+                onClick={() => {
+                  void logoutAccount().then(() => {
+                    toast.success("Ви вийшли з облікового запису");
+                    void navigate({ to: "/", search: {} });
+                  });
+                }}
+              >
+                <LogOut className="size-4" /> Вийти з акаунта
               </Button>
             </div>
           </Panel>

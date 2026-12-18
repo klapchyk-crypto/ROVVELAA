@@ -1,8 +1,10 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  Bell,
   FileText,
   Flag,
   HelpCircle,
+  LogOut,
   MessageSquare,
   Send,
   Star,
@@ -37,6 +39,7 @@ import {
   getCurrentHostAgreementVersion,
   isHostOfRecord,
   isOwnerOfListing,
+  logoutAccount,
   replyReview,
   replyUserTicket,
   saveHostPayoutSettings,
@@ -438,6 +441,7 @@ export function HostNotificationsPage() {
 
 export function HostSettingsPage() {
   const app = useApp();
+  const navigate = useNavigate();
   const me = currentUser(app);
   const agreementVersion = getCurrentHostAgreementVersion(app);
 
@@ -492,9 +496,41 @@ export function HostSettingsPage() {
   return (
     <div className="space-y-6">
       <CabinetHeader
-        title="Налаштування власника"
-        subtitle="Контактні дані, реквізити та юридичний договір співпраці."
+        title="Профіль та налаштування власника"
+        subtitle="Контактні дані, реквізити, фінанси та юридичний договір співпраці."
       />
+
+      {/* Quick Host Hub Links (especially handy from mobile Profile tab) */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Link
+          to="/host/commissions"
+          className="glass-card flex min-h-[68px] items-center gap-3 rounded-2xl p-3.5 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <Wallet className="size-4 shrink-0 text-[#0F4C45]" />
+          <span>Фінанси</span>
+        </Link>
+        <Link
+          to="/host/messages"
+          className="glass-card flex min-h-[68px] items-center gap-3 rounded-2xl p-3.5 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <MessageSquare className="size-4 shrink-0 text-[#0F4C45]" />
+          <span>Повідомлення</span>
+        </Link>
+        <Link
+          to="/host/reviews"
+          className="glass-card flex min-h-[68px] items-center gap-3 rounded-2xl p-3.5 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <Star className="size-4 shrink-0 text-[#0F4C45]" />
+          <span>Відгуки</span>
+        </Link>
+        <Link
+          to="/host/notifications"
+          className="glass-card flex min-h-[68px] items-center gap-3 rounded-2xl p-3.5 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <Bell className="size-4 shrink-0 text-[#0F4C45]" />
+          <span>Сповіщення</span>
+        </Link>
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="Профіль власника">
@@ -578,10 +614,24 @@ export function HostSettingsPage() {
             </Link>
             <Link
               to="/host/support"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-neutral-900/12 bg-white/75 px-3.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-white"
             >
               <HelpCircle className="size-3.5" /> Підтримка
             </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-10 rounded-xl text-red-700 hover:bg-red-50/80 hover:text-red-800"
+              onClick={() => {
+                void logoutAccount().then(() => {
+                  toast.success("Ви вийшли з облікового запису");
+                  void navigate({ to: "/", search: {} });
+                });
+              }}
+            >
+              <LogOut className="size-3.5" /> Вийти
+            </Button>
           </div>
         </div>
       </Panel>

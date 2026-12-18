@@ -152,6 +152,38 @@ export function HostHomePage() {
         ]}
       />
 
+      {/* HutsHub One-Hand Quick Operational Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Link
+          to="/host/calendar"
+          className="glass-card flex min-h-[64px] items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <span>Календар</span>
+          <Calendar className="size-4 text-[#0F4C45]" />
+        </Link>
+        <Link
+          to="/host/bookings"
+          className="glass-card flex min-h-[64px] items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <span>Бронювання</span>
+          <CalendarCheck className="size-4 text-[#0F4C45]" />
+        </Link>
+        <Link
+          to="/host/listings"
+          className="glass-card flex min-h-[64px] items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <span>Об&apos;єкти</span>
+          <Building2 className="size-4 text-[#0F4C45]" />
+        </Link>
+        <Link
+          to="/host/commissions"
+          className="glass-card flex min-h-[64px] items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold text-neutral-950 transition-all hover:bg-white/85"
+        >
+          <span>Фінанси 10%</span>
+          <ArrowRight className="size-4 text-[#0F4C45]" />
+        </Link>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-8">
           <Panel
@@ -283,10 +315,10 @@ export function HostHomePage() {
 
         <div className="space-y-6 lg:col-span-4">
           <Panel title="Потребує уваги" description="Пріоритетні дії власника">
-            <div className="space-y-3 text-sm">
+            <div className="space-y-2.5 text-sm">
               <Link
                 to="/host/requests"
-                className="flex items-center justify-between rounded-lg border border-neutral-200 px-3.5 py-3 transition-colors hover:bg-neutral-50"
+                className="flex min-h-[48px] items-center justify-between rounded-xl border border-neutral-900/10 bg-white/65 px-3.5 py-3 transition-colors hover:bg-white"
               >
                 <span>Запити на бронювання</span>
                 <span className="font-semibold text-neutral-950 tabular-nums">
@@ -295,7 +327,7 @@ export function HostHomePage() {
               </Link>
               <Link
                 to="/host/bookings"
-                className="flex items-center justify-between rounded-lg border border-neutral-200 px-3.5 py-3 transition-colors hover:bg-neutral-50"
+                className="flex min-h-[48px] items-center justify-between rounded-xl border border-neutral-900/10 bg-white/65 px-3.5 py-3 transition-colors hover:bg-white"
               >
                 <span>Очікують підтвердження проживання</span>
                 <span className="font-semibold text-neutral-950 tabular-nums">
@@ -304,7 +336,7 @@ export function HostHomePage() {
               </Link>
               <Link
                 to="/host/commissions"
-                className="flex items-center justify-between rounded-lg border border-neutral-200 px-3.5 py-3 transition-colors hover:bg-neutral-50"
+                className="flex min-h-[48px] items-center justify-between rounded-xl border border-neutral-900/10 bg-white/65 px-3.5 py-3 transition-colors hover:bg-white"
               >
                 <span>Баланс комісії ROVVELA</span>
                 <span className="font-semibold text-neutral-950 tabular-nums">

@@ -41,7 +41,7 @@ function isLinkActive(pathname: string, item: Pick<NavLinkItem, "to" | "exact" |
   const paths = [item.to, ...(item.aliases ?? [])];
   for (const p of paths) {
     if (item.exact) {
-      if (pathname === p) return true;
+      if (pathname === p || pathname === `${p}/`) return true;
     } else if (pathname === p || pathname.startsWith(`${p}/`)) {
       return true;
     }
@@ -50,8 +50,9 @@ function isLinkActive(pathname: string, item: Pick<NavLinkItem, "to" | "exact" |
 }
 
 /**
- * Airbnb-inspired Traveler Cabinet Layout:
- * Clean crisp horizontal top bar, warm neutral content canvas, and thumb-friendly mobile bottom nav.
+ * Airbnb-inspired Traveler Cabinet Layout with unified translucent Glassmorphism:
+ * Airy frosted top bar, ambient canvas, and 5-tab fixed mobile bottom navigation
+ * (Головна · Обране · Поїздки · Повідомлення · Профіль).
  */
 export function TravelerLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
@@ -68,7 +69,8 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
     ),
   ).length;
   const unreadMessages = me
-    ? app.threads.filter((t) => t.travelerId === me.id && t.unread).length
+    ? app.threads.filter((t) => (t.travelerId === me.id || (me.uid && t.travelerUid === me.uid)) && t.unread)
+        .length
     : 0;
   const unreadNotifs = me
     ? app.notifications.filter(
@@ -82,22 +84,31 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
   const navItems: NavLinkItem[] = [
     { to: "/account", label: "Головна", icon: Home, exact: true },
     {
-      to: "/account/bookings",
-      label: "Бронювання",
-      icon: CalendarCheck,
-      badge: activeCount,
-      aliases: ["/trips"],
-    },
-    { to: "/account/trips", label: "Поїздки", icon: Luggage, aliases: ["/account/history"] },
-    {
       to: "/account/favorites",
       label: "Обране",
       icon: Heart,
       badge: app.favorites.length,
       aliases: ["/favorites"],
     },
-    { to: "/account/messages", label: "Повідомлення", icon: MessageSquare, badge: unreadMessages },
-    { to: "/account/notifications", label: "Сповіщення", icon: Bell, badge: unreadNotifs },
+    {
+      to: "/account/bookings",
+      label: "Мої бронювання",
+      icon: CalendarCheck,
+      badge: activeCount,
+      aliases: ["/trips", "/account/trips", "/account/history"],
+    },
+    {
+      to: "/account/messages",
+      label: "Повідомлення",
+      icon: MessageSquare,
+      badge: unreadMessages,
+    },
+    {
+      to: "/account/notifications",
+      label: "Сповіщення",
+      icon: Bell,
+      badge: unreadNotifs,
+    },
     {
       to: "/account/profile",
       label: "Профіль",
@@ -106,18 +117,35 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
     },
   ];
 
-  const mobileTabs = [
+  // Unified 5-tab mobile navigation: Головна · Обране · Поїздки · Повідомлення · Профіль
+  const mobileTabs: NavLinkItem[] = [
     { to: "/account", label: "Головна", icon: Home, exact: true },
     {
-      to: "/account/bookings",
-      label: "Бронювання",
-      icon: CalendarCheck,
-      badge: activeCount,
-      aliases: ["/trips"],
+      to: "/account/favorites",
+      label: "Обране",
+      icon: Heart,
+      badge: app.favorites.length,
+      aliases: ["/favorites"],
     },
-    { to: "/account/trips", label: "Поїздки", icon: Luggage },
-    { to: "/account/favorites", label: "Обране", icon: Heart, aliases: ["/favorites"] },
-    { to: "/account/profile", label: "Профіль", icon: UserRound, aliases: ["/profile"] },
+    {
+      to: "/account/bookings",
+      label: "Поїздки",
+      icon: Luggage,
+      badge: activeCount,
+      aliases: ["/trips", "/account/trips", "/account/history"],
+    },
+    {
+      to: "/account/messages",
+      label: "Повідомлення",
+      icon: MessageSquare,
+      badge: unreadMessages,
+    },
+    {
+      to: "/account/profile",
+      label: "Профіль",
+      icon: UserRound,
+      aliases: ["/profile", "/account/security", "/account/support", "/account/payments", "/account/notifications"],
+    },
   ];
 
   const handleSignOut = () => {
@@ -130,29 +158,28 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
 
   return (
     <AuthRoleGate requiredRole="traveler" productLabel="Кабінет мандрівника">
-      <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-neutral-900">
-        {/* Clean 3-Zone Top Navigation Bar */}
-        <header className="sticky top-0 z-30 border-b border-neutral-200/80 bg-white/95 backdrop-blur-sm">
-          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
-            {/* Zone 1: Wordmark */}
-            <div className="flex items-center gap-3 shrink-0">
+      <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
+        {/* Frosted Translucent Top App Bar */}
+        <header className="glass-nav sticky top-0 z-30 border-b">
+          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:h-16 sm:px-6 lg:px-8">
+            <div className="flex shrink-0 items-center gap-2.5">
               <button
                 type="button"
                 aria-label="Відкрити меню кабінету"
                 onClick={() => setDrawerOpen(true)}
-                className="grid size-9 place-items-center rounded-lg border border-neutral-200 text-neutral-700 hover:bg-neutral-50 lg:hidden"
+                className="glass-soft grid size-10 place-items-center rounded-xl text-neutral-800 transition-colors hover:bg-white/80 lg:hidden"
               >
                 <Menu className="size-4" />
               </button>
               <Link
                 to="/account"
-                className="font-display text-lg font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0"
+                className="font-display text-lg font-bold tracking-tight text-neutral-950 whitespace-nowrap"
               >
                 ROVVELA
               </Link>
             </div>
 
-            {/* Zone 2: Horizontal Clean Typography Navigation */}
+            {/* Desktop Horizontal Navigation */}
             <nav
               aria-label="Навігація кабінету мандрівника"
               className="hidden items-center gap-1 lg:flex"
@@ -164,10 +191,10 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                     key={item.to}
                     to={item.to}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm whitespace-nowrap shrink-0 transition-colors",
+                      "inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm whitespace-nowrap shrink-0 transition-all",
                       active
-                        ? "bg-neutral-100 font-semibold text-neutral-950"
-                        : "text-neutral-600 hover:bg-neutral-50 hover:text-neutral-950",
+                        ? "bg-white/90 font-semibold text-neutral-950 shadow-xs"
+                        : "text-neutral-700 hover:bg-white/55 hover:text-neutral-950",
                     )}
                   >
                     <span>{item.label}</span>
@@ -181,25 +208,40 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
               })}
             </nav>
 
-            {/* Zone 3: Quick Actions & Account */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right Actions */}
+            <div className="flex shrink-0 items-center gap-2">
               <Link
                 to="/"
                 search={{}}
-                className="hidden items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 whitespace-nowrap transition-colors hover:bg-neutral-50 sm:inline-flex"
+                className="glass-soft inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-neutral-800 whitespace-nowrap transition-all hover:bg-white/85"
               >
-                <Compass className="size-3.5 text-[#0F4C45]" /> Каталог
+                <Compass className="size-3.5 text-[#0F4C45]" />
+                <span>Карта житла</span>
               </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  setRole("host");
-                  void navigate({ to: "/host" });
-                }}
-                className="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 whitespace-nowrap transition-colors hover:bg-neutral-100 hover:text-neutral-950 md:inline-flex"
+              <Link
+                to="/account/notifications"
+                aria-label="Сповіщення"
+                className="glass-soft relative grid size-10 place-items-center rounded-xl text-neutral-700 transition-colors hover:bg-white/85 hover:text-neutral-950 lg:hidden"
               >
-                <KeyRound className="size-3.5" /> Власникам
-              </button>
+                <Bell className="size-4" />
+                {unreadNotifs > 0 && (
+                  <span className="absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[10px] font-bold text-white tabular-nums">
+                    {unreadNotifs > 9 ? "9+" : unreadNotifs}
+                  </span>
+                )}
+              </Link>
+              {(session.accountRole === "host" || session.isAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRole("host");
+                    void navigate({ to: "/host" });
+                  }}
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-neutral-700 whitespace-nowrap transition-colors hover:bg-white/60 hover:text-neutral-950 md:inline-flex"
+                >
+                  <KeyRound className="size-3.5" /> Власникам
+                </button>
+              )}
               {session.isAdmin && (
                 <button
                   type="button"
@@ -207,7 +249,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                     setRole("admin");
                     void navigate({ to: "/control" });
                   }}
-                  className="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 whitespace-nowrap transition-colors hover:bg-neutral-100 hover:text-neutral-950 xl:inline-flex"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-neutral-700 whitespace-nowrap transition-colors hover:bg-white/60 hover:text-neutral-950 xl:inline-flex"
                 >
                   <ShieldCheck className="size-3.5" /> Адмін
                 </button>
@@ -217,7 +259,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                 title="Вийти"
                 aria-label="Вийти з облікового запису"
                 onClick={handleSignOut}
-                className="grid size-9 place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950"
+                className="hidden size-10 place-items-center rounded-xl text-neutral-600 transition-colors hover:bg-white/65 hover:text-neutral-950 sm:grid"
               >
                 <LogOut className="size-4" />
               </button>
@@ -225,12 +267,12 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
           </div>
         </header>
 
-        {/* Mobile Navigation Drawer */}
+        {/* Mobile Translucent Drawer */}
         <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
-          <SheetContent side="left" className="w-[280px] bg-white p-0">
+          <SheetContent side="left" className="glass-sheet w-[290px] border-r border-white/70 p-0">
             <SheetTitle className="sr-only">Меню кабінету мандрівника</SheetTitle>
             <div className="flex h-full flex-col">
-              <div className="flex items-center gap-3 border-b border-neutral-200 px-5 py-4">
+              <div className="flex items-center gap-3 border-b border-neutral-900/10 px-5 py-4">
                 <UserAvatar
                   name={me?.name ?? session.displayName ?? "Мандрівник"}
                   avatarUrl={me?.avatarUrl ?? session.photoURL ?? undefined}
@@ -240,11 +282,11 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                   <p className="truncate text-sm font-semibold text-neutral-950">
                     {me?.name ?? session.displayName ?? "Мандрівник"}
                   </p>
-                  <p className="truncate text-xs text-neutral-500">{me?.email ?? session.email}</p>
+                  <p className="truncate text-xs text-neutral-600">{me?.email ?? session.email}</p>
                 </div>
               </div>
 
-              <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
+              <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   const active = isLinkActive(pathname, item);
@@ -254,10 +296,10 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                       to={item.to}
                       onClick={() => setDrawerOpen(false)}
                       className={cn(
-                        "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
+                        "flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all",
                         active
-                          ? "bg-[#0F4C45]/10 font-semibold text-[#0F4C45]"
-                          : "text-neutral-700 hover:bg-neutral-100",
+                          ? "bg-[#0F4C45]/12 font-semibold text-[#0F4C45]"
+                          : "text-neutral-800 hover:bg-white/65",
                       )}
                     >
                       <Icon className="size-4 shrink-0" />
@@ -272,14 +314,14 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                 })}
               </nav>
 
-              <div className="space-y-1 border-t border-neutral-200 p-3">
+              <div className="space-y-1 border-t border-neutral-900/10 p-3">
                 <Link
                   to="/"
                   search={{}}
                   onClick={() => setDrawerOpen(false)}
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                  className="flex min-h-[44px] items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium text-neutral-800 hover:bg-white/65"
                 >
-                  <Compass className="size-4" /> Каталог житла
+                  <Compass className="size-4 text-[#0F4C45]" /> Пошук та карта житла
                 </Link>
                 <button
                   type="button"
@@ -288,9 +330,9 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                     setRole("host");
                     void navigate({ to: "/host" });
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium text-neutral-800 hover:bg-white/65"
                 >
-                  <KeyRound className="size-4" /> Кабінет власника
+                  <KeyRound className="size-4 text-[#0F4C45]" /> Кабінет власника
                 </button>
                 {session.isAdmin && (
                   <button
@@ -300,17 +342,17 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                       setRole("admin");
                       void navigate({ to: "/control" });
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium text-neutral-800 hover:bg-white/65"
                   >
-                    <ShieldCheck className="size-4" /> Панель адміністратора
+                    <ShieldCheck className="size-4 text-[#0F4C45]" /> ROVVELA CONTROL
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                  className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50/80"
                 >
-                  <LogOut className="size-4" /> Вийти
+                  <LogOut className="size-4" /> Вийти з акаунта
                 </button>
               </div>
             </div>
@@ -318,15 +360,15 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
         </Sheet>
 
         {/* Main Content Canvas */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-7 pb-20 sm:px-6 lg:px-8 lg:pb-12">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 lg:px-8 lg:pb-12">
           {children ?? <Outlet />}
         </main>
 
-        {/* Mobile Bottom Tab Bar */}
+        {/* Unified Fixed Mobile Bottom Navigation (5 Tabs) */}
         <nav
           data-testid="traveler-mobile-bottom-nav"
           aria-label="Швидка навігація мандрівника"
-          className="fixed inset-x-0 bottom-0 z-40 grid h-14 grid-cols-5 border-t border-neutral-200 bg-white/95 backdrop-blur-sm lg:hidden"
+          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t lg:hidden"
         >
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
@@ -336,14 +378,14 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                 key={tab.to}
                 to={tab.to}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium",
-                  active ? "text-[#0F4C45]" : "text-neutral-500",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[10px] font-medium tracking-tight transition-colors",
+                  active ? "font-semibold text-[#0F4C45]" : "text-neutral-600",
                 )}
               >
                 <span className="relative">
-                  <Icon className="size-4" />
+                  <Icon className={cn("size-5 transition-transform", active && "scale-105")} />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 rounded-full bg-[#0F4C45] px-1 text-[9px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[9px] font-bold text-white tabular-nums">
                       {tab.badge > 9 ? "9+" : tab.badge}
                     </span>
                   )}

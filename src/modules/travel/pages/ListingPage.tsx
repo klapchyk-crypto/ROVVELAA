@@ -17,7 +17,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -443,7 +443,7 @@ function BookingCard({
       </Button>
       {!session.uid && !demoBlockedForVisitor && (
         <p className="mt-2 text-center text-xs text-muted-foreground">
-          Доступний вхід через Email, Google, Apple або Facebook{" "}
+          Доступний вхід через Google, Apple або Email{" "}
           <Link to="/login" className="font-medium text-primary hover:underline">
             на сторінці входу
           </Link>
@@ -466,6 +466,18 @@ export function ListingPage() {
   useBookingLocks();
   const hydrated = useHydrated();
   const nowRef = useMemo(() => new Date(), []);
+
+  useEffect(() => {
+    if (!id || typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("rovvela_recently_viewed");
+      const prev: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const next = [id, ...prev.filter((x) => typeof x === "string" && x !== id)].slice(0, 8);
+      window.localStorage.setItem("rovvela_recently_viewed", JSON.stringify(next));
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [id]);
   const [calYear, setCalYear] = useState(nowRef.getFullYear());
   const [calMonth, setCalMonth] = useState(nowRef.getMonth());
   const [from, setFrom] = useState("");
@@ -859,7 +871,7 @@ export function ListingPage() {
           {!session.uid ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Увійдіть через Email, Google, Apple або Facebook, щоб розпочати переписку з власником.
+                Увійдіть через Google, Apple або Email, щоб розпочати переписку з власником.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button asChild>

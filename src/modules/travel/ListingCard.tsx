@@ -44,7 +44,7 @@ export function ListingCard({ listing, eager = false }: { listing: Listing; eage
     <Link
       to="/listing/$id"
       params={{ id: listing.id }}
-      className="group relative flex animate-rise flex-col overflow-hidden rounded-xl border bg-card shadow-(--shadow-card) transition-shadow hover:shadow-(--shadow-float)"
+      className="glass-card group relative flex animate-rise flex-col overflow-hidden rounded-2xl transition-all duration-300 hover:-translate-y-0.5 hover:shadow-(--shadow-float)"
     >
       <div className="relative aspect-[4/3] overflow-hidden bg-secondary">
         <img
@@ -52,10 +52,11 @@ export function ListingCard({ listing, eager = false }: { listing: Listing; eage
           alt={listing.title}
           width={1400}
           height={933}
+          referrerPolicy="no-referrer"
           loading={eager ? "eager" : "lazy"}
           className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
         />
-        <span className="glass absolute left-2.5 top-2.5 rounded-full px-2.5 py-1 text-xs font-medium">
+        <span className="glass-soft absolute left-2.5 top-2.5 rounded-full px-2.5 py-1 text-xs font-medium text-neutral-900">
           {def.label}
         </span>
         {listing.isTest && (

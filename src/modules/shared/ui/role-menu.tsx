@@ -94,51 +94,60 @@ export function RoleMenu({
       <DropdownMenuTrigger
         aria-label="Профіль і ролі"
         className={cn(
-          "flex h-9 items-center gap-2 rounded-md border bg-card pl-1 pr-2.5 text-sm font-medium outline-hidden transition-colors hover:bg-accent",
+          "glass-soft flex h-9 items-center gap-2 rounded-full pl-1 pr-2.5 text-sm font-medium text-neutral-900 outline-hidden transition-all hover:bg-white/75",
           className,
         )}
       >
         {user ? (
           <Avatar name={user.name} className="size-7" />
         ) : (
-          <span className="grid size-7 place-items-center rounded-md bg-muted">
+          <span className="grid size-7 place-items-center rounded-full bg-[#0F4C45]/12 text-[#0F4C45]">
             <Compass className="size-4" />
           </span>
         )}
         {!compact && (
           <span className="hidden max-w-32 truncate sm:block">{user ? user.name : "Увійти"}</span>
         )}
-        <ChevronDown className="size-3.5 text-muted-foreground" />
+        <ChevronDown className="size-3.5 text-neutral-600" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
+      <DropdownMenuContent align="end" className="glass-sheet w-72 rounded-2xl border-white/75 p-1.5">
         <DropdownMenuLabel className="font-normal">
-          <div className="truncate text-sm font-semibold">{user ? user.name : "Гість"}</div>
-          <div className="truncate text-xs text-muted-foreground">
+          <div className="truncate text-sm font-semibold text-neutral-950">
+            {user ? user.name : "Гість ROVVELA"}
+          </div>
+          <div className="truncate text-xs text-neutral-600">
             {session.uid
               ? session.emailVerified
                 ? `${session.email}${app.role ? ` · ${ROLE_LABELS[app.role]}` : ""}`
                 : `${session.email ?? ""} · очікує підтвердження`
-              : "Увійдіть через Email, Google, Apple або Facebook"}
+              : "Увійдіть через Google, Apple або Email"}
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
 
         {!session.uid ? (
           <>
-            <DropdownMenuItem onSelect={() => void navigate({ to: "/login" })}>
-              <Compass className="size-4" />
+            <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
+              onSelect={() => void navigate({ to: "/login" })}
+            >
+              <Compass className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
                 Вхід або реєстрація
-                <span className="block text-[11px] text-muted-foreground">
-                  Email, Google, Apple, Facebook
+                <span className="block text-[11px] text-neutral-600">
+                  Google, Apple або Email
                 </span>
               </span>
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={busy} onSelect={() => void handleGoogleSignIn()}>
-              <LogIn className="size-4" />
+            <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
+              disabled={busy}
+              onSelect={() => void handleGoogleSignIn()}
+            >
+              <LogIn className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
-                Увійти через Google
-                <span className="block text-[11px] text-muted-foreground">
+                Продовжити з Google
+                <span className="block text-[11px] text-neutral-600">
                   Швидкий вхід в один клік
                 </span>
               </span>
@@ -146,17 +155,21 @@ export function RoleMenu({
           </>
         ) : !session.emailVerified ? (
           <>
-            <DropdownMenuItem onSelect={() => void navigate({ to: "/login" })}>
+            <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
+              onSelect={() => void navigate({ to: "/login" })}
+            >
               <MailCheck className="size-4 text-ember" />
               <span className="flex-1">
                 Підтвердити електронну пошту
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-[11px] text-neutral-600">
                   Потрібно для бронювань і кабінету
                 </span>
               </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
               onSelect={() => {
                 void logoutAccount().then(() => {
                   toast.success("Ви вийшли з облікового запису");
@@ -173,26 +186,30 @@ export function RoleMenu({
             {visibleRoles.map(({ role, to, icon: Icon, label, hint }) => (
               <DropdownMenuItem
                 key={role}
+                className="min-h-[44px] rounded-xl"
                 onSelect={() => {
                   setRole(role);
                   void navigate({ to });
                 }}
               >
-                <Icon className="size-4" />
+                <Icon className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">
                   {label}
-                  <span className="block text-[11px] text-muted-foreground">{hint}</span>
+                  <span className="block text-[11px] text-neutral-600">{hint}</span>
                 </span>
                 {app.role === role && <Check className="size-4 text-success" />}
               </DropdownMenuItem>
             ))}
 
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void navigate({ to: "/", search: {} })}>
-              <MapPin className="size-4" />
+            <DropdownMenuItem
+              className="min-h-[44px] rounded-xl"
+              onSelect={() => void navigate({ to: "/", search: {} })}
+            >
+              <MapPin className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
                 Пошук та карта житла
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-[11px] text-neutral-600">
                   Головний каталог ROVVELA
                 </span>
               </span>
@@ -200,6 +217,7 @@ export function RoleMenu({
 
             <DropdownMenuSeparator />
             <DropdownMenuItem
+              className="min-h-[44px] rounded-xl text-destructive focus:text-destructive"
               onSelect={() => {
                 void logoutAccount().then(() => {
                   toast.success("Ви вийшли з облікового запису");
