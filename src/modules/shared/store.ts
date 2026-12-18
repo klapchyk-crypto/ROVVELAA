@@ -54,7 +54,7 @@ import {
   findBookedConflictsInDates,
   isValidISODate,
 } from "./booking-rules";
-import { buildSeed, STATE_VERSION } from "./seed";
+import { buildSeed, isDemoEmail, isLegacyDemoListingId, STATE_VERSION } from "./seed";
 import { CANONICAL_UKRAINE_REGIONS } from "./ukraine-geo";
 import {
   loadAuthenticatedUserData,
@@ -96,7 +96,6 @@ import {
   persistUpdateHostPaymentStatus,
   persistUserFields,
   persistUserLegalConsents,
-  seedSupabaseDemoData,
   subscribeLiveUpdates,
   subscribePublicCatalogUpdates,
 } from "./supabase-service";
@@ -260,20 +259,51 @@ function loadGuestFavorites(): string[] {
     const raw = window.localStorage.getItem(UI_PREFS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as { favorites?: unknown };
-    return Array.isArray(parsed.favorites)
-      ? parsed.favorites.filter((x): x is string => typeof x === "string").slice(0, 100)
-      : [];
+    if (!Array.isArray(parsed.favorites)) return [];
+    const cleaned = parsed.favorites
+      .filter((x): x is string => typeof x === "string" && !isLegacyDemoListingId(x))
+      .slice(0, 100);
+    if (cleaned.length !== parsed.favorites.length) {
+      window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ favorites: cleaned }));
+    }
+    return cleaned;
   } catch {
     return [];
+  }
+}
+
+function purgeLegacyDemoStorage() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(KEY);
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const k = window.localStorage.key(i);
+      if (k && /^rovela-.*demo/i.test(k)) {
+        window.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    /* ignore storage cleanup errors */
+  }
+  try {
+    for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+      const k = window.sessionStorage.key(i);
+      if (k && /^rovela-.*demo/i.test(k)) {
+        window.sessionStorage.removeItem(k);
+      }
+    }
+  } catch {
+    /* ignore sessionStorage cleanup errors */
   }
 }
 
 function saveGuestFavorites(favorites: string[]) {
   if (typeof window === "undefined") return;
   try {
+    const cleaned = favorites.filter((id) => !isLegacyDemoListingId(id)).slice(0, 100);
     window.localStorage.setItem(
       UI_PREFS_KEY,
-      JSON.stringify({ favorites: favorites.slice(0, 100) }),
+      JSON.stringify({ favorites: cleaned }),
     );
   } catch {
     saveError?.();
@@ -301,12 +331,8 @@ function load(): AppState {
     return getSeed();
   }
 
-  // Commercial Stage 2.1: never restore commercial records from localStorage in live browser mode.
-  try {
-    window.localStorage.removeItem(KEY);
-  } catch {
-    /* ignore storage cleanup errors */
-  }
+  // Production launch: purge any legacy demo cache from localStorage/sessionStorage.
+  purgeLegacyDemoStorage();
   const base = getSeed();
   const guestFavorites = loadGuestFavorites();
   return guestFavorites.length ? { ...base, favorites: guestFavorites } : base;
@@ -409,13 +435,25 @@ export function getLockedBookingsForAvailability(
   return [...bookings, ...fromLocks];
 }
 
-export function resetDemo() {
-  seed = buildSeed();
+let testFixtureFactory: (() => AppState) | null = null;
+
+/** Test-only hook registered by src/test/setup.ts; ignored in production/dev builds. */
+export function registerTestFixtureFactory(factory: () => AppState) {
+  if (!isTestEnvironment()) return;
+  testFixtureFactory = factory;
+}
+
+export function resetDemo(initialState?: AppState) {
+  seed = initialState
+    ? { ...initialState, version: STATE_VERSION }
+    : isTestEnvironment() && testFixtureFactory
+      ? testFixtureFactory()
+      : buildSeed();
   bookingLocks = [];
   deletedListingIds.clear();
   setCatalogSync(INITIAL_CATALOG_SYNC);
   emitLocks();
-  setState(() => ({ ...getSeed(), role: getState().role }));
+  setState(() => ({ ...getSeed(), role: initialState?.role ?? getState().role }));
 }
 
 // ---------- Supabase Auth & PostgreSQL Lifecycle ----------
@@ -538,58 +576,46 @@ export async function refreshFromSupabase() {
             ? prev.role
             : accountRole;
 
+        const cleanListings = (loadedData.state.listings ?? []).filter(
+          (l) =>
+            !isListingDeleted(l) &&
+            !deletedListingIds.has(l.id) &&
+            !isDemoListingRecord(l) &&
+            !isLegacyDemoListingId(l.id),
+        );
+        const cleanUsers = (loadedData.state.users ?? [loadedData.currentUserRecord]).filter(
+          (u) => u.id === loadedData.currentUserRecord.id || !isDemoEmail(u.email),
+        );
+        const cleanFavorites = loadedData.favorites.filter((id) => !isLegacyDemoListingId(id));
+
         return {
           ...prev,
           version: STATE_VERSION,
           role: preservedWorkspace,
-          settings: loadedData.dbSeeded
-            ? (loadedData.state.settings ?? fallback.settings)
-            : fallback.settings,
-          disabledCategories: loadedData.dbSeeded
-            ? (loadedData.state.disabledCategories ?? [])
-            : fallback.disabledCategories,
-          regions: mergeCanonicalRegions(
-            loadedData.dbSeeded
-              ? (loadedData.state.regions ?? fallback.regions)
-              : fallback.regions,
-          ),
-          users: loadedData.dbSeeded
-            ? (loadedData.state.users ?? [loadedData.currentUserRecord])
-            : [
-                ...fallback.users.filter((u) => u.id !== loadedData.currentUserRecord.id),
-                loadedData.currentUserRecord,
-              ],
-          listings: (loadedData.dbSeeded ? (loadedData.state.listings ?? []) : fallback.listings).filter(
-            (l) => !isListingDeleted(l) && !deletedListingIds.has(l.id),
-          ),
-          bookings: loadedData.dbSeeded ? (loadedData.state.bookings ?? []) : fallback.bookings,
-          payments: loadedData.dbSeeded ? (loadedData.state.payments ?? []) : fallback.payments,
-          payoutRequests: loadedData.dbSeeded
-            ? (loadedData.state.payoutRequests ?? [])
-            : fallback.payoutRequests,
-          commissionEntries: loadedData.dbSeeded
-            ? (loadedData.state.commissionEntries ?? [])
-            : (fallback.commissionEntries ?? []),
-          commissionPayments: loadedData.dbSeeded
-            ? (loadedData.state.commissionPayments ?? [])
-            : (fallback.commissionPayments ?? []),
-          commissionRateHistory: loadedData.dbSeeded
-            ? (loadedData.state.commissionRateHistory ?? [])
-            : (fallback.commissionRateHistory ?? []),
-          notifications: loadedData.dbSeeded
-            ? (loadedData.state.notifications ?? [])
-            : fallback.notifications,
-          legalDocs: loadedData.dbSeeded
-            ? (loadedData.state.legalDocs ?? DEFAULT_LEGAL_DOCS)
-            : DEFAULT_LEGAL_DOCS,
+          settings: {
+            ...(loadedData.state.settings ?? fallback.settings),
+            showDemoListings: false,
+          },
+          disabledCategories: loadedData.state.disabledCategories ?? [],
+          regions: mergeCanonicalRegions(loadedData.state.regions ?? fallback.regions),
+          users: cleanUsers,
+          listings: cleanListings,
+          bookings: loadedData.state.bookings ?? [],
+          payments: loadedData.state.payments ?? [],
+          payoutRequests: loadedData.state.payoutRequests ?? [],
+          commissionEntries: loadedData.state.commissionEntries ?? [],
+          commissionPayments: loadedData.state.commissionPayments ?? [],
+          commissionRateHistory: loadedData.state.commissionRateHistory ?? [],
+          notifications: loadedData.state.notifications ?? [],
+          legalDocs: loadedData.state.legalDocs ?? DEFAULT_LEGAL_DOCS,
           legalDocVersions: loadedData.state.legalDocVersions ?? prev.legalDocVersions ?? [],
           legalConsents: loadedData.state.legalConsents ?? prev.legalConsents ?? [],
-          reviews: loadedData.dbSeeded ? (loadedData.state.reviews ?? []) : fallback.reviews,
-          tickets: loadedData.dbSeeded ? (loadedData.state.tickets ?? []) : fallback.tickets,
-          threads: loadedData.dbSeeded ? (loadedData.state.threads ?? []) : fallback.threads,
-          notices: loadedData.dbSeeded ? (loadedData.state.notices ?? []) : fallback.notices,
-          audit: loadedData.dbSeeded ? (loadedData.state.audit ?? []) : fallback.audit,
-          favorites: loadedData.favorites,
+          reviews: loadedData.state.reviews ?? [],
+          tickets: loadedData.state.tickets ?? [],
+          threads: loadedData.state.threads ?? [],
+          notices: loadedData.state.notices ?? [],
+          audit: loadedData.state.audit ?? [],
+          favorites: cleanFavorites,
           draft: loadedData.draft ?? prev.draft,
         };
       });
@@ -649,12 +675,19 @@ export async function refreshFromSupabase() {
           ...prev,
           version: STATE_VERSION,
           role: null,
-          settings: pub.state.settings ?? fallback.settings,
+          settings: {
+            ...(pub.state.settings ?? fallback.settings),
+            showDemoListings: false,
+          },
           disabledCategories: pub.state.disabledCategories ?? [],
           regions: mergeCanonicalRegions(pub.state.regions ?? []),
-          users: pub.state.users ?? [],
+          users: (pub.state.users ?? []).filter((u) => !isDemoEmail(u.email)),
           listings: (pub.state.listings ?? []).filter(
-            (l) => !isListingDeleted(l) && !deletedListingIds.has(l.id),
+            (l) =>
+              !isListingDeleted(l) &&
+              !deletedListingIds.has(l.id) &&
+              !isDemoListingRecord(l) &&
+              !isLegacyDemoListingId(l.id),
           ),
           reviews: pub.state.reviews ?? [],
           legalDocs: pub.state.legalDocs ?? DEFAULT_LEGAL_DOCS,
@@ -970,22 +1003,6 @@ export async function logoutAccount(): Promise<void> {
   await refreshFromSupabase();
 }
 
-export async function seedDatabase(): Promise<void> {
-  if (!activeAuthUser) throw new Error("Спочатку увійдіть у систему");
-  if (!authSession.isAdmin || !activeAuthUser.emailVerified) {
-    throw new Error("Імпорт демо-даних доступний лише підтвердженому адміністратору");
-  }
-  authSession = { ...authSession, syncing: true };
-  emitAuth();
-  try {
-    await seedSupabaseDemoData();
-    await refreshFromSupabase();
-  } finally {
-    authSession = { ...authSession, syncing: false };
-    emitAuth();
-  }
-}
-
 // ---------- helpers ----------
 export const now = () => {
   const d = new Date();
@@ -998,7 +1015,7 @@ export function currentUser(s: AppState): User | null {
   if (authSession.uid) {
     return s.users.find((u) => u.id === authSession.uid || u.uid === authSession.uid) ?? null;
   }
-  if (!s.role) return null;
+  if (!isTestEnvironment() || !s.role) return null;
   return s.users.find((u) => u.id === DEMO_ACCOUNT[s.role as Role]) ?? null;
 }
 
@@ -1253,7 +1270,7 @@ export function createBooking(
         l,
         s.disabledCategories,
         s.regions.filter((r) => !r.enabled).map((r) => r.id),
-        s.settings.showDemoListings !== false,
+        s.settings.showDemoListings === true,
         allowTest,
       )
     ) {
@@ -2038,7 +2055,10 @@ export function submitDraft(): string {
         `Перед публікацією оголошення необхідно прийняти актуальні «Умови співпраці власника з ROVVELA» (версія v${getCurrentHostAgreementVersion(s)}).`,
       );
     }
-    const hostId = me?.id ?? DEMO_ACCOUNT.host;
+    const hostId = me?.id ?? (isTestEnvironment() ? DEMO_ACCOUNT.host : "");
+    if (!hostId) {
+      throw new Error("Увійдіть у профіль, щоб опублікувати об'єкт");
+    }
     const hostUid = me?.uid ?? authSession.uid ?? hostId;
 
     const existing = d.listingId ? s.listings.find((x) => x.id === d.listingId) : undefined;

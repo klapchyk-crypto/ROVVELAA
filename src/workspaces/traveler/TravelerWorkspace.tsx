@@ -163,7 +163,7 @@ export function TravelerWorkspace({ children }: { children?: ReactNode }) {
           className="bg-[#0F4C45] text-white hover:bg-[#0B3B35] whitespace-nowrap"
           asChild
         >
-          <Link to="/">
+          <Link to="/" search={{}}>
             <Compass className="size-4" /> Знайти житло
           </Link>
         </Button>

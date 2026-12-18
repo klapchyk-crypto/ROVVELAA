@@ -477,7 +477,7 @@ export function HostListingsPage() {
         {visible.length === 0 ? (
           <EmptyView
             icon={Building2}
-            title="Об'єктів не знайдено"
+            title={myListings.length === 0 ? "Поки що немає об'єктів" : "Об'єктів не знайдено"}
             description="Створіть перше оголошення, щоб почати приймати бронювання на ROVVELA."
             action={
               <Button

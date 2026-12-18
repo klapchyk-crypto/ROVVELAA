@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSeed } from '../modules/shared/seed';
+import { buildTestFixtureState } from './fixtures';
 import { DECISIONS, isVisibleToTravelers, statusAfterSubmit } from '../modules/shared/rules';
 import { bookingIssue } from '../modules/shared/booking-rules';
 import { parseHomeSearch } from '../modules/travel/search';
@@ -29,7 +29,7 @@ import {
 describe('Stage 1 demo integration',()=>{
  beforeEach(()=>{resetDemo();setRole('host')});
  it('auto-publishes a valid clean host draft immediately and routes suspicious drafts to moderation',()=>{
-  const seed=buildSeed();const form=seed.listings[0];if(!form)throw new Error('Missing fixture');
+  const seed=buildTestFixtureState();const form=seed.listings[0];if(!form)throw new Error('Missing fixture');
   saveDraft({listingId:'',step:8,agreed:true,savedAt:'',form:{...form,title:'Свіжий будинок біля лісу',address:'вул. Соснова, 42'}});
   const id=submitDraft();
   const l=getState().listings.find(x=>x.id===id);
@@ -116,7 +116,7 @@ describe('Stage 1 demo integration',()=>{
   expect(()=>setBookingStatus(bid,'cancelled')).toThrow();
  });
  it('completes the full 14-step Stage 1 E2E lifecycle across Host, Control, and Travel',()=>{
-  const seed=buildSeed();const base=seed.listings[0];if(!base)throw new Error('Missing fixture');
+  const seed=buildTestFixtureState();const base=seed.listings[0];if(!base)throw new Error('Missing fixture');
   // 1-2. Host creates new valid listing -> auto-publishes immediately, visible in Travel
   setRole('host');
   saveDraft({listingId:'',step:8,agreed:true,savedAt:'',form:{...base,title:'Лісовий глемпінг Синевир',address:'урочище Синевир, 7',blockedDates:[]}});

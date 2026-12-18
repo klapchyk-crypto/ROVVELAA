@@ -140,16 +140,20 @@ describe("ROVELA NEXT — Supabase + Netlify Production Migration Verification",
     ).toBeNull();
   });
 
-  it("curates 7 geographically diverse Ukrainian demo listings in seed.ts and verifies migration 0013 cleanup, admin delete RPC, security_invoker view, and clean UI badges", () => {
+  it("ships clean-slate zero-demo initial state in seed.ts and verifies migration 0013 cleanup, admin delete RPC, security_invoker view, and clean UI badges", () => {
     const seed = buildSeed();
-    expect(seed.listings).toHaveLength(7);
-    expect(seed.listings.every((l) => l.isDemo === true)).toBe(true);
-    expect(seed.listings.every((l) => l.status === "published")).toBe(true);
-    const uniqueRegions = new Set(seed.listings.map((l) => l.region));
-    expect(uniqueRegions.size).toBe(7);
+    expect(seed.listings).toHaveLength(0);
+    expect(seed.users).toHaveLength(0);
+    expect(seed.bookings).toHaveLength(0);
+    expect(seed.reviews).toHaveLength(0);
+    expect(seed.favorites).toHaveLength(0);
+    expect(seed.tickets).toHaveLength(0);
+    expect(seed.threads).toHaveLength(0);
+    expect(seed.notices).toHaveLength(0);
+    expect(seed.audit).toHaveLength(0);
+    expect(seed.settings.showDemoListings).toBe(false);
 
-    // Historical seed migration 0005 remains intact for chronological Supabase history,
-    // while migration 0013 safely prunes excess is_demo=true rows down to the 7 curated stays.
+    // Historical migrations remain untouched for chronological Supabase history.
     const seedSql = readMigration("202604120005_seed_demo_listings.sql");
     expect(seedSql).toContain("'demo'");
     expect(seedSql).toContain("rovela-demo://");

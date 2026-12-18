@@ -716,8 +716,17 @@ export function toAuthUser(user: SupaUser | null | undefined): SupabaseAuthUser 
 
   const primaryProvider =
     typeof appMeta["provider"] === "string" ? appMeta["provider"].toLowerCase() : "";
+  const providersList = Array.isArray(appMeta["providers"])
+    ? appMeta["providers"].map((p) => String(p).toLowerCase())
+    : [];
+  const identityProviders = Array.isArray(user.identities)
+    ? user.identities.map((id) => String(id.provider ?? "").toLowerCase())
+    : [];
+  const oauthProviders = new Set(["google", "apple", "facebook"]);
   const isOAuthProvider =
-    primaryProvider === "google" || primaryProvider === "apple" || primaryProvider === "facebook";
+    oauthProviders.has(primaryProvider) ||
+    providersList.some((p) => oauthProviders.has(p)) ||
+    identityProviders.some((p) => oauthProviders.has(p));
 
   return {
     uid: user.id,

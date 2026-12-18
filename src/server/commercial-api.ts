@@ -1629,7 +1629,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         >`
           update public.platform_settings
           set
-            show_demo_listings = coalesce(${body.showDemoListings ?? null}::boolean, show_demo_listings),
+            show_demo_listings = false,
             test_mode_enabled = coalesce(${body.testModeEnabled ?? null}::boolean, test_mode_enabled),
             live_payments_enabled = false,
             updated_at = now()
@@ -1643,7 +1643,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
             ${caller.uid},
             ${caller.uid}::uuid,
             ${caller.email || "Адміністратор"},
-            ${"Оновлено режими платформи (DEMO/TEST; онлайн-оплата проживання вимкнена)"},
+            ${"Оновлено режими платформи"},
             ${"platform_settings"},
             ${"platform"},
             ${"success"}
@@ -1651,7 +1651,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         `;
         return json({
           ok: true,
-          showDemoListings: updated?.show_demo_listings !== false,
+          showDemoListings: false,
           testModeEnabled: updated?.test_mode_enabled !== false,
           livePaymentsEnabled: false,
         });
@@ -1659,7 +1659,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
 
       return json({
         ok: true,
-        showDemoListings: body.showDemoListings ?? true,
+        showDemoListings: false,
         testModeEnabled: body.testModeEnabled ?? true,
         livePaymentsEnabled: false,
         localOnly: true,

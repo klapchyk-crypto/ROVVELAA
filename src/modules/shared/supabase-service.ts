@@ -8,7 +8,7 @@ import { addDays, toISODate } from "./format";
 import { DEFAULT_LEGAL_DOCS } from "./legal-defaults";
 import { resolveListingPhotoUrl } from "./photos";
 import { pickBestProfileRow } from "./rules";
-import { buildSeed } from "./seed";
+import { buildSeed, isDemoEmail, isLegacyDemoListingId } from "./seed";
 import type {
   AppNotification,
   AppState,
@@ -580,7 +580,7 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
       notifyComplaint: Boolean(row["notify_complaint"] ?? true),
       notifyPayout: Boolean(row["notify_payout"] ?? false),
       notifyDigest: Boolean(row["notify_digest"] ?? true),
-      showDemoListings: row["show_demo_listings"] !== false,
+      showDemoListings: false,
       testModeEnabled: row["test_mode_enabled"] !== false,
       livePaymentsEnabled: false,
       commissionDueDays: Number(row["commission_due_days"] ?? 14),
@@ -755,6 +755,15 @@ export interface PublicCatalogLoadResult {
   state: Partial<AppState>;
 }
 
+function isDemoListingRow(row: Record<string, unknown>): boolean {
+  const id = String(row["id"] ?? "");
+  return Boolean(row["is_demo"]) || row["status"] === "demo" || isLegacyDemoListingId(id);
+}
+
+function isDemoProfileRow(row: Record<string, unknown>): boolean {
+  return Boolean(row["is_demo"]) || isDemoEmail(String(row["email"] ?? ""));
+}
+
 export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
   if (!isSupabaseConfigured()) {
     return { dbSeeded: false, bookingLocks: [], state: {} };
@@ -764,7 +773,7 @@ export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
   const [settingsRes, listingsRes, photosRes, amenitiesRes, seasonalRes, availRes, reviewsRes, hostsRes] =
     await Promise.all([
       client.from("platform_settings").select("*").eq("id", "platform").maybeSingle(),
-      client.from("listings").select("*").in("status", ["published", "demo"]),
+      client.from("listings").select("*").eq("status", "published"),
       client.from("listing_photos").select("*"),
       client.from("listing_amenities").select("*"),
       client.from("seasonal_prices").select("*"),
@@ -785,13 +794,22 @@ export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
   }
 
   const mappedSettings = mapSettingsRow((settingsRes.data as Record<string, unknown> | null) ?? null);
-  const listingRows = (listingsRes.data ?? []) as Record<string, unknown>[];
-  const dbSeeded = Boolean(mappedSettings || listingRows.length > 0);
-  if (!dbSeeded) {
-    return { dbSeeded: false, bookingLocks: [], state: {} };
+  const rawListingRows = (listingsRes.data ?? []) as Record<string, unknown>[];
+  const demoListingIds = new Set<string>();
+  const listingRows: Record<string, unknown>[] = [];
+  for (const row of rawListingRows) {
+    const id = String(row["id"] ?? "");
+    if (isDemoListingRow(row)) {
+      if (id) demoListingIds.add(id);
+    } else {
+      listingRows.push(row);
+    }
   }
 
-  const availRows = (availRes.data ?? []) as Record<string, unknown>[];
+  const realListingIds = new Set(listingRows.map((r) => String(r["id"] ?? "")));
+  const availRows = ((availRes.data ?? []) as Record<string, unknown>[]).filter(
+    (r) => !demoListingIds.has(String(r["listing_id"] ?? "")),
+  );
   const listings = mapListingRows(
     listingRows,
     (photosRes.data ?? []) as Record<string, unknown>[],
@@ -799,8 +817,12 @@ export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
     (seasonalRes.data ?? []) as Record<string, unknown>[],
     availRows,
   );
-  const reviews = ((reviewsRes.data ?? []) as Record<string, unknown>[]).map(mapReviewRow);
-  const users = ((hostsRes.data ?? []) as Record<string, unknown>[]).map(mapPublicHostRow);
+  const reviews = ((reviewsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapReviewRow)
+    .filter((rev) => realListingIds.has(rev.listingId) && !demoListingIds.has(rev.listingId));
+  const users = ((hostsRes.data ?? []) as Record<string, unknown>[])
+    .filter((row) => !isDemoProfileRow(row))
+    .map(mapPublicHostRow);
 
   return {
     dbSeeded: true,
@@ -990,9 +1012,34 @@ export async function loadAuthenticatedUserData(
   }
 
   const mappedSettings = mapSettingsRow((settingsRes.data as Record<string, unknown> | null) ?? null);
-  const listingRows = (listingsRes.data ?? []) as Record<string, unknown>[];
-  const dbSeeded = Boolean(mappedSettings || listingRows.length > 0);
-  const availRows = (availRes.data ?? []) as Record<string, unknown>[];
+  const rawListingRows = (listingsRes.data ?? []) as Record<string, unknown>[];
+  const demoListingIds = new Set<string>();
+  const listingRows: Record<string, unknown>[] = [];
+  for (const row of rawListingRows) {
+    const id = String(row["id"] ?? "");
+    if (isDemoListingRow(row)) {
+      if (id) demoListingIds.add(id);
+    } else {
+      listingRows.push(row);
+    }
+  }
+
+  const rawProfileRows = (usersRes.data ?? []) as Record<string, unknown>[];
+  const demoUserIds = new Set<string>();
+  const cleanProfileRows: Record<string, unknown>[] = [];
+  for (const row of rawProfileRows) {
+    const id = String(row["id"] ?? "");
+    if (id !== currentUserRecord.id && isDemoProfileRow(row)) {
+      if (id) demoUserIds.add(id);
+    } else {
+      cleanProfileRows.push(row);
+    }
+  }
+
+  const dbSeeded = true;
+  const availRows = ((availRes.data ?? []) as Record<string, unknown>[]).filter(
+    (r) => !demoListingIds.has(String(r["listing_id"] ?? "")),
+  );
 
   const listings = mapListingRows(
     listingRows,
@@ -1001,27 +1048,69 @@ export async function loadAuthenticatedUserData(
     (seasonalRes.data ?? []) as Record<string, unknown>[],
     availRows,
   );
-  const bookings = ((bookingsRes.data ?? []) as Record<string, unknown>[]).map(mapBookingRow);
-  const payments = ((paymentsRes.data ?? []) as Record<string, unknown>[]).map(mapPaymentRow);
-  const payoutRequests = ((payoutsRes.data ?? []) as Record<string, unknown>[]).map(mapPayoutRow);
-  const commissionEntries = (
-    (commissionEntriesRes.data ?? []) as Record<string, unknown>[]
-  ).map(mapCommissionEntryRow);
-  const commissionPayments = (
-    (commissionPaymentsRes.data ?? []) as Record<string, unknown>[]
-  ).map(mapCommissionPaymentRow);
+  const bookings = ((bookingsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapBookingRow)
+    .filter(
+      (b) =>
+        !demoListingIds.has(b.listingId) &&
+        !isLegacyDemoListingId(b.listingId) &&
+        !demoUserIds.has(b.hostId) &&
+        !demoUserIds.has(b.travelerId),
+    );
+  const validBookingIds = new Set(bookings.map((b) => b.id));
+  const payments = ((paymentsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapPaymentRow)
+    .filter((p) => !p.bookingId || validBookingIds.has(p.bookingId));
+  const payoutRequests = ((payoutsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapPayoutRow)
+    .filter((p) => !demoUserIds.has(p.hostId));
+  const commissionEntries = ((commissionEntriesRes.data ?? []) as Record<string, unknown>[])
+    .map(mapCommissionEntryRow)
+    .filter(
+      (c) =>
+        !demoListingIds.has(c.listingId) &&
+        !isLegacyDemoListingId(c.listingId) &&
+        !demoUserIds.has(c.hostId),
+    );
+  const validCommissionEntryIds = new Set(commissionEntries.map((c) => c.id));
+  const commissionPayments = ((commissionPaymentsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapCommissionPaymentRow)
+    .filter(
+      (cp) =>
+        !demoUserIds.has(cp.hostId) &&
+        (!cp.commissionEntryId || validCommissionEntryIds.has(cp.commissionEntryId)),
+    );
   const commissionRateHistory = (
     (commissionRateHistoryRes.data ?? []) as Record<string, unknown>[]
   ).map(mapCommissionRateChangeRow);
-  const notifications = ((notifsRes.data ?? []) as Record<string, unknown>[]).map(mapNotificationRow);
+  const notifications = ((notifsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapNotificationRow)
+    .filter((n) => !demoUserIds.has(n.userId));
   const notices = mapHostNoticesFromNotifications(notifications);
-  const threads = mapMessagesToThreads((messagesRes.data ?? []) as Record<string, unknown>[]);
-  const reviews = ((reviewsRes.data ?? []) as Record<string, unknown>[]).map(mapReviewRow);
-  const tickets = ((ticketsRes.data ?? []) as Record<string, unknown>[]).map(mapTicketRow);
-  const favorites = ((favsRes.data ?? []) as Record<string, unknown>[]).map((r) =>
-    String(r["listing_id"] ?? ""),
+  const threads = mapMessagesToThreads((messagesRes.data ?? []) as Record<string, unknown>[]).filter(
+    (t) =>
+      !demoListingIds.has(t.listingId) &&
+      !isLegacyDemoListingId(t.listingId) &&
+      !demoUserIds.has(t.hostId) &&
+      !demoUserIds.has(t.travelerId),
   );
-  const audit = ((auditRes.data ?? []) as Record<string, unknown>[]).map(mapAuditRow);
+  const reviews = ((reviewsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapReviewRow)
+    .filter(
+      (r) =>
+        !demoListingIds.has(r.listingId) &&
+        !isLegacyDemoListingId(r.listingId) &&
+        !demoUserIds.has(r.authorId),
+    );
+  const tickets = ((ticketsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapTicketRow)
+    .filter((t) => !demoUserIds.has(t.userId));
+  const favorites = ((favsRes.data ?? []) as Record<string, unknown>[])
+    .map((r) => String(r["listing_id"] ?? ""))
+    .filter((id) => Boolean(id) && !demoListingIds.has(id) && !isLegacyDemoListingId(id));
+  const audit = ((auditRes.data ?? []) as Record<string, unknown>[])
+    .map(mapAuditRow)
+    .filter((a) => !demoListingIds.has(a.target) && !isLegacyDemoListingId(a.target));
   const legalDocVersions = ((legalVersionsRes.data ?? []) as Record<string, unknown>[]).map(
     mapLegalVersionRow,
   );
@@ -1029,7 +1118,7 @@ export async function loadAuthenticatedUserData(
     mapUserConsentRow,
   );
 
-  const rawUsers = ((usersRes.data ?? []) as Record<string, unknown>[]).map((r) =>
+  const rawUsers = cleanProfileRows.map((r) =>
     isAdmin ? mapProfileRow(r) : mapPublicHostRow(r),
   );
   const users = [
@@ -1908,7 +1997,7 @@ export async function persistPlatformSettings(
     notify_complaint: settings.notifyComplaint,
     notify_payout: settings.notifyPayout,
     notify_digest: settings.notifyDigest,
-    show_demo_listings: settings.showDemoListings !== false,
+    show_demo_listings: false,
     test_mode_enabled: settings.testModeEnabled !== false,
     live_payments_enabled: false,
     commission_due_days: settings.commissionDueDays ?? 14,
@@ -2112,49 +2201,4 @@ export async function persistRunStayAndCommissionAutomation(
     throw new Error(error.message);
   }
   return (data as Record<string, unknown> | null) ?? null;
-}
-
-/**
- * Admin-only browser seed helper (if SQL seed migration 202604120005 was not yet run).
- */
-export async function seedSupabaseDemoData(): Promise<void> {
-  const client = getClient();
-  const demo = buildSeed();
-
-  await persistPlatformSettings(
-    { ...demo.settings, showDemoListings: true },
-    demo.disabledCategories,
-    demo.regions,
-    demo.legalDocs,
-  );
-
-  const hosts = demo.users.filter((u) => u.role === "host");
-  if (hosts.length > 0) {
-    await client.from("profiles").upsert(
-      hosts.map((u) => ({
-        id: u.id,
-        role: "host",
-        status: u.status,
-        full_name: u.name,
-        email: u.email,
-        phone: u.phone,
-        city: u.city,
-        about: u.about,
-        joined_at: u.joinedAt,
-        is_demo: true,
-      })),
-      { onConflict: "id", ignoreDuplicates: true },
-    );
-  }
-
-  for (const l of demo.listings) {
-    await persistListing(
-      {
-        ...l,
-        isDemo: true,
-        status: l.status === "published" ? "demo" : l.status,
-      },
-      true,
-    );
-  }
 }

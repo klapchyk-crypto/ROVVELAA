@@ -227,7 +227,7 @@ function BookingCard({
     listing,
     app.disabledCategories,
     app.regions.filter((r) => !r.enabled).map((r) => r.id),
-    app.settings.showDemoListings !== false,
+    false,
     canTest,
   );
   const occupiedBookings = effectiveIsTest
@@ -241,7 +241,7 @@ function BookingCard({
 
   const book = async () => {
     if (demoBlockedForVisitor) {
-      toast.info("Демонстраційне оголошення доступне лише для перегляду");
+      toast.info("Об'єкт наразі недоступний для бронювання");
       return;
     }
     if (hostRestricted) {
@@ -428,7 +428,7 @@ function BookingCard({
         onClick={book}
       >
         {demoBlockedForVisitor
-          ? "Демонстраційне оголошення — бронювання вимкнено"
+          ? "Бронювання тимчасово недоступне"
           : hostRestricted
             ? "Нові бронювання тимчасово недоступні"
             : !session.uid
@@ -451,11 +451,9 @@ function BookingCard({
       )}
       <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
         <ShieldCheck className="mt-px size-3.5 shrink-0" />
-        {demoBlockedForVisitor
-          ? "Це демонстраційне оголошення для ознайомлення з ROVVELA. Ви можете переглянути дати та розрахунок вартості; реальне бронювання вимкнене."
-          : effectiveIsTest
-            ? "Тестове бронювання (TEST) ізольоване від реальних фінансів, комісій і календаря гостей."
-            : "Бронювання підтверджується автоматично, дати одразу закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
+        {effectiveIsTest
+          ? "Тестове бронювання (TEST) ізольоване від реальних фінансів, комісій і календаря гостей."
+          : "Бронювання підтверджується автоматично, дати одразу закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
       </p>
     </aside>
   );
@@ -589,11 +587,6 @@ export function ListingPage() {
             <ArrowLeft /> До карти
           </Link>
         </Button>
-        {(listing.isDemo || listing.status === "demo") && (
-          <span className="rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs font-medium text-foreground">
-            Демонстраційне оголошення
-          </span>
-        )}
         {listing.isTest && (
           <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-200">
             TEST MODE
@@ -603,12 +596,7 @@ export function ListingPage() {
           <ListingStatusPill status={listing.status} />
         )}
       </div>
-      {(listing.isDemo || listing.status === "demo") ? (
-        <p className="mb-4 rounded-lg border border-border bg-secondary/60 px-4 py-3 text-sm text-foreground/85">
-          <strong>Демонстраційне оголошення:</strong> показано для ознайомлення з інтерфейсом та
-          можливостями ROVVELA. Бронювання та оплата для звичайних відвідувачів вимкнені.
-        </p>
-      ) : listing.isTest ? (
+      {listing.isTest ? (
         <p className="mb-4 rounded-lg border border-amber-400/50 bg-amber-50/70 px-4 py-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
           <strong>TEST MODE:</strong> це ізольоване тестове оголошення видиме лише адміністратору та
           дозволеним тестувальникам.

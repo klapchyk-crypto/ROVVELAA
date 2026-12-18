@@ -171,7 +171,7 @@ describe("ROVVELA Catalog, Map/List switching, Filter Reset, and Sync States", (
 
     // Switch to List view: shows empty catalog message + Refresh, not "Нічого не знайдено"
     fireEvent.click(screen.getByRole("button", { name: /Список/i }));
-    expect(await screen.findByText("Наразі немає доступних об'єктів")).toBeTruthy();
+    expect(await screen.findByText("Поки що немає об'єктів")).toBeTruthy();
     expect(screen.getByTestId("catalog-refresh-button")).toBeTruthy();
     expect(screen.queryByText("Нічого не знайдено")).toBeNull();
     expect(screen.queryByTestId("list-reset-filters")).toBeNull();
@@ -241,7 +241,7 @@ describe("ROVVELA Catalog, Map/List switching, Filter Reset, and Sync States", (
       if (table === "listings") {
         return {
           select: () => ({
-            in: async () => ({
+            eq: async () => ({
               data: null,
               error: { message: "permission denied for table listings" },
             }),

@@ -1,4 +1,4 @@
-import { Activity, Download, Flag, Plus, Send, Star, Trash2 } from "lucide-react";
+import { Activity, BarChart3, Download, Flag, Plus, Send, Star, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -685,7 +685,6 @@ export function ControlSettingsPage() {
   const [minPhotos, setMinPhotos] = useState(String(s.minPhotos));
   const [minDescription, setMinDescription] = useState(String(s.minDescription));
   const [premoderation, setPremoderation] = useState(s.premoderation);
-  const [showDemoListings, setShowDemoListings] = useState(Boolean(s.showDemoListings));
   const [testModeEnabled, setTestModeEnabled] = useState(Boolean(s.testModeEnabled));
   const [operatorLegalName, setOperatorLegalName] = useState(s.operatorLegalName ?? "");
   const [operatorEdrpou, setOperatorEdrpou] = useState(s.operatorEdrpou ?? "");
@@ -704,7 +703,7 @@ export function ControlSettingsPage() {
           minPhotos: Number(minPhotos),
           minDescription: Number(minDescription),
           premoderation,
-          showDemoListings,
+          showDemoListings: false,
           testModeEnabled,
           operatorLegalName: operatorLegalName.trim(),
           operatorEdrpou: operatorEdrpou.trim(),
@@ -722,7 +721,7 @@ export function ControlSettingsPage() {
     <WorkspacePage>
       <PageTitle
         title="Налаштування платформи"
-        subtitle="Глобальна комісія, правила модерації, вікна оплат, режим демонстраційних об'єктів і реквізити оператора."
+        subtitle="Глобальна комісія, правила модерації, вікна оплат і реквізити оператора."
       />
 
       <form onSubmit={handleSave} className="space-y-6">
@@ -815,15 +814,6 @@ export function ControlSettingsPage() {
                     type="checkbox"
                     checked={premoderation}
                     onChange={(e) => setPremoderation(e.target.checked)}
-                    className="size-4 accent-[#0F4C45]"
-                  />
-                </label>
-                <label className="flex cursor-pointer items-center justify-between">
-                  <span className="text-slate-700">Показувати демо-об&apos;єкти в каталозі</span>
-                  <input
-                    type="checkbox"
-                    checked={showDemoListings}
-                    onChange={(e) => setShowDemoListings(e.target.checked)}
                     className="size-4 accent-[#0F4C45]"
                   />
                 </label>
@@ -1087,39 +1077,47 @@ export function ControlAnalyticsPage() {
       </div>
 
       <Surface title="Топ об'єктів за оборотом" noPadding>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50/70 text-xs font-medium text-slate-500">
-              <tr>
-                <th className="px-5 py-3">Об&apos;єкт</th>
-                <th className="px-4 py-3">Категорія</th>
-                <th className="px-4 py-3 text-right">Бронювань</th>
-                <th className="px-4 py-3 text-right">Оборот</th>
-                <th className="px-5 py-3 text-right">Комісія ROVVELA</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {topListings.map((r) => (
-                <tr key={r.listing.id} className="hover:bg-slate-50/60">
-                  <td className="px-5 py-3.5">
-                    <p className="font-semibold text-slate-900">{r.listing.title}</p>
-                    <p className="text-xs text-slate-500">{r.listing.city}</p>
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-600">
-                    {CATEGORY_MAP[r.listing.category]?.label}
-                  </td>
-                  <td className="px-4 py-3.5 text-right tabular-nums">{r.bookings}</td>
-                  <td className="px-4 py-3.5 text-right tabular-nums font-semibold">
-                    {money(r.revenue)}
-                  </td>
-                  <td className="px-5 py-3.5 text-right tabular-nums text-emerald-700">
-                    {money(r.commission)}
-                  </td>
+        {topListings.length === 0 ? (
+          <EmptyView
+            icon={BarChart3}
+            title="Поки що немає даних за об'єктами"
+            description="Рейтинг об'єктів за оборотом і комісіями з'явиться після перших публікацій і бронювань."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-100 bg-slate-50/70 text-xs font-medium text-slate-500">
+                <tr>
+                  <th className="px-5 py-3">Об&apos;єкт</th>
+                  <th className="px-4 py-3">Категорія</th>
+                  <th className="px-4 py-3 text-right">Бронювань</th>
+                  <th className="px-4 py-3 text-right">Оборот</th>
+                  <th className="px-5 py-3 text-right">Комісія ROVVELA</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {topListings.map((r) => (
+                  <tr key={r.listing.id} className="hover:bg-slate-50/60">
+                    <td className="px-5 py-3.5">
+                      <p className="font-semibold text-slate-900">{r.listing.title}</p>
+                      <p className="text-xs text-slate-500">{r.listing.city}</p>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      {CATEGORY_MAP[r.listing.category]?.label}
+                    </td>
+                    <td className="px-4 py-3.5 text-right tabular-nums">{r.bookings}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums font-semibold">
+                      {money(r.revenue)}
+                    </td>
+                    <td className="px-5 py-3.5 text-right tabular-nums text-emerald-700">
+                      {money(r.commission)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Surface>
     </WorkspacePage>
   );

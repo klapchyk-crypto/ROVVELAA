@@ -276,4 +276,91 @@ describe("Google OAuth Callback, Role Routing, 404 Rescue, and Homepage Catalog 
     });
     expect(screen.queryByText("Сторінку не знайдено")).toBeNull();
   });
+
+  it("6. Control scenario (buyallse@gmail.com via Google as Traveler): opens /account on 'Мандрівник' click without 404 and preserves data", async () => {
+    // 6a. Verify toAuthUser treats Google identity as verified traveler even when provider is in providers[] or identities[]
+    const mappedGoogleUser = supabaseLib.toAuthUser({
+      id: "uid-buyallse",
+      email: "buyallse@gmail.com",
+      app_metadata: { provider: "email", providers: ["google"] },
+      user_metadata: { full_name: "Buyallse Traveler" },
+      identities: [{ provider: "google" }],
+      aud: "authenticated",
+      created_at: "2026-04-12T10:00:00Z",
+    } as never);
+    expect(mappedGoogleUser).toMatchObject({
+      uid: "uid-buyallse",
+      email: "buyallse@gmail.com",
+      emailVerified: true,
+      displayName: "Buyallse Traveler",
+      requestedRole: "traveler",
+    });
+
+    // 6b. Set up signed-in traveler state for buyallse@gmail.com without touching existing data
+    storeLib.setState((prev) => ({
+      ...prev,
+      role: "traveler",
+      users: [
+        ...prev.users,
+        {
+          id: "uid-buyallse",
+          uid: "uid-buyallse",
+          name: "Buyallse Traveler",
+          email: "buyallse@gmail.com",
+          phone: "",
+          role: "traveler",
+          canHost: false,
+          status: "active",
+          city: "Київ",
+          joinedAt: "2026-04-12",
+          lastActive: "2026-12-17T10:00:00",
+          about: "",
+          activity: [],
+        },
+      ],
+    }));
+
+    vi.spyOn(storeLib, "useAuthSession").mockReturnValue({
+      authReady: true,
+      uid: "uid-buyallse",
+      email: "buyallse@gmail.com",
+      emailVerified: true,
+      displayName: "Buyallse Traveler",
+      photoURL: null,
+      isAdmin: false,
+      accountRole: "traveler",
+      canHost: false,
+      isTester: false,
+      passwordRecovery: false,
+      dbSeeded: true,
+      syncing: false,
+    });
+
+    // 6c. Open /login, verify admin card is hidden, click «Мандрівник», and land in /account without 404
+    const { router } = buildTestRouter("/login");
+    await router.load();
+    render(<RouterProvider router={router} />);
+
+    expect(screen.queryByText("ROVVELA CONTROL")).toBeNull();
+    const travelerBtn = await screen.findByRole("button", { name: /Мандрівник/i });
+    fireEvent.click(travelerBtn);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/account");
+    });
+
+    // Traveler workspace loads cleanly with zero 404 and zero access denial
+    expect(screen.queryByText("Сторінку не знайдено")).toBeNull();
+    expect(await screen.findByText(/Вітаємо,/i)).toBeTruthy();
+
+    // 6d. Navigate to homepage via «Знайти житло» -> clean catalog with real listings and no empty banner
+    fireEvent.click(screen.getByRole("link", { name: /Знайти житло/i }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+    });
+    expect(
+      Number.parseInt((await screen.findByTestId("result-count")).textContent ?? "0", 10),
+    ).toBeGreaterThan(0);
+    expect(screen.queryByTestId("map-empty-overlay")).toBeNull();
+  });
 });

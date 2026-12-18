@@ -43,7 +43,7 @@ import {
   type GeoSettlement,
 } from "@/modules/shared/ukraine-geo";
 import { CategoryIcon } from "@/modules/shared/ui/category-icon";
-import { DemoTag, Empty, Logo } from "@/modules/shared/ui/primitives";
+import { Empty, Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { useUkraineGeo } from "@/modules/shared/ui/settlement-picker";
 import type { MapFocus, MapSelectedPlace } from "../ExploreMap";
@@ -510,7 +510,7 @@ export function HomePage() {
   }, [activeLocation, activeRadiusKm]);
 
   const session = useAuthSession();
-  const showDemo = app.settings.showDemoListings !== false;
+  const showDemo = false;
   const allowTest = canUseTestMode(app, session);
 
   const visibleCatalogListings = useMemo(
@@ -845,16 +845,19 @@ export function HomePage() {
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
-          <DemoTag className="glass border-ember/50 bg-card/80">
-            {territoryLabel} ·{" "}
-            <span data-testid="result-count">
-              {isInitialLoading
-                ? "завантаження…"
-                : isBlockingError
-                  ? "помилка завантаження"
-                  : plural(displayedListings.length, "об'єкт", "об'єкти", "об'єктів")}
+          <span className="glass inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-2.5 py-1 text-[11px] font-medium text-foreground">
+            <MapPin className="size-3 shrink-0 text-primary" />
+            <span>
+              {territoryLabel} ·{" "}
+              <span data-testid="result-count">
+                {isInitialLoading
+                  ? "завантаження…"
+                  : isBlockingError
+                    ? "помилка завантаження"
+                    : plural(displayedListings.length, "об'єкт", "об'єкти", "об'єктів")}
+              </span>
             </span>
-          </DemoTag>
+          </span>
           {catalogSync.status === "error" && !isBlockingError && (
             <button
               type="button"
@@ -952,20 +955,25 @@ export function HomePage() {
             />
           ) : displayedListings.length === 0 && !hasActiveSearchOrFilters ? (
             <Empty
-              title="Наразі немає доступних об'єктів"
-              text="Опубліковані об'єкти з'являться тут автоматично, щойно власники додадуть їх на платформу."
+              title="Поки що немає об'єктів"
+              text="Перші реальні об'єкти з'являться тут автоматично, щойно власники опублікують їх на платформі ROVVELA."
               action={
-                <Button
-                  variant="outline"
-                  data-testid="catalog-refresh-button"
-                  disabled={catalogSync.refreshing}
-                  onClick={retryCatalogLoad}
-                >
-                  <RefreshCw
-                    className={cn("mr-1.5 size-4", catalogSync.refreshing && "animate-spin")}
-                  />
-                  Оновити список
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button asChild>
+                    <Link to="/host/add">Додати перший об&apos;єкт</Link>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    data-testid="catalog-refresh-button"
+                    disabled={catalogSync.refreshing}
+                    onClick={retryCatalogLoad}
+                  >
+                    <RefreshCw
+                      className={cn("mr-1.5 size-4", catalogSync.refreshing && "animate-spin")}
+                    />
+                    Оновити список
+                  </Button>
+                </div>
               }
             />
           ) : displayedListings.length === 0 ? (

@@ -162,7 +162,16 @@ export function ControlListingsPage() {
 
       <Surface noPadding>
         {visible.length === 0 ? (
-          <EmptyView icon={Building2} title="Об'єктів не знайдено" />
+          <EmptyView
+            icon={Building2}
+            title={listings.length === 0 ? "Поки що немає об'єктів" : "Об'єктів не знайдено"}
+            {...(listings.length === 0
+              ? {
+                  description:
+                    "Щойно власники додадуть реальні об'єкти, вони з'являться у цьому списку.",
+                }
+              : {})}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -193,7 +202,6 @@ export function ControlListingsPage() {
                             <p className="truncate font-semibold text-slate-900">{l.title}</p>
                             <p className="text-xs text-slate-500">
                               {CATEGORY_MAP[l.category]?.label} · {l.city}
-                              {l.isDemo ? " · Демо" : ""}
                             </p>
                           </div>
                         </div>

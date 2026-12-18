@@ -230,12 +230,12 @@ export function isListingDeleted(l: Pick<Listing, "status" | "deletedAt">): bool
   return l.status === "deleted" || Boolean(l.deletedAt);
 }
 
-/** Published and active demo showcase listings of enabled categories and regions are shown to travellers. */
+/** Only published listings of enabled categories and regions are shown to travellers. */
 export function isVisibleToTravelers(
   l: Pick<Listing, "status" | "category" | "region" | "isDemo" | "isTest" | "deletedAt">,
   disabledCategories: string[],
   disabledRegions: string[],
-  showDemoListings = true,
+  showDemoListings = false,
   allowTestListings = false,
 ): boolean {
   if (isListingDeleted(l)) return false;

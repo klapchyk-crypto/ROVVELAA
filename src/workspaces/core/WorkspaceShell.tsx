@@ -254,7 +254,7 @@ export function WorkspaceShell({
             >
               Увійти або зареєструватися
             </Button>
-            <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
+            <Button variant="outline" onClick={() => void navigate({ to: "/", search: {} })}>
               До каталогу
             </Button>
           </div>
@@ -301,7 +301,7 @@ export function WorkspaceShell({
               <Button variant="outline" onClick={() => void navigate({ to: "/account" })}>
                 До кабінету мандрівника
               </Button>
-              <Button variant="ghost" onClick={() => void navigate({ to: "/" })}>
+              <Button variant="ghost" onClick={() => void navigate({ to: "/", search: {} })}>
                 На головну
               </Button>
             </div>
@@ -522,6 +522,7 @@ export function WorkspaceShell({
             })}
           <Link
             to="/"
+            search={{}}
             onClick={onNavigate}
             className={cn(
               "flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
@@ -554,7 +555,7 @@ export function WorkspaceShell({
               onNavigate?.();
               void logoutAccount().then(() => {
                 toast.success("Ви вийшли з облікового запису");
-                void navigate({ to: "/" });
+                void navigate({ to: "/", search: {} });
               });
             }}
             className={cn("rounded-lg p-1.5 transition-colors", theme.footerText)}

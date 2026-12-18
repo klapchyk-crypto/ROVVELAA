@@ -103,13 +103,12 @@ export function TravelerHomePage() {
       ).length
     : 0;
 
-  const favoriteListings = app.listings
-    .filter(
-      (l) =>
-        app.favorites.includes(l.id) &&
-        isVisibleToTravelers(l, app.disabledCategories, disabledRegions),
-    )
-    .slice(0, 3);
+  const visibleFavoriteListings = app.listings.filter(
+    (l) =>
+      app.favorites.includes(l.id) &&
+      isVisibleToTravelers(l, app.disabledCategories, disabledRegions),
+  );
+  const favoriteListings = visibleFavoriteListings.slice(0, 3);
 
   const firstName = (me?.name ?? "Мандрівнику").split(" ")[0];
 
@@ -140,7 +139,7 @@ export function TravelerHomePage() {
           },
           {
             label: "Збережене житло",
-            value: app.favorites.length,
+            value: visibleFavoriteListings.length,
             hint: "У вашій колекції обраного",
           },
           {

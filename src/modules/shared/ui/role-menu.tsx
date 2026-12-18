@@ -3,7 +3,6 @@ import {
   Check,
   ChevronDown,
   Compass,
-  Database,
   KeyRound,
   LogIn,
   LogOut,
@@ -28,7 +27,6 @@ import {
   currentUser,
   loginWithGoogle,
   logoutAccount,
-  seedDatabase,
   setRole,
   useApp,
   useAuthSession,
@@ -87,18 +85,6 @@ export function RoleMenu({
       await loginWithGoogle();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося увійти через Google");
-      setBusy(false);
-    }
-  };
-
-  const handleSeed = async () => {
-    setBusy(true);
-    try {
-      await seedDatabase();
-      toast.success("Демо-дані успішно перенесено у Supabase");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося імпортувати демо-дані");
-    } finally {
       setBusy(false);
     }
   };
@@ -174,7 +160,7 @@ export function RoleMenu({
               onSelect={() => {
                 void logoutAccount().then(() => {
                   toast.success("Ви вийшли з облікового запису");
-                  void navigate({ to: "/" });
+                  void navigate({ to: "/", search: {} });
                 });
               }}
             >
@@ -202,7 +188,7 @@ export function RoleMenu({
             ))}
 
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void navigate({ to: "/" })}>
+            <DropdownMenuItem onSelect={() => void navigate({ to: "/", search: {} })}>
               <MapPin className="size-4" />
               <span className="flex-1">
                 Пошук та карта житла
@@ -212,27 +198,12 @@ export function RoleMenu({
               </span>
             </DropdownMenuItem>
 
-            {session.isAdmin && session.dbSeeded === false && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={busy} onSelect={() => void handleSeed()}>
-                  <Database className="size-4 text-ember" />
-                  <span className="flex-1">
-                    Імпортувати демо-дані в Supabase
-                    <span className="block text-[11px] text-muted-foreground">
-                      Первинне наповнення бази
-                    </span>
-                  </span>
-                </DropdownMenuItem>
-              </>
-            )}
-
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onSelect={() => {
                 void logoutAccount().then(() => {
                   toast.success("Ви вийшли з облікового запису");
-                  void navigate({ to: "/" });
+                  void navigate({ to: "/", search: {} });
                 });
               }}
             >

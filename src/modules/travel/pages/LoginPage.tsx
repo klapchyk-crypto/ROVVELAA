@@ -1,7 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Compass,
-  Database,
   KeyRound,
   LogIn,
   LogOut,
@@ -32,7 +31,6 @@ import {
   loginWithGoogle,
   logoutAccount,
   registerWithEmailAccount,
-  seedDatabase,
   sendResetPasswordEmail,
   setPasswordRecoveryMode,
   setRole,
@@ -760,32 +758,6 @@ export function LoginPage() {
           <EmailVerificationCard />
         ) : (
           <>
-            {session.isAdmin && session.dbSeeded === false && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ember/50 bg-ember/10 p-4 text-sm">
-                <div>
-                  <p className="font-semibold">Первинне наповнення бази даних</p>
-                  <p className="text-xs text-muted-foreground">
-                    Перенесіть 7 демонстраційних об'єктів у базу даних.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  disabled={busy || session.syncing}
-                  onClick={() => {
-                    setBusy(true);
-                    void seedDatabase()
-                      .then(() => toast.success("Демо-дані імпортовано у Supabase"))
-                      .catch((err) =>
-                        toast.error(err instanceof Error ? err.message : "Помилка імпорту"),
-                      )
-                      .finally(() => setBusy(false));
-                  }}
-                >
-                  <Database />{" "}
-                  {busy || session.syncing ? "Імпортуємо…" : "Імпортувати демо-дані в Supabase"}
-                </Button>
-              </div>
-            )}
 
             <div
               className={`mt-6 grid gap-3 ${visibleCards.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}

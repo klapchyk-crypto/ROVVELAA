@@ -25,34 +25,46 @@ import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
-function isIncomingAuthCallbackLocation(): boolean {
-  if (typeof window === "undefined") return false;
+function getRescuedNotFoundHref(): string | null {
+  if (typeof window === "undefined") return null;
+  const normalized = normalizeSpaInitialPath(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash,
+  );
+  if (normalized) {
+    const basePrefix = getAppBasePath();
+    return basePrefix && normalized.startsWith(basePrefix)
+      ? normalized.slice(basePrefix.length) || "/"
+      : normalized;
+  }
   const trimmedPath = window.location.pathname.replace(/\/+$/, "");
-  return (
+  if (
     trimmedPath.endsWith("/auth/callback") ||
     hasAuthCallbackParams(window.location.search, window.location.hash)
-  );
+  ) {
+    return `/auth/callback${window.location.search}${window.location.hash}`;
+  }
+  return null;
 }
 
 function NotFoundComponent() {
   const router = useRouter();
-  const isRescuingAuth = isIncomingAuthCallbackLocation();
+  const rescuedHref = getRescuedNotFoundHref();
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (!isIncomingAuthCallbackLocation()) return;
-    const target = `/auth/callback${window.location.search}${window.location.hash}`;
-    void router.navigate({ href: target, replace: true });
-  }, [router]);
+    if (!rescuedHref) return;
+    void router.navigate({ href: rescuedHref, replace: true });
+  }, [router, rescuedHref]);
 
-  if (isRescuingAuth) {
+  if (rescuedHref) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
         <div className="max-w-md text-center">
           <div className="mx-auto size-9 animate-spin rounded-full border-2 border-border border-t-primary" />
-          <h1 className="mt-5 text-xl font-semibold text-foreground">Завершуємо авторизацію…</h1>
+          <h1 className="mt-5 text-xl font-semibold text-foreground">Завершуємо перехід…</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Перенаправляємо вас до вашого кабінету ROVVELA.
+            Перенаправляємо вас до відповідного розділу ROVVELA.
           </p>
         </div>
       </div>
@@ -67,6 +79,11 @@ function NotFoundComponent() {
         <p className="mt-2 text-sm text-muted-foreground">
           Такої сторінки немає або її перенесено.
         </p>
+        {typeof window !== "undefined" && window.location.pathname && (
+          <p className="mt-1 font-mono text-xs text-muted-foreground/70 break-all">
+            {window.location.pathname}
+          </p>
+        )}
         <div className="mt-6">
           <Link
             to="/"

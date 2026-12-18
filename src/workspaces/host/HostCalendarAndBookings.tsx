@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import {
   Ban,
   CalendarDays,
@@ -194,8 +195,15 @@ export function HostCalendarPage() {
         <Surface>
           <EmptyView
             icon={CalendarDays}
-            title="У вас ще немає об'єктів"
+            title="Поки що немає об'єктів"
             description="Додайте перший об'єкт, щоб керувати його календарем доступності."
+            action={
+              <Button className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]" asChild>
+                <Link to="/host/add">
+                  <Plus className="size-4" /> Додати об&apos;єкт
+                </Link>
+              </Button>
+            }
           />
         </Surface>
       ) : (
@@ -404,8 +412,15 @@ export function HostPricingPage() {
         <Surface>
           <EmptyView
             icon={Tag}
-            title="Немає об'єктів для налаштування тарифів"
+            title="Поки що немає об'єктів"
             description="Створіть оголошення, щоб налаштувати базову та сезонну цінову політику."
+            action={
+              <Button className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]" asChild>
+                <Link to="/host/add">
+                  <Plus className="size-4" /> Додати об&apos;єкт
+                </Link>
+              </Button>
+            }
           />
         </Surface>
       ) : (

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetDemo } from "@/modules/shared/store";
 import {
   computeDefaultSafeInsets,
   computePopupPlacement,
@@ -215,6 +216,7 @@ describe("Price marker popup card smart placement & viewport clamping", () => {
 
 describe("HomePage price marker click -> visible popup card flow", () => {
   it("opens visible popup card with photo, title, category type, price, switches on neighboring marker click, and closes cleanly", async () => {
+    resetDemo();
     Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 768, configurable: true });
 

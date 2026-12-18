@@ -227,6 +227,17 @@ export function normalizeSpaInitialPath(
   const rootPath = basePrefix || "/";
 
   let targetPath = pathname.replace(/\/{2,}/g, "/");
+
+  // On root deployments (Vercel, Netlify, AI Studio, rovvela.com), strip stale GitHub Pages repo prefixes
+  if (!basePrefix) {
+    const legacyPrefixMatch = targetPath.match(
+      /^\/(?:rovvela-aistudio|rovvelaa|rovvela-next)(\/.*)?$/i,
+    );
+    if (legacyPrefixMatch) {
+      targetPath = legacyPrefixMatch[1] || "/";
+    }
+  }
+
   if (targetPath.length > 1 && targetPath !== `${basePrefix}/` && targetPath.endsWith("/")) {
     targetPath = targetPath.replace(/\/+$/, "") || "/";
   }
@@ -236,7 +247,7 @@ export function normalizeSpaInitialPath(
     targetPath = rootPath;
   }
 
-  // Rescue legacy subpath callbacks such as /rovvela-aistudio/auth/callback or /ROVVELAA/auth/callback
+  // Rescue legacy subpath callbacks such as /any-prefix/auth/callback
   if (targetPath.endsWith("/auth/callback") && targetPath !== callbackPath) {
     targetPath = callbackPath;
   }

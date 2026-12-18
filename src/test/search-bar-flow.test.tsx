@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { addDays, fmtDate } from "@/modules/shared/format";
+import { resetDemo } from "@/modules/shared/store";
 import { loadUkraineGeoCatalog } from "@/modules/shared/ukraine-geo";
 import { SearchBar, type SearchValue } from "@/modules/travel/SearchBar";
 import { parseHomeSearch } from "@/modules/travel/search";
@@ -194,6 +195,7 @@ describe("ROVELA TRAVEL SearchBar — Independent Destination, Calendar & Guests
     expect(parsed.infants).toBe(1);
     expect(parsed.guests).toBe(3);
 
+    resetDemo();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const history = createMemoryHistory({ initialEntries: ["/?view=list"] });
     const router = createRouter({ routeTree, history, context: { queryClient } });

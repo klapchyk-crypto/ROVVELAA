@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { FlaskConical, Minus, Plus } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { BOOKING_LABELS, COMMISSION_STATUS_LABELS, STATUS_LABELS } from "../catalog";
@@ -142,26 +142,6 @@ export const BookingStatusPill = ({ status }: { status: BookingStatus }) => (
 export const CommissionStatusPill = ({ status }: { status: CommissionEntryStatus }) => (
   <Pill tone={COMMISSION_TONE[status]}>{COMMISSION_STATUS_LABELS[status]}</Pill>
 );
-
-export function DemoTag({
-  children = "Демо-дані",
-  className,
-}: {
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-md border border-ember/45 bg-ember/12 px-2 py-0.5 text-[11px] font-medium text-ember-foreground",
-        className,
-      )}
-    >
-      <FlaskConical className="size-3" />
-      {children}
-    </span>
-  );
-}
 
 export function Panel({
   title,

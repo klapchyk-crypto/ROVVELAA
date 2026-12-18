@@ -1,4 +1,8 @@
 import "@testing-library/jest-dom/vitest";
+import { registerTestFixtureFactory } from "@/modules/shared/store";
+import { buildTestFixtureState } from "./fixtures";
+
+registerTestFixtureFactory(buildTestFixtureState);
 
 Object.defineProperty(window, "scrollTo", {
   writable: true,

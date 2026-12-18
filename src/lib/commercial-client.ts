@@ -499,7 +499,7 @@ export async function updatePlatformModesRemote(patch: {
   }
   return {
     ok: true,
-    showDemoListings: data.showDemoListings !== false,
+    showDemoListings: data.showDemoListings === true,
     testModeEnabled: data.testModeEnabled !== false,
     livePaymentsEnabled: data.livePaymentsEnabled === true,
   };

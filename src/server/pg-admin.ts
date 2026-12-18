@@ -40,7 +40,7 @@ export interface PlatformModeFlags {
 }
 
 export const DEFAULT_PLATFORM_MODE_FLAGS: PlatformModeFlags = {
-  showDemoListings: true,
+  showDemoListings: false,
   testModeEnabled: true,
   livePaymentsEnabled: false,
 };
@@ -64,7 +64,7 @@ export async function getPlatformModeFlags(): Promise<PlatformModeFlags> {
     const row = rows[0];
     if (!row) return DEFAULT_PLATFORM_MODE_FLAGS;
     return {
-      showDemoListings: row.show_demo_listings !== false,
+      showDemoListings: false,
       testModeEnabled: row.test_mode_enabled !== false,
       livePaymentsEnabled: row.live_payments_enabled === true,
     };

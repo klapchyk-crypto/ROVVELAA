@@ -77,10 +77,12 @@ function AdminEntryPage() {
           </p>
           <div className="mt-5 flex gap-2">
             <Button asChild className="flex-1">
-              <Link to="/">На головну карту</Link>
+              <Link to="/" search={{}}>
+                На головну карту
+              </Link>
             </Button>
             <Button variant="outline" asChild>
-              <Link to="/profile">Мій кабінет</Link>
+              <Link to="/account">Мій кабінет</Link>
             </Button>
           </div>
         </div>
