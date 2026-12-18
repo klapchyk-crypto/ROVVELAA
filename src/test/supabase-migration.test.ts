@@ -167,11 +167,15 @@ describe("ROVELA NEXT — Supabase + Netlify Production Migration Verification",
     expect(existsSync(path.join(ROOT, "docs", "SUPABASE_CLEANUP_AUDIT.sql"))).toBe(true);
 
     // Verify user-facing UI shells no longer display technical "Supabase · тестові оплати" badges
-    const dashboardShell = readFileSync(
-      path.join(ROOT, "src", "workspaces", "core", "WorkspaceShell.tsx"),
-      "utf8",
-    );
-    expect(dashboardShell).not.toContain("Supabase · тестові оплати");
+    const cabinetShells = [
+      path.join(ROOT, "src", "cabinets", "shared", "AuthRoleGate.tsx"),
+      path.join(ROOT, "src", "cabinets", "traveler", "TravelerLayout.tsx"),
+      path.join(ROOT, "src", "cabinets", "host", "HostLayout.tsx"),
+      path.join(ROOT, "src", "cabinets", "admin", "AdminLayout.tsx"),
+    ]
+      .map((p) => readFileSync(p, "utf8"))
+      .join("\n");
+    expect(cabinetShells).not.toContain("Supabase · тестові оплати");
     const accountPages = readFileSync(
       path.join(ROOT, "src", "modules", "travel", "pages", "LoginPage.tsx"),
       "utf8",

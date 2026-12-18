@@ -331,7 +331,7 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     expect(accountPagesSrc).toContain('navigate({ to: "/control", replace: true })');
 
     const dashboardShellSrc = readFileSync(
-      path.join(ROOT, "src/workspaces/core/WorkspaceShell.tsx"),
+      path.join(ROOT, "src/cabinets/shared/AuthRoleGate.tsx"),
       "utf8",
     );
     expect(dashboardShellSrc).toContain("canAutoEnterWorkspace");

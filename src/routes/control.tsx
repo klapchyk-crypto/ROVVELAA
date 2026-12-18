@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
-const ControlWorkspace = lazyRoute(
-  () => import("@/workspaces/control/ControlWorkspace"),
-  "ControlWorkspace",
+const AdminLayout = lazyRoute(
+  () => import("@/cabinets/admin/AdminLayout"),
+  "AdminLayout",
 );
 
 export const Route = createFileRoute("/control")({
@@ -18,5 +18,5 @@ export const Route = createFileRoute("/control")({
       { name: "robots", content: "noindex" },
     ],
   }),
-  component: ControlWorkspace,
+  component: AdminLayout,
 });

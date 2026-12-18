@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
-const TravelerWorkspace = lazyRoute(
-  () => import("@/workspaces/traveler/TravelerWorkspace"),
-  "TravelerWorkspace",
+const TravelerLayout = lazyRoute(
+  () => import("@/cabinets/traveler/TravelerLayout"),
+  "TravelerLayout",
 );
 const TravelerTripsPage = lazyRoute(
-  () => import("@/workspaces/traveler/TravelerHomeAndTrips"),
+  () => import("@/cabinets/traveler/TravelerBookingsPage"),
   "TravelerTripsPage",
 );
 
@@ -15,8 +15,8 @@ export const Route = createFileRoute("/trips")({
     meta: [{ title: "Мої поїздки — ROVVELA" }, { name: "robots", content: "noindex" }],
   }),
   component: () => (
-    <TravelerWorkspace>
+    <TravelerLayout>
       <TravelerTripsPage />
-    </TravelerWorkspace>
+    </TravelerLayout>
   ),
 });

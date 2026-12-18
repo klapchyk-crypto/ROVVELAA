@@ -2,8 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
 const HostCommissionsPage = lazyRoute(
-  () => import("@/workspaces/host/HostFinanceAndOps"),
+  () => import("@/cabinets/host/HostFinanceAndSettings"),
   "HostCommissionsPage",
 );
 
-export const Route = createFileRoute("/host/commissions")({ component: HostCommissionsPage });
+export const Route = createFileRoute("/host/commissions")({
+  component: HostCommissionsPage,
+});

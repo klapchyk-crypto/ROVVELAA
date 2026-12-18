@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { WIZARD_STEPS } from "../workspaces/host/PropertyStudio";
+import { WIZARD_STEPS } from "../cabinets/host/ListingWizard";
 import { isListingDeleted, isVisibleToTravelers, validateForm } from "../modules/shared/rules";
 import {
   archiveListing,

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
 const TravelerTripsPage = lazyRoute(
-  () => import("@/workspaces/traveler/TravelerHomeAndTrips"),
+  () => import("@/cabinets/traveler/TravelerBookingsPage"),
   "TravelerTripsPage",
 );
 

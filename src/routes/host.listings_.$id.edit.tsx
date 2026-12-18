@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 
 const LazyHostEditListingPage = lazy(async () => {
-  const mod = await import("@/workspaces/host/HostOverviewAndListings");
+  const mod = await import("@/cabinets/host/HostDashboardAndListings");
   return { default: mod.HostEditListingPage };
 });
 
@@ -26,6 +26,6 @@ function HostEditListingRoute() {
   );
 }
 
-export const Route = createFileRoute("/host/listings/$id/edit")({
+export const Route = createFileRoute("/host/listings_/$id/edit")({
   component: HostEditListingRoute,
 });

@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazyRoute } from "@/modules/shared/ui/lazy-route";
 
-const ControlAuditPage = lazyRoute(
-  () => import("@/workspaces/control/ControlOpsAndSystem"),
-  "ControlAuditPage",
+const AdminAuditPage = lazyRoute(
+  () => import("@/cabinets/admin/AdminFinanceDisputesAndSystem"),
+  "AdminAuditPage",
 );
 
-export const Route = createFileRoute("/control/audit")({ component: ControlAuditPage });
+export const Route = createFileRoute("/control/audit")({
+  component: AdminAuditPage,
+});
