@@ -172,7 +172,7 @@ export function RoleMenu({
               <span className="flex-1 font-medium">
                 Увійти або зареєструватися
                 <span className="block text-[11px] font-normal text-neutral-600">
-                  Google, Apple або Email
+                  Google або Email
                 </span>
               </span>
             </DropdownMenuItem>

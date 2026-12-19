@@ -84,7 +84,7 @@ function AdminEntryPage() {
               </Link>
             </Button>
             <Button variant="outline" asChild className="h-11 rounded-xl bg-white/60">
-              <Link to="/account">Мій кабінет</Link>
+              <Link to="/account/bookings">Мої бронювання</Link>
             </Button>
           </div>
         </div>

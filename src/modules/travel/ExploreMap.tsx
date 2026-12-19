@@ -1,6 +1,6 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { LocateFixed, Minus, Plus, Maximize } from "lucide-react";
+import { Loader2, LocateFixed, Minus, Plus, Maximize } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { groupDigits } from "@/modules/shared/format";
@@ -32,15 +32,25 @@ export interface MapSelectedPlace {
   radiusKm?: number;
 }
 
+export interface MapUserLocation {
+  lat: number;
+  lng: number;
+  label?: string;
+  accuracyMeters?: number;
+}
+
 interface Props {
   listings: Listing[];
   selectedId: string | null;
   favorites: string[];
   focus: MapFocus | null;
   selectedPlace?: MapSelectedPlace | null;
+  userLocation?: MapUserLocation | null;
+  locatingUser?: boolean;
   safeInsets?: MapSafeInsets;
   resetViewKey?: number;
   onSelect: (id: string | null) => void;
+  onLocateUser?: () => void;
   onSelectedPinPosition?: (pos: SelectedPinScreenPosition | null) => void;
 }
 
@@ -82,15 +92,19 @@ export default function ExploreMap({
   favorites,
   focus,
   selectedPlace,
+  userLocation,
+  locatingUser = false,
   safeInsets,
   resetViewKey,
   onSelect,
+  onLocateUser,
   onSelectedPinPosition,
 }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   const placeLayer = useRef<L.LayerGroup | null>(null);
+  const userLayer = useRef<L.LayerGroup | null>(null);
   const markersRef = useRef<Map<string, MarkerEntry>>(new Map());
   const me = useRef<L.Marker | null>(null);
 
@@ -261,6 +275,7 @@ export default function ExploreMap({
       maxZoom: 19,
     }).addTo(m);
     placeLayer.current = L.layerGroup().addTo(m);
+    userLayer.current = L.layerGroup().addTo(m);
     layer.current = L.layerGroup().addTo(m);
 
     m.on("dragstart", () => {
@@ -355,6 +370,7 @@ export default function ExploreMap({
       map.current = null;
       layer.current = null;
       placeLayer.current = null;
+      userLayer.current = null;
       me.current = null;
       const internal = m as unknown as LeafletInternalMap;
       internal._animatingZoom = false;
@@ -469,34 +485,104 @@ export default function ExploreMap({
 
   useEffect(() => {
     const group = placeLayer.current;
-    if (!group || !map.current) return;
-    group.clearLayers();
+    const m = map.current;
+    const container = el.current;
+    if (!group || !m || !container || !isMapInteractive(m, container)) return;
+    try {
+      group.clearLayers();
+    } catch {
+      return;
+    }
     if (!selectedPlace) return;
 
     if (selectedPlace.radiusKm && selectedPlace.radiusKm > 0) {
-      L.circle([selectedPlace.lat, selectedPlace.lng], {
-        radius: selectedPlace.radiusKm * 1000,
-        color: "#225740",
-        weight: 1.5,
-        opacity: 0.55,
-        fillColor: "#225740",
-        fillOpacity: 0.08,
-        interactive: false,
-      }).addTo(group);
+      try {
+        L.circle([selectedPlace.lat, selectedPlace.lng], {
+          radius: selectedPlace.radiusKm * 1000,
+          color: "#225740",
+          weight: 1.5,
+          opacity: 0.55,
+          fillColor: "#225740",
+          fillOpacity: 0.08,
+          interactive: false,
+        }).addTo(group);
+      } catch {
+        // Ignore SVG circle errors in headless/non-SVG environments
+      }
     }
 
-    const labelHtml = `<div style="transform:translate(-50%,-125%);white-space:nowrap;pointer-events:none;background:rgba(20,38,30,0.92);color:#fff;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.2)">${escapeHtml(selectedPlace.name)}</div>`;
-    L.marker([selectedPlace.lat, selectedPlace.lng], {
-      icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<div class="rv-dot"></div>' }),
-      interactive: false,
-      zIndexOffset: 400,
-    }).addTo(group);
-    L.marker([selectedPlace.lat, selectedPlace.lng], {
-      icon: L.divIcon({ className: "", iconSize: [0, 0], html: labelHtml }),
-      interactive: false,
-      zIndexOffset: 410,
-    }).addTo(group);
+    try {
+      const labelHtml = `<div style="transform:translate(-50%,-125%);white-space:nowrap;pointer-events:none;background:rgba(20,38,30,0.92);color:#fff;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.2)">${escapeHtml(selectedPlace.name)}</div>`;
+      L.marker([selectedPlace.lat, selectedPlace.lng], {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: '<div class="rv-dot"></div>' }),
+        interactive: false,
+        zIndexOffset: 400,
+      }).addTo(group);
+      L.marker([selectedPlace.lat, selectedPlace.lng], {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: labelHtml }),
+        interactive: false,
+        zIndexOffset: 410,
+      }).addTo(group);
+    } catch {
+      // Ignore marker attach errors if map unmounted concurrently
+    }
   }, [selectedPlace]);
+
+  // Render live user geolocation marker & subtle accuracy halo on the interactive map
+  useEffect(() => {
+    const group = userLayer.current;
+    const m = map.current;
+    const container = el.current;
+    if (!group || !m || !container || !isMapInteractive(m, container)) return;
+    try {
+      group.clearLayers();
+    } catch {
+      return;
+    }
+    if (!userLocation) return;
+
+    const accuracy = Math.min(
+      3500,
+      Math.max(120, Number.isFinite(userLocation.accuracyMeters) ? userLocation.accuracyMeters! : 250),
+    );
+    try {
+      L.circle([userLocation.lat, userLocation.lng], {
+        radius: accuracy,
+        color: "#0284c7",
+        weight: 1.5,
+        opacity: 0.45,
+        fillColor: "#38bdf8",
+        fillOpacity: 0.14,
+        interactive: false,
+      }).addTo(group);
+    } catch {
+      // Ignore SVG circle errors in headless/non-SVG environments while still rendering marker
+    }
+
+    try {
+      const dotHtml =
+        '<div style="position:relative;width:18px;height:18px;transform:translate(-50%,-50%);">' +
+        '<span style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(14,165,233,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>' +
+        '<span style="position:absolute;inset:0;border-radius:9999px;background:#0284c7;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(2,132,199,0.55);"></span>' +
+        "</div>";
+      L.marker([userLocation.lat, userLocation.lng], {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: dotHtml }),
+        interactive: false,
+        zIndexOffset: 540,
+      }).addTo(group);
+
+      if (userLocation.label) {
+        const tagHtml = `<div style="transform:translate(-50%,14px);white-space:nowrap;pointer-events:none;background:#0369a1;color:#fff;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600;box-shadow:0 3px 10px rgba(3,105,161,0.35);border:1px solid rgba(255,255,255,0.4)">${escapeHtml(userLocation.label)}</div>`;
+        L.marker([userLocation.lat, userLocation.lng], {
+          icon: L.divIcon({ className: "", iconSize: [0, 0], html: tagHtml }),
+          interactive: false,
+          zIndexOffset: 550,
+        }).addTo(group);
+      }
+    } catch {
+      // Ignore marker attach errors if map unmounted concurrently
+    }
+  }, [userLocation]);
 
   // On marker selection: immediately report pin coordinates and pan only if pin sits near edges/header
   useEffect(() => {
@@ -551,6 +637,10 @@ export default function ExploreMap({
   }, [resetViewKey, fitUkraine]);
 
   const locate = () => {
+    if (onLocateUser) {
+      onLocateUser();
+      return;
+    }
     if (!("geolocation" in navigator)) {
       toast.error("Браузер не підтримує визначення положення");
       return;
@@ -607,8 +697,15 @@ export default function ExploreMap({
         >
           <Maximize className="size-4" />
         </button>
-        <button type="button" className={`glass rounded-xl ${btn}`} aria-label="Моє положення" onClick={locate}>
-          <LocateFixed className="size-4" />
+        <button
+          type="button"
+          data-testid="map-geolocate-button"
+          disabled={locatingUser}
+          className={`glass rounded-xl ${btn} ${userLocation ? "text-sky-700 ring-1 ring-sky-500/40" : ""}`}
+          aria-label="Моє положення"
+          onClick={locate}
+        >
+          {locatingUser ? <Loader2 className="size-4 animate-spin" /> : <LocateFixed className="size-4" />}
         </button>
       </div>
     </div>

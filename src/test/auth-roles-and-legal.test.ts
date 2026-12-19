@@ -405,16 +405,28 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     expect(sql).not.toMatch(/delete\s+from\s+public\.profiles/i);
   });
 
-  it("8. Supports Google and Apple via Supabase Auth (without Facebook in UI) with fresh availability check and OAuth identity handling", async () => {
+  it("8. Supports Google and Email/Password in UI (without Apple or Facebook buttons) while preserving existing OAuth identity handling", async () => {
     const accountPagesSrc = readFileSync(
       path.join(ROOT, "src/modules/travel/pages/LoginPage.tsx"),
       "utf8",
     );
     expect(accountPagesSrc).toContain("Продовжити з Google");
-    expect(accountPagesSrc).toContain("Продовжити з Apple");
+    expect(accountPagesSrc).not.toContain("Продовжити з Apple");
     expect(accountPagesSrc).not.toMatch(/facebook/i);
     expect(accountPagesSrc).toContain("loginWithGoogle");
-    expect(accountPagesSrc).toContain("loginWithApple");
+    expect(accountPagesSrc).not.toContain("loginWithApple");
+
+    const roleMenuSrc = readFileSync(
+      path.join(ROOT, "src/modules/shared/ui/role-menu.tsx"),
+      "utf8",
+    );
+    expect(roleMenuSrc).not.toMatch(/apple/i);
+
+    const listingPageSrc = readFileSync(
+      path.join(ROOT, "src/modules/travel/pages/ListingPage.tsx"),
+      "utf8",
+    );
+    expect(listingPageSrc).not.toMatch(/apple/i);
 
     const supabaseSrc = readFileSync(path.join(ROOT, "src/lib/supabase.ts"), "utf8");
     expect(supabaseSrc).toContain("fetchAuthProviderAvailability(true)");

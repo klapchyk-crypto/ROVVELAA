@@ -97,7 +97,18 @@ export function NotificationsView({ role }: { role: Role }) {
                       variant="outline"
                       onClick={() => {
                         if (!n.read) markSingleNotificationRead(n.id);
-                        void navigate({ to: n.link! as "/" });
+                        const raw = n.link!.trim();
+                        const normalized =
+                          raw === "/control/finance" || raw === "/admin/finance"
+                            ? "/control/commissions"
+                            : raw === "/host/finance" || raw === "/host/finances"
+                              ? "/host/income"
+                              : raw === "/bookings"
+                                ? "/account/bookings"
+                                : raw.startsWith("/")
+                                  ? raw
+                                  : "/";
+                        void navigate({ to: normalized as "/" });
                       }}
                     >
                       Відкрити

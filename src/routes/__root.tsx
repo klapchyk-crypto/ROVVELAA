@@ -41,9 +41,15 @@ const LEGACY_PATH_REDIRECTS: Record<string, string> = {
   "/messages": "/account/messages",
   "/notifications": "/account/notifications",
   "/settings": "/account/profile",
+  "/account/settings": "/account/profile",
   "/support": "/account/support",
+  "/host/finance": "/host/income",
+  "/host/finances": "/host/income",
+  "/host/new": "/host/add",
+  "/host/properties": "/host/listings",
   "/control/dashboard": "/control",
   "/control/finance": "/control/commissions",
+  "/control/finances": "/control/commissions",
   "/control/disputes": "/control/complaints",
   "/control/profile": "/account/profile",
   "/admin/dashboard": "/control",
@@ -52,13 +58,20 @@ const LEGACY_PATH_REDIRECTS: Record<string, string> = {
   "/admin/disputes": "/control/complaints",
 };
 
-function getRescuedNotFoundHref(): string | null {
-  if (typeof window === "undefined") return null;
-  const normalized = normalizeSpaInitialPath(
-    window.location.pathname,
-    window.location.search,
-    window.location.hash,
-  );
+function getRescuedNotFoundHref(
+  routerPathname?: string,
+  routerSearch?: string,
+  routerHash?: string,
+): string | null {
+  const rawPath =
+    routerPathname || (typeof window !== "undefined" ? window.location.pathname : "");
+  const rawSearch =
+    routerSearch ?? (typeof window !== "undefined" ? window.location.search : "");
+  const rawHash =
+    routerHash ?? (typeof window !== "undefined" ? window.location.hash : "");
+  if (!rawPath) return null;
+
+  const normalized = normalizeSpaInitialPath(rawPath, rawSearch, rawHash);
   if (normalized) {
     const basePrefix = getAppBasePath();
     return basePrefix && normalized.startsWith(basePrefix)
@@ -66,34 +79,33 @@ function getRescuedNotFoundHref(): string | null {
       : normalized;
   }
   const basePrefix = getAppBasePath();
-  const rawPath = window.location.pathname;
   const relativePath =
     basePrefix && rawPath.startsWith(basePrefix) ? rawPath.slice(basePrefix.length) || "/" : rawPath;
   const trimmedPath = relativePath.replace(/\/+$/, "").toLowerCase();
 
   if (
     trimmedPath.endsWith("/auth/callback") ||
-    hasAuthCallbackParams(window.location.search, window.location.hash)
+    hasAuthCallbackParams(rawSearch, rawHash)
   ) {
-    return `/auth/callback${window.location.search}${window.location.hash}`;
+    return `/auth/callback${rawSearch}${rawHash}`;
   }
 
   if (trimmedPath in LEGACY_PATH_REDIRECTS) {
-    return `${LEGACY_PATH_REDIRECTS[trimmedPath]}${window.location.search}`;
+    return `${LEGACY_PATH_REDIRECTS[trimmedPath]}${rawSearch}`;
   }
   if (trimmedPath.startsWith("/admin/")) {
     const suffix = trimmedPath.slice("/admin".length);
     const mapped = `/control${suffix}`;
-    return `${LEGACY_PATH_REDIRECTS[mapped] ?? mapped}${window.location.search}`;
+    return `${LEGACY_PATH_REDIRECTS[mapped] ?? mapped}${rawSearch}`;
   }
   if (trimmedPath.startsWith("/owner/")) {
-    return `/host${trimmedPath.slice("/owner".length)}${window.location.search}`;
+    return `/host${trimmedPath.slice("/owner".length)}${rawSearch}`;
   }
   if (trimmedPath.startsWith("/traveler/")) {
-    return `/account${trimmedPath.slice("/traveler".length)}${window.location.search}`;
+    return `/account${trimmedPath.slice("/traveler".length)}${rawSearch}`;
   }
   if (trimmedPath.startsWith("/cabinet/")) {
-    return `/account${trimmedPath.slice("/cabinet".length)}${window.location.search}`;
+    return `/account${trimmedPath.slice("/cabinet".length)}${rawSearch}`;
   }
 
   return null;
@@ -101,7 +113,8 @@ function getRescuedNotFoundHref(): string | null {
 
 function NotFoundComponent() {
   const router = useRouter();
-  const rescuedHref = getRescuedNotFoundHref();
+  const loc = router.state.location;
+  const rescuedHref = getRescuedNotFoundHref(loc.pathname, loc.searchStr, loc.hash);
 
   useEffect(() => {
     if (!rescuedHref) return;
@@ -145,10 +158,10 @@ function NotFoundComponent() {
             На головну
           </Link>
           <Link
-            to="/account"
+            to="/account/bookings"
             className="inline-flex h-11 items-center justify-center rounded-xl border border-neutral-300 bg-white/70 px-5 text-sm font-medium text-neutral-800 transition-colors hover:bg-white"
           >
-            Особистий кабінет
+            Мої бронювання
           </Link>
         </div>
       </div>

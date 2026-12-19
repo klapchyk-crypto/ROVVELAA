@@ -29,6 +29,7 @@ import {
 } from "@/modules/shared/catalog";
 import { addDays, fmtDate, money, nightsLabel, toISODate } from "@/modules/shared/format";
 import { bookingIssue, getMonthDates } from "@/modules/shared/booking-rules";
+import { readActiveSearchContext } from "@/modules/shared/geolocation";
 import { isVisibleToTravelers } from "@/modules/shared/rules";
 import {
   calcPrice,
@@ -260,16 +261,17 @@ function BookingCard({
     setBusy(true);
     try {
       const id = createBooking(listing.id, from, to, guests, {
+        initialStatus: "pending",
         paymentMethod: selectedMethod,
         ...(effectiveIsTest ? { isTest: true } : {}),
       });
       toast.success(
         effectiveIsTest
-          ? `Тестове бронювання ${id} (TEST) підтверджено`
-          : `Бронювання ${id} підтверджено`,
+          ? `Тестову заявку ${id} (TEST) надіслано власнику`
+          : `Заявку на бронювання ${id} надіслано власнику`,
         {
           description:
-            "Дати закріплено в календарі. Оплата проживання — безпосередньо власнику при заселенні.",
+            "Очікуйте підтвердження власника. Після підтвердження дати закріпляться в календарі, оплата — безпосередньо власнику.",
         },
       );
       void navigate({ to: "/account/bookings" });
@@ -435,7 +437,7 @@ function BookingCard({
       </Button>
       {!session.uid && !demoBlockedForVisitor && (
         <p className="mt-2 text-center text-xs text-muted-foreground">
-          Доступний вхід через Google, Apple або Email{" "}
+          Доступний вхід через Google або Email{" "}
           <Link to="/login" className="font-medium text-primary hover:underline">
             на сторінці входу
           </Link>
@@ -445,7 +447,7 @@ function BookingCard({
         <ShieldCheck className="mt-px size-3.5 shrink-0" />
         {effectiveIsTest
           ? "Тестове бронювання (TEST) ізольоване від реальних фінансів, комісій і календаря гостей."
-          : "Бронювання підтверджується автоматично, дати одразу закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
+          : "Заявка надсилається власнику на підтвердження. Після підтвердження дати закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
       </p>
     </aside>
   );
@@ -563,7 +565,7 @@ export function ListingPage() {
       setMsgText("");
       setMsgOpen(false);
       toast.success("Повідомлення надіслано власнику", {
-        description: "Продовжити переписку можна у розділі «Повідомлення» в кабінеті мандрівника.",
+        description: "Продовжити переписку можна у розділі «Повідомлення».",
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося надіслати повідомлення");
@@ -583,12 +585,14 @@ export function ListingPage() {
     }
   };
 
+  const backSearch = readActiveSearchContext();
+
   return (
     <TravelShell wide>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" asChild>
-          <Link to="/">
-            <ArrowLeft /> До карти
+          <Link to="/" search={backSearch}>
+            <ArrowLeft /> {backSearch.q ? `До пошуку (${backSearch.q})` : "До карти"}
           </Link>
         </Button>
         {listing.isTest && (
@@ -863,7 +867,7 @@ export function ListingPage() {
           {!session.uid ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Увійдіть через Google, Apple або Email, щоб розпочати переписку з власником.
+                Увійдіть через Google або Email, щоб розпочати переписку з власником.
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button asChild>

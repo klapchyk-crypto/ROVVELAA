@@ -25,10 +25,10 @@ import { isListingDeleted } from "@/modules/shared/rules";
 import {
   currentUser,
   logoutAccount,
-  setRole,
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface AdminNavItem {
   to: string;
@@ -221,10 +221,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
           </Link>
           <Link
             to="/host"
-            onClick={() => {
-              setRole("host");
-              setDrawerOpen(false);
-            }}
+            onClick={() => setDrawerOpen(false)}
             className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
             <Home className="size-3.5" /> Кабінет власника
@@ -306,7 +303,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 lg:hidden"
+                className="grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
                 aria-label="Відкрити меню"
               >
                 <Menu className="size-4" />
@@ -322,7 +319,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             <div className="flex items-center gap-2">
               <Link
                 to="/control/notifications"
-                className="relative grid size-9 place-items-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-950"
+                className="relative grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-950"
                 aria-label="Сповіщення адміністратора"
               >
                 <Bell className="size-4" />
@@ -334,18 +331,11 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
               </Link>
               <Link
                 to="/control/commissions"
-                className="hidden rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:inline-flex"
+                className="hidden h-10 items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:inline-flex"
               >
                 Комісія {app.settings.commissionPct}%
               </Link>
-              <Link
-                to="/account/profile"
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
-                title="Особистий профіль адміністратора"
-              >
-                <UserRound className="size-3.5" />
-                <span className="hidden md:inline">Профіль</span>
-              </Link>
+              <RoleMenu compact />
             </div>
           </header>
 

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -33,6 +34,12 @@ import {
 } from "@/modules/shared/store";
 import type { Listing } from "@/modules/shared/types";
 import {
+  detectUserLocationAndSettlement,
+  readStoredUserLocation,
+  saveActiveSearchContext,
+  saveStoredUserLocation,
+} from "@/modules/shared/geolocation";
+import {
   defaultRadiusForSettlement,
   defaultZoomForTarget,
   findNearbySettlements,
@@ -46,7 +53,7 @@ import { CategoryIcon } from "@/modules/shared/ui/category-icon";
 import { Empty, Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { useUkraineGeo } from "@/modules/shared/ui/settlement-picker";
-import type { MapFocus, MapSelectedPlace } from "../ExploreMap";
+import type { MapFocus, MapSelectedPlace, MapUserLocation } from "../ExploreMap";
 import { FavButton, ListingCard } from "../ListingCard";
 import {
   computeDefaultSafeInsets,
@@ -313,6 +320,18 @@ export function HomePage() {
     ),
   );
   const [focus, setFocus] = useState<MapFocus | null>(null);
+  const [userLocation, setUserLocation] = useState<MapUserLocation | null>(() => {
+    const saved = readStoredUserLocation();
+    return saved
+      ? {
+          lat: saved.lat,
+          lng: saved.lng,
+          label: saved.label,
+          ...(saved.accuracyMeters !== undefined ? { accuracyMeters: saved.accuracyMeters } : {}),
+        }
+      : null;
+  });
+  const [locatingUser, setLocatingUser] = useState(false);
   const lastFocusedKey = useRef<string>("");
   const isList = search.view === "list";
   const maxPrice = search.max ?? PRICE_CAP;
@@ -424,6 +443,9 @@ export function HomePage() {
     setSelectedId(null);
     setSelectedPinPos(null);
     setFocus(null);
+    setUserLocation(null);
+    saveStoredUserLocation(null);
+    saveActiveSearchContext({});
     lastFocusedKey.current = "";
     setFiltersOpen(false);
     setSearchResetKey((k) => k + 1);
@@ -437,6 +459,35 @@ export function HomePage() {
       void refreshFromSupabase();
     }
   }, [isList, navigate]);
+
+  // Persist active search/location context so Listing pages and return links keep selected location
+  useEffect(() => {
+    saveActiveSearchContext({
+      ...(search.q ? { q: search.q } : {}),
+      ...(search.geo ? { geo: search.geo } : {}),
+      ...(search.radius ? { radius: search.radius } : {}),
+      ...(search.from ? { from: search.from } : {}),
+      ...(search.to ? { to: search.to } : {}),
+      ...(search.guests ? { guests: search.guests } : {}),
+      ...(search.adults ? { adults: search.adults } : {}),
+      ...(search.children ? { children: search.children } : {}),
+      ...(search.infants ? { infants: search.infants } : {}),
+      ...(search.view ? { view: search.view } : {}),
+      ...(search.cat ? { cat: search.cat } : {}),
+    });
+  }, [
+    search.q,
+    search.geo,
+    search.radius,
+    search.from,
+    search.to,
+    search.guests,
+    search.adults,
+    search.children,
+    search.infants,
+    search.view,
+    search.cat,
+  ]);
 
   const toggleFilterItem = (key: "amenities" | "features", item: string) => {
     const current = key === "amenities" ? selectedAmenities : selectedFeatures;
@@ -633,6 +684,44 @@ export function HomePage() {
     setSearch({ q: s.name, geo: s.code, radius: 0 });
   };
 
+  const locateUser = useCallback(() => {
+    setLocatingUser(true);
+    void detectUserLocationAndSettlement({ geoIndex, disabledRegions })
+      .then((res) => {
+        if (!res.ok) {
+          toast.error(res.message);
+          return;
+        }
+        const { location, inUkraine, message } = res;
+        setUserLocation({
+          lat: location.lat,
+          lng: location.lng,
+          label: location.label,
+          ...(location.accuracyMeters !== undefined
+            ? { accuracyMeters: location.accuracyMeters }
+            : {}),
+        });
+        setSelectedId(null);
+
+        if (inUkraine && location.settlementName && location.settlementCode) {
+          const radius = location.radiusKm ?? 25;
+          lastFocusedKey.current = `${location.settlementCode}:${radius}`;
+          setSearch({ q: location.settlementName, geo: location.settlementCode, radius });
+          setFocus({ lat: location.lat, lng: location.lng, zoom: 11.5, key: Date.now() });
+          toast.success(message);
+        } else {
+          if (location.settlementName) {
+            setSearch({ q: location.settlementName, geo: "", radius: 0 });
+          }
+          setFocus({ lat: location.lat, lng: location.lng, zoom: 11, key: Date.now() });
+          toast.info(message);
+        }
+      })
+      .finally(() => {
+        setLocatingUser(false);
+      });
+  }, [geoIndex, disabledRegions, setSearch]);
+
   const enabledCategories = CATEGORIES.filter((c) => !app.disabledCategories.includes(c.id));
   const chip =
     "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors";
@@ -652,9 +741,12 @@ export function HomePage() {
           favorites={app.favorites}
           focus={focus}
           selectedPlace={selectedMapPlace}
+          userLocation={userLocation}
+          locatingUser={locatingUser}
           safeInsets={safeInsets}
           resetViewKey={mapResetKey}
           onSelect={setSelectedId}
+          onLocateUser={locateUser}
           onSelectedPinPosition={handleSelectedPinPosition}
         />
       )}

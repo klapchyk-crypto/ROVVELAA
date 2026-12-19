@@ -749,6 +749,48 @@ export function findNearbySettlements(
 }
 
 /**
+ * Finds the single nearest Ukrainian settlement to the given WGS84 coordinates.
+ * Used by user geolocation to automatically fill the nearest city/town/village into the search bar.
+ */
+export function findNearestSettlement(
+  index: UkraineGeoIndex,
+  lat: number,
+  lng: number,
+  options: {
+    maxRadiusKm?: number | undefined;
+    disabledRegions?: string[] | undefined;
+  } = {},
+): NearbySettlement | null {
+  const maxRadiusKm = Math.max(5, Math.min(400, options.maxRadiusKm ?? 120));
+  const disabledSet = new Set(options.disabledRegions ?? []);
+
+  const latDelta = maxRadiusKm / 110.5;
+  const lngDelta = maxRadiusKm / (111.32 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+
+  let best: GeoSettlement | null = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < index.settlements.length; i++) {
+    const s = index.settlements[i]!;
+    if (disabledSet.has(s.regionId)) continue;
+    if (Math.abs(s.lat - lat) > latDelta || Math.abs(s.lng - lng) > lngDelta) continue;
+
+    const d = haversineKm(lat, lng, s.lat, s.lng);
+    if (d > maxRadiusKm) continue;
+
+    if (
+      d < bestDist - 0.3 ||
+      (Math.abs(d - bestDist) <= 0.3 && best && s.pop > best.pop)
+    ) {
+      best = s;
+      bestDist = d;
+    }
+  }
+
+  return best ? { settlement: best, distanceKm: Number(bestDist.toFixed(1)) } : null;
+}
+
+/**
  * Resolves a KATOTTG code or free-text query into a focused geographic target for the TRAVEL map & filter.
  */
 export function resolveLocationTarget(
