@@ -107,6 +107,15 @@ function getRescuedNotFoundHref(
   if (trimmedPath.startsWith("/cabinet/")) {
     return `/account${trimmedPath.slice("/cabinet".length)}${rawSearch}`;
   }
+  if (trimmedPath.startsWith("/account/")) {
+    return `/account/bookings${rawSearch}`;
+  }
+  if (trimmedPath.startsWith("/host/")) {
+    return `/host${rawSearch}`;
+  }
+  if (trimmedPath.startsWith("/control/")) {
+    return `/control${rawSearch}`;
+  }
 
   return null;
 }

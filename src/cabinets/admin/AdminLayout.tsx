@@ -1,18 +1,13 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BarChart3,
-  Bell,
   Building2,
   CalendarCheck,
   ExternalLink,
-  FileCheck2,
   Home,
   LogOut,
   Menu,
-  Percent,
-  ScrollText,
-  Settings,
-  ShieldAlert,
+  Sliders,
   UserRound,
   Users,
   X,
@@ -22,17 +17,13 @@ import { AuthRoleGate } from "@/cabinets/shared/AuthRoleGate";
 import { UserAvatar } from "@/cabinets/shared/primitives";
 import { cn } from "@/lib/utils";
 import { isListingDeleted } from "@/modules/shared/rules";
-import {
-  currentUser,
-  logoutAccount,
-  useApp,
-  useAuthSession,
-} from "@/modules/shared/store";
+import { currentUser, logoutAccount, useApp, useAuthSession } from "@/modules/shared/store";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface AdminNavItem {
   to: string;
   label: string;
+  shortLabel: string;
   icon: typeof BarChart3;
   exact?: boolean;
   aliases?: string[];
@@ -50,6 +41,10 @@ function isRouteActive(pathname: string, item: AdminNavItem): boolean {
   return false;
 }
 
+/**
+ * Clean 5-Section Executive Admin Shell (ROVVELA CONTROL).
+ * Exactly 5 nav sections: Огляд · Об'єкти · Бронювання · Користувачі · Фінанси і система.
+ */
 export function AdminLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
   const session = useAuthSession();
@@ -60,102 +55,91 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
   const me = currentUser(app);
 
   const badges = useMemo(() => {
-    const moderationCount = app.listings.filter(
-      (l) =>
-        !l.isDemo &&
-        !isListingDeleted(l) &&
-        (l.status === "pending" || l.status === "moderation" || l.status === "needs_fixes"),
+    const pendingModeration = app.listings.filter(
+      (l) => !isListingDeleted(l) && l.status === "pending",
     ).length;
-    const disputesCount =
-      app.bookings.filter((b) => !b.isTest && b.status === "needs_review").length +
-      app.tickets.filter((t) => t.status !== "resolved").length +
-      app.reviews.filter((r) => r.status === "flagged").length;
-    const overdueComm = (app.commissionEntries ?? []).filter(
-      (e) => !e.isTest && e.status === "overdue" && e.commissionAmount - e.paidAmount > 0,
+    const disputeBookings = app.bookings.filter((b) => b.status === "needs_review").length;
+    const unpaidComm = (app.commissionEntries ?? []).filter(
+      (c) => !c.isTest && c.status !== "paid" && c.status !== "waived",
     ).length;
-    const unreadNotifs = app.notifications.filter((n) => !n.read && n.role === "admin").length;
-    return { moderationCount, disputesCount, overdueComm, unreadNotifs };
-  }, [app.listings, app.bookings, app.tickets, app.reviews, app.commissionEntries, app.notifications]);
+    return { pendingModeration, disputeBookings, unpaidComm };
+  }, [app.listings, app.bookings, app.commissionEntries]);
 
-  // Clean, non-duplicative admin navigation (10 distinct sections; legacy URLs remain active via aliases)
   const navItems: AdminNavItem[] = [
     {
       to: "/control",
-      label: "Аналітика",
+      label: "Огляд",
+      shortLabel: "Огляд",
       icon: BarChart3,
       exact: true,
       aliases: ["/control/analytics"],
     },
     {
+      to: "/control/listings",
+      label: "Об'єкти",
+      shortLabel: "Об'єкти",
+      icon: Building2,
+      aliases: ["/control/moderation"],
+      badge: badges.pendingModeration || undefined,
+    },
+    {
+      to: "/control/bookings",
+      label: "Бронювання",
+      shortLabel: "Броні",
+      icon: CalendarCheck,
+      badge: badges.disputeBookings || undefined,
+    },
+    {
       to: "/control/users",
       label: "Користувачі",
+      shortLabel: "Люди",
       icon: Users,
-      aliases: ["/control/travelers"],
+      aliases: ["/control/hosts", "/control/travelers"],
     },
-    { to: "/control/hosts", label: "Власники", icon: Home },
-    { to: "/control/listings", label: "Об'єкти", icon: Building2 },
-    {
-      to: "/control/moderation",
-      label: "Модерація",
-      icon: FileCheck2,
-      badge: badges.moderationCount || undefined,
-    },
-    { to: "/control/bookings", label: "Бронювання", icon: CalendarCheck },
     {
       to: "/control/commissions",
-      label: "Фінанси та комісії",
-      icon: Percent,
-      aliases: ["/control/payments", "/control/payouts"],
-      badge: badges.overdueComm || undefined,
-    },
-    {
-      to: "/control/complaints",
-      label: "Спори та підтримка",
-      icon: ShieldAlert,
-      aliases: ["/control/support", "/control/reviews"],
-      badge: badges.disputesCount || undefined,
-    },
-    {
-      to: "/control/audit",
-      label: "Журнал дій",
-      icon: ScrollText,
-      aliases: ["/control/notifications"],
-    },
-    {
-      to: "/control/settings",
-      label: "Налаштування",
-      icon: Settings,
-      aliases: ["/control/categories", "/control/regions", "/control/legal"],
+      label: "Фінанси і система",
+      shortLabel: "Система",
+      icon: Sliders,
+      aliases: [
+        "/control/payments",
+        "/control/payouts",
+        "/control/settings",
+        "/control/regions",
+        "/control/categories",
+        "/control/legal",
+        "/control/complaints",
+        "/control/support",
+        "/control/reviews",
+        "/control/audit",
+        "/control/notifications",
+      ],
+      badge: badges.unpaidComm || undefined,
     },
   ];
 
   const activeItem = navItems.find((i) => isRouteActive(pathname, i)) ?? navItems[0];
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#0F172A] text-white">
+    <div className="flex h-full flex-col bg-slate-950 text-slate-100">
       <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
         <Link to="/control" onClick={() => setDrawerOpen(false)} className="flex items-center gap-2">
-          <span className="font-display text-lg font-semibold tracking-tight text-white">
-            ROVVELA
-          </span>
-          <span className="text-[11px] font-medium tracking-wider text-sky-300 uppercase">
+          <span className="font-display text-lg font-bold tracking-tight text-white">ROVVELA</span>
+          <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             CONTROL
           </span>
         </Link>
         <button
           type="button"
           onClick={() => setDrawerOpen(false)}
-          className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white lg:hidden"
+          className="grid size-10 place-items-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
           aria-label="Закрити меню"
         >
           <X className="size-4" />
         </button>
       </div>
 
-      <nav
-        className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3"
-        aria-label="Навігація адміністратора"
-      >
+      <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Навігація адміністратора">
         {navItems.map((item) => {
           const active = isRouteActive(pathname, item);
           const Icon = item.icon;
@@ -165,14 +149,12 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
               to={item.to}
               onClick={() => setDrawerOpen(false)}
               className={cn(
-                "flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                active
-                  ? "bg-white/12 text-white"
-                  : "text-slate-300 hover:bg-white/6 hover:text-white",
+                "flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
+                active ? "bg-white/14 text-white" : "text-slate-300 hover:bg-white/8 hover:text-white",
               )}
             >
               <span className="flex min-w-0 items-center gap-2.5">
-                <Icon className="size-4 shrink-0 opacity-85" />
+                <Icon className="size-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
               </span>
               {item.badge !== undefined && item.badge > 0 && (
@@ -186,59 +168,44 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       </nav>
 
       <div className="space-y-2 border-t border-white/10 p-4">
-        <Link
-          to="/account/profile"
-          onClick={() => setDrawerOpen(false)}
-          className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/8"
-          title="Відкрити особистий профіль адміністратора"
-        >
-          <UserAvatar
-            name={me?.name ?? session.displayName ?? "Адмін"}
-            avatarUrl={me?.avatarUrl}
-            size="sm"
-          />
+        <div className="flex items-center gap-2.5 px-1 pb-1">
+          <UserAvatar name={me?.name ?? session.displayName ?? "Адмін"} avatarUrl={me?.avatarUrl} size="sm" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-white">
               {me?.name ?? session.displayName ?? "Адміністратор"}
             </p>
             <p className="truncate text-[11px] text-slate-400">{me?.email ?? session.email}</p>
           </div>
-        </Link>
+        </div>
         <div className="grid gap-1 text-xs">
           <Link
-            to="/account/profile"
+            to="/"
+            search={{}}
             onClick={() => setDrawerOpen(false)}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <UserRound className="size-3.5" /> Мій профіль
-          </Link>
-          <Link
-            to="/account/bookings"
-            onClick={() => setDrawerOpen(false)}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
-          >
-            <CalendarCheck className="size-3.5" /> Мої бронювання
+            <ExternalLink className="size-3.5" /> На карту житла
           </Link>
           <Link
             to="/host"
             onClick={() => setDrawerOpen(false)}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
             <Home className="size-3.5" /> Кабінет власника
           </Link>
           <Link
-            to="/"
-            search={{}}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+            to="/account/profile"
+            onClick={() => setDrawerOpen(false)}
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <ExternalLink className="size-3.5" /> Пошук та карта житла
+            <UserRound className="size-3.5" /> Мій профіль
           </Link>
           <button
             type="button"
             onClick={() => {
               void logoutAccount().then(() => navigate({ to: "/", search: {} }));
             }}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-slate-400 hover:bg-white/8 hover:text-white"
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-left text-slate-400 hover:bg-white/8 hover:text-white"
           >
             <LogOut className="size-3.5" /> Вийти
           </button>
@@ -247,45 +214,13 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     </div>
   );
 
-  const mobileTabs = [
-    { to: "/control", label: "Огляд", icon: BarChart3, exact: true, aliases: ["/control/analytics"] },
-    { to: "/control/listings", label: "Об'єкти", icon: Building2, aliases: ["/control/moderation"] },
-    { to: "/control/bookings", label: "Броні", icon: CalendarCheck },
-    {
-      to: "/control/commissions",
-      label: "Комісії",
-      icon: Percent,
-      aliases: ["/control/payments", "/control/payouts"],
-    },
-    {
-      to: "/control/settings",
-      label: "Система",
-      icon: Settings,
-      aliases: [
-        "/control/users",
-        "/control/hosts",
-        "/control/travelers",
-        "/control/complaints",
-        "/control/support",
-        "/control/reviews",
-        "/control/audit",
-        "/control/notifications",
-        "/control/categories",
-        "/control/regions",
-        "/control/legal",
-      ],
-    },
-  ];
-
   return (
     <AuthRoleGate requiredRole="admin" productLabel="ROVVELA CONTROL">
       <div className="rovvela-canvas flex min-h-screen text-neutral-950">
-        {/* Desktop fixed sidebar */}
         <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 lg:block">
           {sidebarContent}
         </aside>
 
-        {/* Mobile drawer */}
         {drawerOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
@@ -296,9 +231,8 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
           </div>
         )}
 
-        {/* Main analytical workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="glass-nav sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b px-4 sm:px-6 lg:px-8">
+          <header className="glass-nav sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -308,30 +242,15 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
               >
                 <Menu className="size-4" />
               </button>
-              <div className="min-w-0">
-                <p className="text-[11px] font-medium text-slate-500">ROVVELA CONTROL</p>
-                <p className="truncate text-sm font-semibold text-slate-950">
-                  {activeItem?.label ?? "Аналітика"}
-                </p>
-              </div>
+              <p className="truncate font-display text-base font-semibold text-slate-950">
+                {activeItem?.label ?? "Огляд"}
+              </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Link
-                to="/control/notifications"
-                className="relative grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-950"
-                aria-label="Сповіщення адміністратора"
-              >
-                <Bell className="size-4" />
-                {badges.unreadNotifs > 0 && (
-                  <span className="absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full bg-slate-900 px-1 text-[10px] font-semibold text-white tabular-nums">
-                    {badges.unreadNotifs}
-                  </span>
-                )}
-              </Link>
+            <div className="flex shrink-0 items-center gap-2">
               <Link
                 to="/control/commissions"
-                className="hidden h-10 items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:inline-flex"
+                className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
               >
                 Комісія {app.settings.commissionPct}%
               </Link>
@@ -339,18 +258,17 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-10">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
             {children ?? <Outlet />}
           </main>
         </div>
 
-        {/* Mobile bottom navigation */}
         <nav
           data-testid="control-mobile-bottom-nav"
           aria-label="Швидка навігація адміністратора"
-          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-5 border-t lg:hidden"
+          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t lg:hidden"
         >
-          {mobileTabs.map((tab) => {
+          {navItems.map((tab) => {
             const active = isRouteActive(pathname, tab);
             const Icon = tab.icon;
             return (
@@ -358,12 +276,19 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
                 key={tab.to}
                 to={tab.to}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors",
-                  active ? "text-slate-950" : "text-slate-500",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  active ? "font-semibold text-slate-950" : "text-slate-500",
                 )}
               >
-                <Icon className="size-4" />
-                <span className="truncate">{tab.label}</span>
+                <span className="relative">
+                  <Icon className="size-5" />
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-slate-950 px-1 text-[9px] font-bold text-white tabular-nums">
+                      {tab.badge > 9 ? "9+" : tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">{tab.shortLabel}</span>
               </Link>
             );
           })}

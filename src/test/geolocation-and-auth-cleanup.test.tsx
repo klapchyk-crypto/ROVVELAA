@@ -291,6 +291,9 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
       ["/favorites", "/account/favorites"],
       ["/host/finance", "/host/income"],
       ["/control/finances", "/control/commissions"],
+      ["/account/nonexistent-page", "/account/bookings"],
+      ["/host/nonexistent-page", "/host"],
+      ["/control/nonexistent-page", "/control"],
     ];
 
     for (const [from, expected] of cases) {

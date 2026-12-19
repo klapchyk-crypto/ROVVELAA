@@ -1,39 +1,32 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
-  Bell,
   CalendarCheck,
-  Compass,
   Heart,
-  Luggage,
   MessageSquare,
   Search,
   UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import {
-  currentUser,
-  isTravelerOfRecord,
-  useApp,
-} from "@/modules/shared/store";
+import { currentUser, isTravelerOfRecord, useApp } from "@/modules/shared/store";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { AuthRoleGate } from "../shared/AuthRoleGate";
 
-interface NavLinkItem {
+interface NavItem {
   to: string;
   label: string;
-  icon: typeof Compass;
+  icon: typeof CalendarCheck;
   exact?: boolean;
   aliases?: string[];
   badge?: number;
 }
 
-function isLinkActive(pathname: string, item: Pick<NavLinkItem, "to" | "exact" | "aliases">) {
-  const paths = [item.to, ...(item.aliases ?? [])];
-  for (const p of paths) {
+function isMatch(pathname: string, item: NavItem): boolean {
+  const targets = [item.to, ...(item.aliases ?? [])];
+  for (const t of targets) {
     if (item.exact) {
-      if (pathname === p || pathname === `${p}/`) return true;
-    } else if (pathname === p || pathname.startsWith(`${p}/`)) {
+      if (pathname === t || pathname === `${t}/`) return true;
+    } else if (pathname === t || pathname.startsWith(`${t}/`)) {
       return true;
     }
   }
@@ -41,28 +34,31 @@ function isLinkActive(pathname: string, item: Pick<NavLinkItem, "to" | "exact" |
 }
 
 /**
- * Unified Airbnb-style Personal User Shell.
- * No separate bloated "Traveler Cabinet" — clean single-row top navigation + unified RoleMenu
- * and 5-tab mobile bottom bar (Пошук · Обране · Бронювання · Повідомлення · Профіль).
+ * Clean 4-Screen Airbnb-style Personal Account Shell.
+ * 4 clean desktop links: Бронювання · Обране · Повідомлення · Профіль.
+ * 5-tab mobile bottom bar: Пошук · Обране · Бронювання · Чати · Профіль.
  */
 export function TravelerLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const me = currentUser(app);
-  const myBookings = me ? app.bookings.filter((b) => isTravelerOfRecord(b, me) && !b.isTest) : [];
-  const activeCount = myBookings.filter((b) =>
-    ["pending", "awaiting_payment", "confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
-      b.status,
-    ),
-  ).length;
-  const unreadMessages = me
-    ? app.threads.filter(
-        (t) => (t.travelerId === me.id || (me.uid && t.travelerUid === me.uid)) && t.unread,
+  const activeCount = me
+    ? app.bookings.filter(
+        (b) =>
+          !b.isTest &&
+          isTravelerOfRecord(b, me) &&
+          ["pending", "awaiting_payment", "confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
+            b.status,
+          ),
       ).length
     : 0;
-  const unreadNotifs = me
-    ? app.notifications.filter(
+
+  const unreadInbox = me
+    ? app.threads.filter(
+        (t) => (t.travelerId === me.id || (me.uid && t.travelerUid === me.uid)) && t.unread,
+      ).length +
+      app.notifications.filter(
         (n) =>
           (n.userId === me.id || (me.uid && n.userUid === me.uid)) &&
           (!n.role || n.role === "traveler") &&
@@ -70,86 +66,50 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
       ).length
     : 0;
 
-  const navItems: NavLinkItem[] = [
-    {
-      to: "/account/bookings",
-      label: "Мої бронювання",
-      icon: CalendarCheck,
-      badge: activeCount,
-      aliases: ["/trips", "/account/trips", "/account/history", "/account"],
-      exact: false,
-    },
-    {
-      to: "/account/favorites",
-      label: "Обране",
-      icon: Heart,
-      badge: app.favorites.length,
-      aliases: ["/favorites"],
-    },
-    {
-      to: "/account/messages",
-      label: "Повідомлення",
-      icon: MessageSquare,
-      badge: unreadMessages,
-    },
-    {
-      to: "/account/notifications",
-      label: "Сповіщення",
-      icon: Bell,
-      badge: unreadNotifs,
-    },
-    {
-      to: "/account/profile",
-      label: "Мій профіль",
-      icon: UserRound,
-      aliases: ["/profile", "/account/security", "/account/support", "/account/payments"],
-    },
-  ];
-
-  // Airbnb-style 5-tab mobile bottom navigation: Пошук · Обране · Бронювання · Повідомлення · Профіль
-  const mobileTabs: NavLinkItem[] = [
-    { to: "/", label: "Пошук", icon: Search, exact: true },
-    {
-      to: "/account/favorites",
-      label: "Обране",
-      icon: Heart,
-      badge: app.favorites.length,
-      aliases: ["/favorites"],
-    },
+  const navItems: NavItem[] = [
     {
       to: "/account/bookings",
       label: "Бронювання",
-      icon: Luggage,
+      icon: CalendarCheck,
       badge: activeCount,
-      aliases: ["/trips", "/account/trips", "/account/history"],
+      aliases: ["/account", "/account/trips", "/account/history", "/account/payments", "/trips"],
+    },
+    {
+      to: "/account/favorites",
+      label: "Обране",
+      icon: Heart,
+      badge: app.favorites.length,
+      aliases: ["/favorites"],
     },
     {
       to: "/account/messages",
       label: "Повідомлення",
       icon: MessageSquare,
-      badge: unreadMessages,
+      badge: unreadInbox,
+      aliases: ["/account/notifications"],
     },
     {
       to: "/account/profile",
       label: "Профіль",
       icon: UserRound,
-      aliases: [
-        "/profile",
-        "/account",
-        "/account/security",
-        "/account/support",
-        "/account/payments",
-        "/account/notifications",
-      ],
+      aliases: ["/profile", "/account/security", "/account/support"],
     },
+  ];
+
+  const mobileTabs: NavItem[] = [
+    { to: "/", label: "Пошук", icon: Search, exact: true },
+    navItems[1]!,
+    navItems[0]!,
+    { ...navItems[2]!, label: "Чати" },
+    navItems[3]!,
   ];
 
   return (
     <AuthRoleGate requiredRole="traveler" productLabel="ROVVELA">
       <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
-        {/* Clean 3-Zone Top Navigation Bar */}
+        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Profile Menu */}
         <header className="glass-nav sticky top-0 z-30 border-b">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:h-16 sm:px-6 lg:px-8">
+          <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-8 px-4 sm:px-6">
             <Link
               to="/"
               search={{}}
@@ -158,28 +118,26 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
               ROVVELA
             </Link>
 
-            {/* Desktop Horizontal Navigation */}
-            <nav
-              aria-label="Особиста навігація"
-              className="hidden items-center gap-1 lg:flex"
-            >
+            <nav aria-label="Особиста навігація" className="hidden items-center gap-6 md:flex">
               {navItems.map((item) => {
                 const active =
                   item.to === "/account/bookings"
-                    ? pathname === "/account/bookings" ||
-                      pathname.startsWith("/account/bookings/") ||
-                      pathname === "/account/trips" ||
-                      pathname === "/trips"
-                    : isLinkActive(pathname, item);
+                    ? pathname === "/account" ||
+                      pathname === "/account/" ||
+                      pathname.startsWith("/account/bookings") ||
+                      pathname.startsWith("/account/trips") ||
+                      pathname.startsWith("/account/history") ||
+                      pathname.startsWith("/account/payments")
+                    : isMatch(pathname, item);
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
                     className={cn(
-                      "inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm whitespace-nowrap shrink-0 transition-all",
+                      "relative inline-flex h-16 items-center gap-1.5 text-sm whitespace-nowrap shrink-0 transition-colors",
                       active
-                        ? "bg-white/90 font-semibold text-neutral-950 shadow-xs"
-                        : "text-neutral-700 hover:bg-white/55 hover:text-neutral-950",
+                        ? "font-semibold text-neutral-950 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-[#0F4C45]"
+                        : "font-medium text-neutral-600 hover:text-neutral-950",
                     )}
                   >
                     <span>{item.label}</span>
@@ -193,62 +151,51 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
               })}
             </nav>
 
-            {/* Right Actions: Map shortcut + single unified Airbnb Profile Menu */}
-            <div className="flex shrink-0 items-center gap-2">
-              <Link
-                to="/"
-                search={{}}
-                className="glass-soft hidden min-h-[40px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-neutral-800 whitespace-nowrap transition-all hover:bg-white/85 sm:inline-flex"
-              >
-                <Compass className="size-3.5 text-[#0F4C45]" />
-                <span>Карта житла</span>
-              </Link>
+            <div className="flex shrink-0 items-center">
               <RoleMenu compact />
             </div>
           </div>
         </header>
 
-        {/* Main Content Canvas */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 sm:px-6 lg:px-8 lg:pb-12">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-8 pb-24 sm:px-6 md:pb-14">
           {children ?? <Outlet />}
         </main>
 
-        {/* Unified Fixed Mobile Bottom Navigation (5 Airbnb-style Tabs) */}
         <nav
           data-testid="traveler-mobile-bottom-nav"
           aria-label="Швидка навігація"
-          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t lg:hidden"
+          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t md:hidden"
         >
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const active =
-              tab.to === "/account/profile"
+              tab.to === "/account/bookings"
                 ? pathname === "/account" ||
                   pathname === "/account/" ||
-                  pathname.startsWith("/account/profile") ||
-                  pathname.startsWith("/account/security") ||
-                  pathname.startsWith("/account/support") ||
-                  pathname.startsWith("/account/notifications")
-                : isLinkActive(pathname, tab);
+                  pathname.startsWith("/account/bookings") ||
+                  pathname.startsWith("/account/trips") ||
+                  pathname.startsWith("/account/history") ||
+                  pathname.startsWith("/account/payments")
+                : isMatch(pathname, tab);
             return (
               <Link
                 key={tab.to}
                 to={tab.to}
                 {...(tab.to === "/" ? { search: {} } : {})}
                 className={cn(
-                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[10px] font-medium tracking-tight transition-colors",
-                  active ? "font-semibold text-[#0F4C45]" : "text-neutral-600",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  active ? "font-semibold text-[#0F4C45]" : "text-neutral-500",
                 )}
               >
                 <span className="relative">
-                  <Icon className={cn("size-5 transition-transform", active && "scale-105")} />
+                  <Icon className="size-5" />
                   {tab.badge !== undefined && tab.badge > 0 && (
                     <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[9px] font-bold text-white tabular-nums">
                       {tab.badge > 9 ? "9+" : tab.badge}
                     </span>
                   )}
                 </span>
-                <span className="max-w-full truncate px-1">{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
               </Link>
             );
           })}
