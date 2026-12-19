@@ -1,4 +1,19 @@
-import { CheckCircle2, FileText, Percent, ScrollText, Settings } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  Edit3,
+  FileText,
+  History,
+  MessageSquare,
+  Percent,
+  RefreshCw,
+  RotateCcw,
+  ScrollText,
+  Send,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
@@ -10,27 +25,101 @@ import { cn } from "@/lib/utils";
 import { CATEGORIES } from "@/modules/shared/catalog";
 import { money, toISODate } from "@/modules/shared/format";
 import {
+  buildFinancialReportCsv,
+  calcControlCommissionMetrics,
+  calcHostCommissionSummary,
+} from "@/modules/shared/pricing";
+import { isListingDeleted } from "@/modules/shared/rules";
+import {
   adjustCommissionEntry,
   recordCommissionPayment,
+  replyTicket,
+  runStayAndCommissionAutomation,
+  setHostBookingRestriction,
+  setHostCommissionOverride,
+  setTicketStatus,
   toggleCategory,
   toggleRegion,
   updateLegalDocument,
   updateSettings,
   useApp,
 } from "@/modules/shared/store";
-import type { LegalDocSlug } from "@/modules/shared/types";
+import type { CategoryId, LegalDocSlug } from "@/modules/shared/types";
 
-type SystemTab = "commissions" | "settings" | "legal" | "audit";
+type SystemTab = "commissions" | "history" | "settings" | "legal" | "audit";
+type EntryFilter = "all" | "open" | "overdue" | "paid" | "waived";
+
+function downloadCsvFile(filename: string, csvContent: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+const SCOPE_LABELS: Record<string, string> = {
+  global: "Глобальна",
+  category: "Категорія",
+  host: "Власник",
+  listing: "Об'єкт",
+};
 
 function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const app = useApp();
   const [tab, setTab] = useState<SystemTab>(initialTab);
 
-  // Commission rate & settings
+  // Global commission & settlement terms
   const [pctInput, setPctInput] = useState(String(app.settings.commissionPct));
+  const [pctReason, setPctReason] = useState("");
+  const [dueDaysInput, setDueDaysInput] = useState(String(app.settings.commissionDueDays ?? 14));
+  const [restrictDaysInput, setRestrictDaysInput] = useState(
+    String(app.settings.overdueRestrictionDays ?? 14),
+  );
+  const [confirmWindowInput, setConfirmWindowInput] = useState(
+    String(app.settings.stayConfirmationWindowDays ?? 5),
+  );
+
+  // Category commission overrides draft
+  const [catDrafts, setCatDrafts] = useState<Partial<Record<CategoryId, string>>>(() => {
+    const out: Partial<Record<CategoryId, string>> = {};
+    for (const c of CATEGORIES) {
+      const val = app.settings.categoryCommissions?.[c.id];
+      out[c.id] = typeof val === "number" ? String(val) : "";
+    }
+    return out;
+  });
+
+  // Per-host inline commission override
+  const [hostRateDrafts, setHostRateDrafts] = useState<Record<string, string>>({});
+  const [hostRateReasons, setHostRateReasons] = useState<Record<string, string>>({});
+
+  // Commission entries filter & interactive payment / adjust panels
+  const [entryFilter, setEntryFilter] = useState<EntryFilter>("all");
+  const [entryQuery, setEntryQuery] = useState("");
+  const [payingEntryId, setPayingEntryId] = useState<string | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payDate, setPayDate] = useState(toISODate(new Date()));
+  const [payRef, setPayRef] = useState("");
+  const [payNote, setPayNote] = useState("");
+
+  const [adjustingEntryId, setAdjustingEntryId] = useState<string | null>(null);
+  const [adjAmount, setAdjAmount] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+
+  // Platform operator settings
   const [opName, setOpName] = useState(app.settings.operatorLegalName ?? "");
-  const [opEmail, setOpEmail] = useState(app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "");
+  const [opStatus, setOpStatus] = useState(app.settings.operatorStatus ?? "");
+  const [opEmail, setOpEmail] = useState(
+    app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "",
+  );
   const [opEdrpou, setOpEdrpou] = useState(app.settings.operatorEdrpou ?? "");
+  const [opAddress, setOpAddress] = useState(app.settings.operatorAddress ?? "");
+  const [premoderation, setPremoderation] = useState(app.settings.premoderation);
+  const [minPhotos, setMinPhotos] = useState(String(app.settings.minPhotos ?? 3));
 
   // Legal docs editor
   const [selectedSlug, setSelectedSlug] = useState<LegalDocSlug>(
@@ -41,15 +130,32 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [docVersion, setDocVersion] = useState(activeDoc?.version ?? "1.0");
   const [docContent, setDocContent] = useState(activeDoc?.content ?? "");
 
+  // Support tickets reply
+  const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
+  const [auditQuery, setAuditQuery] = useState("");
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
   useEffect(() => {
     setPctInput(String(app.settings.commissionPct));
+    setDueDaysInput(String(app.settings.commissionDueDays ?? 14));
+    setRestrictDaysInput(String(app.settings.overdueRestrictionDays ?? 14));
+    setConfirmWindowInput(String(app.settings.stayConfirmationWindowDays ?? 5));
     setOpName(app.settings.operatorLegalName ?? "");
+    setOpStatus(app.settings.operatorStatus ?? "");
     setOpEmail(app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "");
     setOpEdrpou(app.settings.operatorEdrpou ?? "");
+    setOpAddress(app.settings.operatorAddress ?? "");
+    setPremoderation(app.settings.premoderation);
+    setMinPhotos(String(app.settings.minPhotos ?? 3));
+    const nextCats: Partial<Record<CategoryId, string>> = {};
+    for (const c of CATEGORIES) {
+      const val = app.settings.categoryCommissions?.[c.id];
+      nextCats[c.id] = typeof val === "number" ? String(val) : "";
+    }
+    setCatDrafts(nextCats);
   }, [app.settings]);
 
   useEffect(() => {
@@ -57,7 +163,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     setDocTitle(activeDoc.title);
     setDocVersion(activeDoc.version);
     setDocContent(activeDoc.content);
-  }, [activeDoc?.slug, activeDoc?.version, activeDoc?.title, activeDoc?.content]);
+  }, [activeDoc]);
 
   const entries = useMemo(
     () =>
@@ -67,62 +173,292 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     [app.commissionEntries],
   );
 
-  const totalAccrued = entries.reduce((s, c) => s + c.commissionAmount, 0);
-  const totalPaid = entries.reduce((s, c) => s + c.paidAmount, 0);
-  const totalPending = Math.max(0, totalAccrued - totalPaid);
+  const payments = useMemo(
+    () =>
+      [...(app.commissionPayments ?? [])].sort((a, b) =>
+        (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
+      ),
+    [app.commissionPayments],
+  );
 
-  const handleSaveRate = (e: React.FormEvent) => {
+  const rateHistory = useMemo(
+    () =>
+      [...(app.commissionRateHistory ?? [])].sort((a, b) =>
+        (b.changedAt ?? "").localeCompare(a.changedAt ?? ""),
+      ),
+    [app.commissionRateHistory],
+  );
+
+  const metrics = useMemo(
+    () =>
+      calcControlCommissionMetrics(
+        app.bookings.filter((b) => !b.isTest),
+        entries,
+        payments,
+      ),
+    [app.bookings, entries, payments],
+  );
+
+  const filteredEntries = useMemo(() => {
+    const q = entryQuery.trim().toLowerCase();
+    const todayIso = toISODate(new Date());
+    return entries.filter((c) => {
+      const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+      const isOverdue = c.status === "overdue" || (remaining > 0 && c.dueAt.slice(0, 10) < todayIso && c.status !== "waived" && c.status !== "paid");
+      if (entryFilter === "open" && (remaining <= 0 || c.status === "paid" || c.status === "waived"))
+        return false;
+      if (entryFilter === "overdue" && !isOverdue) return false;
+      if (entryFilter === "paid" && c.status !== "paid") return false;
+      if (entryFilter === "waived" && c.status !== "waived") return false;
+      if (q) {
+        const host = app.users.find(
+          (u) => u.id === c.hostId || (c.hostUid && u.uid === c.hostUid),
+        );
+        const listing = app.listings.find((l) => l.id === c.listingId);
+        const hay = `${c.id} ${c.bookingId} ${host?.name ?? ""} ${host?.email ?? ""} ${listing?.title ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [entries, entryFilter, entryQuery, app.users, app.listings]);
+
+  const hostsMatrix = useMemo(() => {
+    const liveListings = app.listings.filter((l) => !isListingDeleted(l) && !l.isTest);
+    const liveBookings = app.bookings.filter((b) => !b.isTest);
+    return app.users
+      .filter((u) => u.role === "host" || u.canHost)
+      .map((host) => {
+        const hostListings = liveListings.filter(
+          (l) => l.hostId === host.id || (host.uid && l.hostUid === host.uid),
+        );
+        const hostBookings = liveBookings.filter(
+          (b) => b.hostId === host.id || (host.uid && b.hostUid === host.uid),
+        );
+        const hostEntries = entries.filter(
+          (e) => e.hostId === host.id || (host.uid && e.hostUid === host.uid),
+        );
+        const summary = calcHostCommissionSummary(hostBookings, hostEntries);
+        return { host, listingsCount: hostListings.length, summary };
+      })
+      .sort((a, b) => b.summary.currentDebt - a.summary.currentDebt);
+  }, [app.users, app.listings, app.bookings, entries]);
+
+  const handleSaveGlobalTerms = (e: React.FormEvent) => {
     e.preventDefault();
     const pct = Number(pctInput);
+    const dueDays = Math.round(Number(dueDaysInput));
+    const restrictDays = Math.round(Number(restrictDaysInput));
+    const confirmDays = Math.round(Number(confirmWindowInput));
+
     if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
       toast.error("Вкажіть коректну ставку комісії (0–50%)");
       return;
     }
+    if (!Number.isFinite(dueDays) || dueDays < 1 || dueDays > 60) {
+      toast.error("Термін сплати комісії має бути від 1 до 60 днів");
+      return;
+    }
+    if (!Number.isFinite(restrictDays) || restrictDays < 1 || restrictDays > 90) {
+      toast.error("Поріг обмеження прострочення має бути від 1 до 90 днів");
+      return;
+    }
     try {
-      updateSettings({ commissionPct: pct }, `Оновлено ставку комісії до ${pct}%`);
-      toast.success(`Ставку комісії оновлено до ${pct}%`);
+      updateSettings(
+        {
+          commissionPct: pct,
+          commissionDueDays: dueDays,
+          overdueRestrictionDays: restrictDays,
+          stayConfirmationWindowDays: Math.max(1, Math.min(30, confirmDays || 5)),
+        },
+        pctReason.trim() || `Оновлено комерційні умови платформи (комісія ${pct}%)`,
+      );
+      setPctReason("");
+      toast.success(`Умови збережено: глобальна комісія ${pct}%, термін сплати ${dueDays} дн.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося оновити ставку");
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити умови");
     }
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    const pct = Number(pctInput);
+  const handleSaveCategoryRates = () => {
+    const nextMap: Partial<Record<CategoryId, number>> = {};
+    for (const c of CATEGORIES) {
+      const raw = (catDrafts[c.id] ?? "").trim();
+      if (raw === "") continue;
+      const val = Number(raw);
+      if (!Number.isFinite(val) || val < 0 || val > 50) {
+        toast.error(`Некоректна ставка для категорії «${c.label}» (0–50%)`);
+        return;
+      }
+      nextMap[c.id] = Math.round(val * 100) / 100;
+    }
     try {
-      updateSettings({
-        commissionPct: Number.isFinite(pct) ? pct : app.settings.commissionPct,
-        operatorLegalName: opName.trim(),
-        operatorContactEmail: opEmail.trim(),
-        supportEmail: opEmail.trim() || app.settings.supportEmail,
-        operatorEdrpou: opEdrpou.trim(),
-      });
-      toast.success("Налаштування платформи збережено");
+      updateSettings(
+        { categoryCommissions: nextMap },
+        "Оновлено індивідуальні ставки комісії за категоріями житла",
+      );
+      toast.success("Ставки за категоріями збережено");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти налаштування");
+      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти категорії");
     }
   };
 
-  const handleMarkPaid = (entryId: string, remaining: number) => {
+  const handleSaveHostOverride = (hostId: string, hostName: string) => {
+    const raw = (hostRateDrafts[hostId] ?? "").trim();
+    const pct = raw === "" ? null : Number(raw);
+    if (pct !== null && (!Number.isFinite(pct) || pct < 0 || pct > 50)) {
+      toast.error("Вкажіть ставку від 0% до 50% або залиште порожнім");
+      return;
+    }
+    try {
+      setHostCommissionOverride(hostId, pct, (hostRateReasons[hostId] ?? "").trim());
+      setHostRateReasons((prev) => ({ ...prev, [hostId]: "" }));
+      toast.success(
+        pct === null
+          ? `Для ${hostName} діє глобальна ставка (${app.settings.commissionPct}%)`
+          : `Для ${hostName} встановлено індивідуальну ставку ${pct}% (для майбутніх бронювань)`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити ставку власника");
+    }
+  };
+
+  const handleToggleHostRestrict = (hostId: string, restricted: boolean, hostName: string) => {
+    try {
+      setHostBookingRestriction(
+        hostId,
+        restricted,
+        restricted
+          ? "Обмеження нових бронювань через прострочену заборгованість по комісії"
+          : "Обмеження знято адміністратором",
+      );
+      toast.success(
+        restricted
+          ? `Обмежено нові бронювання для ${hostName}`
+          : `Відновлено прийом бронювань для ${hostName}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося змінити обмеження");
+    }
+  };
+
+  const handleSubmitPayment = (entryId: string) => {
+    const amount = Math.round(Number(payAmount));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("Вкажіть коректну суму переказу");
+      return;
+    }
+    if (payRef.trim().length < 3) {
+      toast.error("Вкажіть номер платіжного доручення або референс (мін. 3 символи)");
+      return;
+    }
     try {
       recordCommissionPayment(entryId, {
-        amount: remaining,
-        paymentDate: toISODate(new Date()),
-        reference: `ADM-${entryId}`,
-        note: "Підтверджено адміністратором",
+        amount,
+        paymentDate: payDate || toISODate(new Date()),
+        reference: payRef.trim(),
+        note: payNote.trim(),
       });
-      toast.success("Оплату комісії підтверджено");
+      setPayingEntryId(null);
+      setPayAmount("");
+      setPayRef("");
+      setPayNote("");
+      toast.success(`Оплату ${money(amount)} підтверджено та зафіксовано в історії`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося зафіксувати оплату");
     }
   };
 
-  const handleWaive = (entryId: string) => {
+  const handleSubmitAdjust = (entryId: string) => {
+    const nextAmt = Math.round(Number(adjAmount));
+    if (!Number.isFinite(nextAmt) || nextAmt < 0) {
+      toast.error("Сума не може бути від'ємною");
+      return;
+    }
+    if (adjReason.trim().length < 5) {
+      toast.error("Вкажіть причину коригування (мін. 5 символів)");
+      return;
+    }
     try {
-      adjustCommissionEntry(entryId, 0, "Комісію скасовано адміністратором");
-      toast.success("Комісію обнулено");
+      adjustCommissionEntry(entryId, nextAmt, adjReason.trim());
+      setAdjustingEntryId(null);
+      setAdjAmount("");
+      setAdjReason("");
+      toast.success(
+        nextAmt === 0 ? "Нарахування списано (обнулено)" : `Суму комісії скориговано до ${money(nextAmt)}`,
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося оновити комісію");
+      toast.error(err instanceof Error ? err.message : "Не вдалося скоригувати комісію");
+    }
+  };
+
+  const handleRunAutomation = () => {
+    try {
+      const res = runStayAndCommissionAutomation(toISODate(new Date()));
+      toast.success(
+        `Перевірка завершена: прострочено ${res.markedOverdue}, обмежено власників ${res.hostsRestricted}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося виконати перевірку");
+    }
+  };
+
+  const handleExportCommissionsCsv = () => {
+    const headers = [
+      "ID нарахування",
+      "Бронювання",
+      "Власник",
+      "Об'єкт",
+      "Сума проживання (UAH)",
+      "Ставка (%)",
+      "Комісія (UAH)",
+      "Сплачено (UAH)",
+      "Залишок (UAH)",
+      "Термін сплати",
+      "Статус",
+    ];
+    const rows = entries.map((c) => {
+      const host = app.users.find((u) => u.id === c.hostId || (c.hostUid && u.uid === c.hostUid));
+      const listing = app.listings.find((l) => l.id === c.listingId);
+      return [
+        c.id,
+        c.bookingId,
+        host?.name ?? c.hostId,
+        listing?.title ?? c.listingId,
+        c.bookingTotal,
+        c.commissionPct,
+        c.commissionAmount,
+        c.paidAmount,
+        Math.max(0, c.commissionAmount - c.paidAmount),
+        c.dueAt.slice(0, 10),
+        c.status,
+      ];
+    });
+    downloadCsvFile(
+      `rovvela-commissions-${toISODate(new Date())}.csv`,
+      buildFinancialReportCsv(headers, rows),
+    );
+    toast.success("Реєстр комісій CSV завантажено");
+  };
+
+  const handleSaveSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    const pct = Number(pctInput);
+    const photosNum = Math.max(1, Math.min(20, Math.round(Number(minPhotos) || 3)));
+    try {
+      updateSettings({
+        commissionPct: Number.isFinite(pct) ? pct : app.settings.commissionPct,
+        operatorLegalName: opName.trim(),
+        operatorStatus: opStatus.trim(),
+        operatorContactEmail: opEmail.trim(),
+        supportEmail: opEmail.trim() || app.settings.supportEmail,
+        operatorEdrpou: opEdrpou.trim(),
+        operatorAddress: opAddress.trim(),
+        premoderation,
+        minPhotos: photosNum,
+      });
+      toast.success("Налаштування платформи збережено в базі");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти налаштування");
     }
   };
 
@@ -131,42 +467,63 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     if (!activeDoc) return;
     try {
       updateLegalDocument(activeDoc.slug, {
-        title: docTitle.trim(),
+        title: docTitle.trim() || activeDoc.title,
         summary: activeDoc.summary,
-        content: docContent.trim(),
         version: docVersion.trim() || activeDoc.version,
+        content: docContent,
       });
-      toast.success("Юридичний документ збережено");
+      toast.success("Юридичний документ оновлено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося зберегти документ");
     }
   };
 
-  const pageTitle =
-    tab === "commissions"
-      ? "Фінанси та комісії"
-      : tab === "settings"
-        ? "Налаштування платформи"
-        : tab === "legal"
-          ? "Юридичні документи"
-          : "Скарги та журнал подій";
+  const handleReplyTicket = (ticketId: string) => {
+    const text = (ticketReplies[ticketId] ?? "").trim();
+    if (!text) return;
+    try {
+      replyTicket(ticketId, text);
+      setTicketReplies((prev) => ({ ...prev, [ticketId]: "" }));
+      toast.success("Відповідь надіслано користувачу");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося відповісти");
+    }
+  };
+
+  const filteredAudit = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    return app.audit
+      .filter((a) => !q || `${a.action} ${a.actor} ${a.target}`.toLowerCase().includes(q))
+      .slice(0, 60);
+  }, [app.audit, auditQuery]);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      {/* Header + 5 clean section tabs */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-            {pageTitle}
+            {tab === "commissions"
+              ? "Фінанси та комісії"
+              : tab === "history"
+                ? "Історія фінансових операцій"
+                : tab === "settings"
+                  ? "Налаштування платформи"
+                  : tab === "legal"
+                    ? "Юридичні документи"
+                    : "Журнал аудиту та підтримка"}
           </h1>
           <p className="mt-1 text-sm text-slate-600 tabular-nums">
-            Глобальна ставка комісії ROVVELA: {app.settings.commissionPct}%
+            Глобальна ставка: {app.settings.commissionPct}% · Нарахувань: {entries.length} ·
+            Платежів: {payments.length}
           </p>
         </div>
 
         <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white/80 p-1">
           {(
             [
-              { id: "commissions", label: "Комісії", icon: Percent },
+              { id: "commissions", label: "Комісії та борги", icon: Percent },
+              { id: "history", label: "Історія операцій", icon: History },
               { id: "settings", label: "Налаштування", icon: Settings },
               { id: "legal", label: "Документи", icon: FileText },
               { id: "audit", label: "Журнал", icon: ScrollText },
@@ -179,7 +536,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={cn(
-                  "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap",
+                  "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors whitespace-nowrap",
                   tab === item.id ? "bg-slate-950 text-white" : "text-slate-600 hover:text-slate-950",
                 )}
               >
@@ -190,122 +547,712 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         </div>
       </div>
 
+      {/* TAB 1: COMMISSIONS, 4-TIER RATES, HOST MATRIX & DEBT LEDGER */}
       {tab === "commissions" && (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">Усього нараховано</p>
+          {/* 4 Live Financial KPIs */}
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Нараховано комісії</p>
               <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
-                {money(totalAccrued)}
+                {money(metrics.totalAccrued)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Оборот: {money(metrics.completedStaysTurnover)}
               </p>
             </div>
-            <div className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">Очікує оплати</p>
-              <p className="mt-2 font-display text-2xl font-bold text-amber-700 tabular-nums">
-                {money(totalPending)}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-slate-500">Отримано</p>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Отримано на рахунок</p>
               <p className="mt-2 font-display text-2xl font-bold text-emerald-700 tabular-nums">
-                {money(totalPaid)}
+                {money(metrics.totalReceived)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Підтверджених оплат: {metrics.receiptsCount}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Загальна заборгованість</p>
+              <p className="mt-2 font-display text-2xl font-bold text-amber-700 tabular-nums">
+                {money(metrics.totalDebt)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Боржників: {metrics.hostsWithDebtCount}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Прострочений борг</p>
+              <p
+                className={cn(
+                  "mt-2 font-display text-2xl font-bold tabular-nums",
+                  metrics.totalOverdue > 0 ? "text-red-700" : "text-slate-950",
+                )}
+              >
+                {money(metrics.totalOverdue)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Прострочених рахунків: {metrics.overdueEntriesCount}
               </p>
             </div>
           </div>
 
+          {/* Global Rate & Settlement Terms */}
           <form
-            onSubmit={handleSaveRate}
-            className="flex flex-col gap-3 rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs sm:flex-row sm:items-end"
+            onSubmit={handleSaveGlobalTerms}
+            className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
           >
-            <label className="flex-1 space-y-1 text-sm">
-              <span className="font-medium text-slate-800">Базова ставка комісії платформи (%)</span>
-              <Input
-                type="number"
-                min={0}
-                max={50}
-                step={0.5}
-                value={pctInput}
-                onChange={(e) => setPctInput(e.target.value)}
-                className="h-11 rounded-xl bg-white tabular-nums"
-              />
-            </label>
-            <Button type="submit" className="h-11 rounded-xl bg-slate-950 px-6 text-white">
-              Оновити ставку
-            </Button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-950">
+                  Глобальна ставка платформи та правила розрахунків
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Пріоритет розрахунку для майбутніх бронювань: Об&apos;єкт → Власник → Категорія →
+                  Глобальна ({app.settings.commissionPct}%). Існуючі бронювання зберігають свою
+                  ставку.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleRunAutomation}
+                  className="h-9 rounded-xl bg-white"
+                >
+                  <RefreshCw className="size-3.5" /> Перевірити прострочення
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleExportCommissionsCsv}
+                  className="h-9 rounded-xl bg-white"
+                >
+                  <Download className="size-3.5" /> Експорт CSV
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Глобальна комісія (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  value={pctInput}
+                  onChange={(e) => setPctInput(e.target.value)}
+                  className="h-10 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Термін сплати (днів)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={dueDaysInput}
+                  onChange={(e) => setDueDaysInput(e.target.value)}
+                  className="h-10 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Обмеження після (днів)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={restrictDaysInput}
+                  onChange={(e) => setRestrictDaysInput(e.target.value)}
+                  className="h-10 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Підтвердження проживання (дн.)</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={confirmWindowInput}
+                  onChange={(e) => setConfirmWindowInput(e.target.value)}
+                  className="h-10 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">Причина зміни</span>
+                <Input
+                  value={pctReason}
+                  onChange={(e) => setPctReason(e.target.value)}
+                  placeholder="Напр.: Сезонний тариф"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <Button type="submit" className="h-10 rounded-xl bg-slate-950 px-5 text-white hover:bg-slate-800">
+                Зберегти глобальні умови
+              </Button>
+            </div>
           </form>
 
-          {entries.length === 0 ? (
-            <div className="glass-sheet rounded-3xl p-10 text-center text-sm text-slate-600">
-              Нарахувань комісії поки немає.
+          {/* Individual Host Commission Matrix */}
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Індивідуальні умови для власників
+              </h2>
+              <p className="text-xs text-slate-500">
+                Задайте персональний % для окремого власника (порожнє поле = глобальна ставка{" "}
+                {app.settings.commissionPct}%) або обмежте нові бронювання при простроченні.
+              </p>
             </div>
-          ) : (
-            <div className="overflow-x-auto rounded-3xl border border-white/80 bg-white/85 shadow-xs">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200/80 text-xs text-slate-500">
-                  <tr>
-                    <th className="px-5 py-3.5 font-medium">Власник і об&apos;єкт</th>
-                    <th className="px-5 py-3.5 font-medium">Сума</th>
-                    <th className="px-5 py-3.5 font-medium">Комісія</th>
-                    <th className="px-5 py-3.5 font-medium">Статус</th>
-                    <th className="px-5 py-3.5 text-right font-medium">Дії</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/70 tabular-nums">
-                  {entries.map((c) => {
-                    const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
-                    const host = app.users.find(
-                      (u) => u.id === c.hostId || (c.hostUid && u.uid === c.hostUid),
-                    );
-                    const listing = app.listings.find((l) => l.id === c.listingId);
-                    return (
-                      <tr key={c.id} className="hover:bg-slate-50/70">
-                        <td className="px-5 py-3.5">
-                          <p className="font-medium text-slate-950">{host?.name ?? "Власник"}</p>
-                          <p className="text-xs text-slate-500">
-                            {listing?.title ?? "Об'єкт"} ·{" "}
-                            <span className="font-mono">{c.bookingId}</span>
-                          </p>
-                        </td>
-                        <td className="px-5 py-3.5">{money(c.bookingTotal)}</td>
-                        <td className="px-5 py-3.5 font-semibold text-slate-950">
-                          {money(c.commissionAmount)} ({c.commissionPct}%)
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <CommissionStatusLabel status={c.status} />
-                        </td>
-                        <td className="px-5 py-3.5 text-right">
-                          {remaining > 0 && c.status !== "waived" && (
-                            <div className="inline-flex gap-2">
+
+            {hostsMatrix.length === 0 ? (
+              <p className="py-4 text-sm text-slate-500">Зареєстрованих власників поки немає.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200/80 text-xs text-slate-500">
+                    <tr>
+                      <th className="py-2.5 pr-4 font-medium">Власник</th>
+                      <th className="px-3 py-2.5 font-medium">Оборот / Борг</th>
+                      <th className="px-3 py-2.5 font-medium">Діюча ставка</th>
+                      <th className="px-3 py-2.5 font-medium">Нова ставка (%) і коментар</th>
+                      <th className="py-2.5 pl-3 text-right font-medium">Дії</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 tabular-nums">
+                    {hostsMatrix.map(({ host, listingsCount, summary }) => {
+                      const hasOverride = typeof host.commissionOverridePct === "number";
+                      const effPct = hasOverride
+                        ? host.commissionOverridePct!
+                        : app.settings.commissionPct;
+                      const draftVal =
+                        hostRateDrafts[host.id] !== undefined
+                          ? hostRateDrafts[host.id]
+                          : hasOverride
+                            ? String(host.commissionOverridePct)
+                            : "";
+
+                      return (
+                        <tr key={host.id} className="align-middle">
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-slate-950">{host.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {host.email} · Об&apos;єктів: {listingsCount}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3">
+                            <p className="font-medium text-slate-900">
+                              {money(summary.completedStayTurnover)}
+                            </p>
+                            <p
+                              className={cn(
+                                "text-xs font-medium",
+                                summary.overdueDebt > 0
+                                  ? "text-red-700"
+                                  : summary.currentDebt > 0
+                                    ? "text-amber-700"
+                                    : "text-emerald-700",
+                              )}
+                            >
+                              {summary.currentDebt > 0
+                                ? `Борг: ${money(summary.currentDebt)}`
+                                : "Боргу немає"}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3">
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                hasOverride ? "text-[#0F4C45]" : "text-slate-800",
+                              )}
+                            >
+                              {effPct}%
+                            </span>
+                            <p className="text-[11px] text-slate-500">
+                              {hasOverride ? "Індивідуальна" : "Глобальна"}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={50}
+                                step={0.5}
+                                value={draftVal}
+                                placeholder={`${app.settings.commissionPct}`}
+                                onChange={(e) =>
+                                  setHostRateDrafts((prev) => ({
+                                    ...prev,
+                                    [host.id]: e.target.value,
+                                  }))
+                                }
+                                aria-label={`Ставка комісії для ${host.name}`}
+                                className="h-9 w-22 rounded-lg bg-white tabular-nums"
+                              />
+                              <Input
+                                value={hostRateReasons[host.id] ?? ""}
+                                onChange={(e) =>
+                                  setHostRateReasons((prev) => ({
+                                    ...prev,
+                                    [host.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Умова / причина"
+                                className="h-9 w-40 rounded-lg bg-white"
+                              />
+                            </div>
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
                               <Button
                                 type="button"
                                 size="sm"
-                                onClick={() => handleMarkPaid(c.id, remaining)}
-                                className="h-8 rounded-lg bg-[#0F4C45] text-white"
+                                onClick={() => handleSaveHostOverride(host.id, host.name)}
+                                className="h-8 rounded-lg bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
                               >
-                                <CheckCircle2 className="size-3.5" /> Сплачено
+                                Застосувати
                               </Button>
+                              {hasOverride && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setHostRateDrafts((prev) => ({ ...prev, [host.id]: "" }));
+                                    setHostCommissionOverride(
+                                      host.id,
+                                      null,
+                                      "Скинуто до глобальної ставки",
+                                    );
+                                    toast.success(`Ставку для ${host.name} скинуто до глобальної`);
+                                  }}
+                                  className="h-8 rounded-lg text-slate-600"
+                                  title="Скинути до глобальної ставки"
+                                >
+                                  <RotateCcw className="size-3.5" />
+                                </Button>
+                              )}
                               <Button
                                 type="button"
                                 size="sm"
-                                variant="ghost"
-                                onClick={() => handleWaive(c.id)}
-                                className="h-8 rounded-lg text-slate-600"
+                                variant="outline"
+                                onClick={() =>
+                                  handleToggleHostRestrict(
+                                    host.id,
+                                    !host.newBookingsRestricted,
+                                    host.name,
+                                  )
+                                }
+                                className={cn(
+                                  "h-8 rounded-lg bg-white",
+                                  host.newBookingsRestricted
+                                    ? "border-emerald-200 text-emerald-800"
+                                    : "border-amber-200 text-amber-800",
+                                )}
                               >
-                                Обнулити
+                                {host.newBookingsRestricted ? (
+                                  <>
+                                    <ShieldCheck className="size-3.5" /> Зняти
+                                  </>
+                                ) : (
+                                  <>
+                                    <ShieldAlert className="size-3.5" /> Обмежити
+                                  </>
+                                )}
                               </Button>
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Category Commission Overrides */}
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-950">
+                  Ставки за категоріями житла
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Залиште поле порожнім, щоб категорія наслідувала глобальну ставку{" "}
+                  {app.settings.commissionPct}%.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSaveCategoryRates}
+                className="h-9 rounded-xl bg-slate-950 px-4 text-white"
+              >
+                Зберегти категорії
+              </Button>
             </div>
-          )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {CATEGORIES.map((c) => (
+                <label
+                  key={c.id}
+                  className="flex flex-col gap-1 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs"
+                >
+                  <span className="truncate font-medium text-slate-700">{c.label}</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step={0.5}
+                    value={catDrafts[c.id] ?? ""}
+                    placeholder={`${app.settings.commissionPct}%`}
+                    onChange={(e) =>
+                      setCatDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
+                    }
+                    className="h-9 rounded-lg bg-white tabular-nums"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {/* Commission Accruals & Debt Ledger */}
+          <section className="space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white/80 p-1">
+                {(
+                  [
+                    { id: "all", label: "Усі" },
+                    { id: "open", label: "До сплати" },
+                    { id: "overdue", label: "Прострочені" },
+                    { id: "paid", label: "Оплачені" },
+                    { id: "waived", label: "Списані" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setEntryFilter(f.id)}
+                    className={cn(
+                      "min-h-[34px] rounded-lg px-3 text-xs font-medium transition-colors",
+                      entryFilter === f.id
+                        ? "bg-slate-950 text-white"
+                        : "text-slate-600 hover:text-slate-950",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <Input
+                value={entryQuery}
+                onChange={(e) => setEntryQuery(e.target.value)}
+                placeholder="Пошук за власником, об'єктом або ID…"
+                className="h-10 rounded-xl bg-white sm:w-72"
+              />
+            </div>
+
+            {filteredEntries.length === 0 ? (
+              <div className="glass-sheet rounded-3xl p-10 text-center text-sm text-slate-600">
+                Нарахувань комісії у цьому фільтрі поки немає.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200/70 overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-xs">
+                {filteredEntries.map((c) => {
+                  const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+                  const host = app.users.find(
+                    (u) => u.id === c.hostId || (c.hostUid && u.uid === c.hostUid),
+                  );
+                  const listing = app.listings.find((l) => l.id === c.listingId);
+
+                  return (
+                    <div key={c.id} className="space-y-3 p-5">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <CommissionStatusLabel status={c.status} />
+                            <span>·</span>
+                            <span className="font-mono">{c.bookingId}</span>
+                            <span>·</span>
+                            <span className="tabular-nums">
+                              Термін сплати: {c.dueAt.slice(0, 10)}
+                            </span>
+                          </div>
+                          <p className="font-display text-base font-semibold text-slate-950">
+                            {host?.name ?? "Власник"}{" "}
+                            <span className="font-normal text-slate-500">
+                              — {listing?.title ?? "Об'єкт"}
+                            </span>
+                          </p>
+                          <p className="text-sm text-slate-600 tabular-nums">
+                            Проживання: {money(c.bookingTotal)} · Комісія{" "}
+                            <strong className="text-slate-950">
+                              {money(c.commissionAmount)} ({c.commissionPct}%)
+                            </strong>{" "}
+                            · Сплачено: {money(c.paidAmount)} · Залишок:{" "}
+                            <strong
+                              className={remaining > 0 ? "text-amber-700" : "text-emerald-700"}
+                            >
+                              {money(remaining)}
+                            </strong>
+                          </p>
+                          {c.adjustmentReason && (
+                            <p className="text-xs text-slate-500">
+                              Коригування: {c.adjustmentReason}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                          {remaining > 0 && c.status !== "waived" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                setAdjustingEntryId(null);
+                                if (payingEntryId === c.id) {
+                                  setPayingEntryId(null);
+                                } else {
+                                  setPayingEntryId(c.id);
+                                  setPayAmount(String(remaining));
+                                  setPayDate(toISODate(new Date()));
+                                  setPayRef(`PB-${c.bookingId}`);
+                                  setPayNote("");
+                                }
+                              }}
+                              className="h-9 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                            >
+                              <CheckCircle2 className="size-3.5" /> Зафіксувати оплату
+                            </Button>
+                          )}
+
+                          {c.status !== "paid" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setPayingEntryId(null);
+                                if (adjustingEntryId === c.id) {
+                                  setAdjustingEntryId(null);
+                                } else {
+                                  setAdjustingEntryId(c.id);
+                                  setAdjAmount(String(c.commissionAmount));
+                                  setAdjReason("");
+                                }
+                              }}
+                              className="h-9 rounded-xl bg-white"
+                            >
+                              <Edit3 className="size-3.5" /> Скоригувати / Списати
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Real Partial/Full Payment Recording Drawer */}
+                      {payingEntryId === c.id && (
+                        <div className="grid gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:grid-cols-2 lg:grid-cols-5">
+                          <label className="space-y-1 text-xs">
+                            <span className="font-medium text-slate-700">
+                              Сума (макс. {remaining} UAH)
+                            </span>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={remaining}
+                              value={payAmount}
+                              onChange={(e) => setPayAmount(e.target.value)}
+                              className="h-9 rounded-lg bg-white tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span className="font-medium text-slate-700">Дата переказу</span>
+                            <Input
+                              type="date"
+                              value={payDate}
+                              onChange={(e) => setPayDate(e.target.value)}
+                              className="h-9 rounded-lg bg-white tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span className="font-medium text-slate-700">
+                              Референс / № платіжки *
+                            </span>
+                            <Input
+                              value={payRef}
+                              onChange={(e) => setPayRef(e.target.value)}
+                              placeholder="PB-12345"
+                              className="h-9 rounded-lg bg-white"
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span className="font-medium text-slate-700">Примітка</span>
+                            <Input
+                              value={payNote}
+                              onChange={(e) => setPayNote(e.target.value)}
+                              placeholder="Часткова / повна оплата"
+                              className="h-9 rounded-lg bg-white"
+                            />
+                          </label>
+                          <div className="flex items-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSubmitPayment(c.id)}
+                              className="h-9 flex-1 rounded-lg bg-[#0F4C45] text-white"
+                            >
+                              Підтвердити
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setPayingEntryId(null)}
+                              className="h-9 rounded-lg"
+                            >
+                              Ні
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Real Commission Adjustment / Waive Drawer */}
+                      {adjustingEntryId === c.id && (
+                        <div className="grid gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 sm:grid-cols-4">
+                          <label className="space-y-1 text-xs">
+                            <span className="font-medium text-slate-700">
+                              Нова сума (0 = списати)
+                            </span>
+                            <Input
+                              type="number"
+                              min={0}
+                              value={adjAmount}
+                              onChange={(e) => setAdjAmount(e.target.value)}
+                              className="h-9 rounded-lg bg-white tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs sm:col-span-2">
+                            <span className="font-medium text-slate-700">
+                              Обов&apos;язкова причина (мін. 5 символів)
+                            </span>
+                            <Input
+                              value={adjReason}
+                              onChange={(e) => setAdjReason(e.target.value)}
+                              placeholder="Напр.: Перерахунок за фактичні ночі або списання за рішенням адміністратора"
+                              className="h-9 rounded-lg bg-white"
+                            />
+                          </label>
+                          <div className="flex items-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSubmitAdjust(c.id)}
+                              className="h-9 flex-1 rounded-lg bg-slate-950 text-white"
+                            >
+                              Зберегти
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setAdjustingEntryId(null)}
+                              className="h-9 rounded-lg"
+                            >
+                              Ні
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
+      {/* TAB 2: OPERATIONS & RATE CHANGE HISTORY */}
+      {tab === "history" && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <h2 className="font-display text-base font-semibold text-slate-950">
+              Підтверджені оплати комісій ({payments.length})
+            </h2>
+            {payments.length === 0 ? (
+              <p className="py-6 text-sm text-slate-500">Зафіксованих оплат комісій поки немає.</p>
+            ) : (
+              <div className="divide-y divide-slate-200/70">
+                {payments.map((p) => {
+                  const host = app.users.find(
+                    (u) => u.id === p.hostId || (p.hostUid && u.uid === p.hostUid),
+                  );
+                  return (
+                    <div key={p.id} className="flex items-start justify-between gap-3 py-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-950">
+                          {host?.name ?? p.hostId} ·{" "}
+                          <span className="font-mono text-xs text-slate-500">{p.bookingId}</span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Референс: <span className="font-mono">{p.reference}</span> · Дата:{" "}
+                          {p.paymentDate}
+                          {p.note ? ` · ${p.note}` : ""}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Підтвердив: {p.confirmedBy}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-display text-base font-bold text-emerald-700 tabular-nums">
+                        +{money(p.amount)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <h2 className="font-display text-base font-semibold text-slate-950">
+              Історія змін тарифів і ставок ({rateHistory.length})
+            </h2>
+            {rateHistory.length === 0 ? (
+              <p className="py-6 text-sm text-slate-500">Змін ставок комісії ще не зафіксовано.</p>
+            ) : (
+              <div className="divide-y divide-slate-200/70">
+                {rateHistory.map((rc) => {
+                  const oldVal = rc.oldPct ?? rc.previousPct;
+                  return (
+                    <div key={rc.id} className="py-3 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold text-slate-950">
+                          {SCOPE_LABELS[rc.scope] ?? rc.scope}: {rc.targetLabel}
+                        </p>
+                        <span className="font-mono text-xs font-semibold text-[#0F4C45] tabular-nums">
+                          {oldVal !== null && oldVal !== undefined ? `${oldVal}%` : "глоб."} →{" "}
+                          {rc.newPct !== null ? `${rc.newPct}%` : "глоб."}
+                        </span>
+                      </div>
+                      {rc.reason && <p className="mt-0.5 text-xs text-slate-600">{rc.reason}</p>}
+                      <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                        {rc.changedBy} · {(rc.changedAt ?? rc.createdAt ?? "").slice(0, 16).replace("T", " ")}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: PLATFORM SETTINGS, OPERATOR REQUISITES, CATEGORIES & REGIONS */}
       {tab === "settings" && (
         <div className="grid gap-6 lg:grid-cols-2">
           <form
@@ -313,31 +1260,87 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
             className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
           >
             <h2 className="font-display text-base font-semibold text-slate-950">
-              Реквізити оператора та комісія
+              Реквізити оператора, модерація та комісія
             </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium text-slate-700">Ставка комісії (%)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={0.5}
+                  value={pctInput}
+                  onChange={(e) => setPctInput(e.target.value)}
+                  className="h-11 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium text-slate-700">Мін. фото для оголошення</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={minPhotos}
+                  onChange={(e) => setMinPhotos(e.target.value)}
+                  className="h-11 rounded-xl bg-white tabular-nums"
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={premoderation}
+                onChange={(e) => setPremoderation(e.target.checked)}
+                className="size-4 accent-[#0F4C45]"
+              />
+              <span className="text-slate-800">
+                Попередня модерація нових об&apos;єктів перед публікацією
+              </span>
+            </label>
             <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Ставка комісії (%)</span>
+              <span className="font-medium text-slate-700">Юридична назва оператора</span>
               <Input
-                type="number"
-                min={0}
-                max={50}
-                step={0.5}
-                value={pctInput}
-                onChange={(e) => setPctInput(e.target.value)}
-                className="h-11 rounded-xl bg-white tabular-nums"
+                value={opName}
+                onChange={(e) => setOpName(e.target.value)}
+                placeholder="ФОП / ТОВ ..."
+                className="h-11 rounded-xl bg-white"
+              />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium text-slate-700">Організаційна форма</span>
+                <Input
+                  value={opStatus}
+                  onChange={(e) => setOpStatus(e.target.value)}
+                  placeholder="ФОП 3 групи / ТОВ"
+                  className="h-11 rounded-xl bg-white"
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium text-slate-700">ЄДРПОУ / РНОКПП</span>
+                <Input
+                  value={opEdrpou}
+                  onChange={(e) => setOpEdrpou(e.target.value)}
+                  className="h-11 rounded-xl bg-white"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1 text-sm">
+              <span className="font-medium text-slate-700">Контактний email / підтримка</span>
+              <Input
+                value={opEmail}
+                onChange={(e) => setOpEmail(e.target.value)}
+                className="h-11 rounded-xl bg-white"
               />
             </label>
             <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Назва оператора</span>
-              <Input value={opName} onChange={(e) => setOpName(e.target.value)} className="h-11 rounded-xl bg-white" />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Контактний email</span>
-              <Input value={opEmail} onChange={(e) => setOpEmail(e.target.value)} className="h-11 rounded-xl bg-white" />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">ЄДРПОУ / РНОКПП</span>
-              <Input value={opEdrpou} onChange={(e) => setOpEdrpou(e.target.value)} className="h-11 rounded-xl bg-white" />
+              <span className="font-medium text-slate-700">Юридична адреса</span>
+              <Input
+                value={opAddress}
+                onChange={(e) => setOpAddress(e.target.value)}
+                className="h-11 rounded-xl bg-white"
+              />
             </label>
             <Button type="submit" className="h-10 rounded-xl bg-slate-950 px-5 text-white">
               Зберегти налаштування
@@ -375,7 +1378,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               <h2 className="font-display text-base font-semibold text-slate-950">
                 Регіони України ({app.regions.length})
               </h2>
-              <div className="mt-3 flex max-h-52 flex-wrap gap-2 overflow-y-auto">
+              <div className="mt-3 flex max-h-56 flex-wrap gap-2 overflow-y-auto">
                 {app.regions.map((r) => (
                   <button
                     key={r.id}
@@ -397,6 +1400,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         </div>
       )}
 
+      {/* TAB 4: LEGAL DOCUMENTS */}
       {tab === "legal" && activeDoc && (
         <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
           <div className="space-y-1 rounded-3xl border border-white/80 bg-white/85 p-3 shadow-xs">
@@ -423,8 +1427,17 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
             className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
           >
             <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
-              <Input value={docTitle} onChange={(e) => setDocTitle(e.target.value)} className="h-11 rounded-xl bg-white" />
-              <Input value={docVersion} onChange={(e) => setDocVersion(e.target.value)} placeholder="Версія" className="h-11 rounded-xl bg-white" />
+              <Input
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                className="h-11 rounded-xl bg-white"
+              />
+              <Input
+                value={docVersion}
+                onChange={(e) => setDocVersion(e.target.value)}
+                placeholder="Версія"
+                className="h-11 rounded-xl bg-white"
+              />
             </div>
             <Textarea
               value={docContent}
@@ -439,27 +1452,138 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         </div>
       )}
 
+      {/* TAB 5: AUDIT LOG & SUPPORT TICKETS */}
       {tab === "audit" && (
-        <div className="space-y-4">
-          <div className="divide-y divide-slate-200/70 overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-xs">
-            {app.audit.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">Журнал дій порожній.</div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
+                <MessageSquare className="size-4 text-[#0F4C45]" /> Звернення підтримки (
+                {app.tickets.length})
+              </h2>
+            </div>
+
+            {app.tickets.length === 0 ? (
+              <p className="py-6 text-sm text-slate-500">Відкритих звернень поки немає.</p>
             ) : (
-              app.audit.slice(0, 30).map((entry) => (
-                <div key={entry.id} className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-slate-950">{entry.action}</p>
-                    <p className="text-xs text-slate-500">
-                      {entry.actor} · {entry.target}
+              <div className="divide-y divide-slate-200/70">
+                {app.tickets.map((t) => {
+                  const author = app.users.find(
+                    (u) => u.id === t.userId || (t.userUid && u.uid === t.userUid),
+                  );
+                  return (
+                    <div key={t.id} className="space-y-2.5 py-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-950">{t.subject}</p>
+                          <p className="text-xs text-slate-500">
+                            {author?.name ?? t.from} ·{" "}
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                t.status === "resolved"
+                                  ? "text-emerald-700"
+                                  : t.status === "in_progress"
+                                    ? "text-amber-700"
+                                    : "text-red-700",
+                              )}
+                            >
+                              {t.status === "resolved"
+                                ? "Вирішено"
+                                : t.status === "in_progress"
+                                  ? "У роботі"
+                                  : "Відкрито"}
+                            </span>
+                          </p>
+                        </div>
+                        {t.status !== "resolved" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setTicketStatus(t.id, "resolved");
+                              toast.success("Звернення закрито");
+                            }}
+                            className="h-8 rounded-lg bg-white text-xs"
+                          >
+                            Закрити
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
+                        {t.messages.slice(-3).map((m, idx) => (
+                          <p key={`${m.at}-${idx}`} className="text-slate-700">
+                            <strong className="text-slate-950">
+                              {m.from === "support" ? "Підтримка:" : "Користувач:"}
+                            </strong>{" "}
+                            {m.text}
+                          </p>
+                        ))}
+                      </div>
+
+                      <div className="flex gap-2">
+                        <Input
+                          value={ticketReplies[t.id] ?? ""}
+                          onChange={(e) =>
+                            setTicketReplies((prev) => ({ ...prev, [t.id]: e.target.value }))
+                          }
+                          placeholder="Відповісти користувачу…"
+                          className="h-9 rounded-lg bg-white text-sm"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => handleReplyTicket(t.id)}
+                          className="h-9 rounded-lg bg-slate-950 px-3 text-white"
+                        >
+                          <Send className="size-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Журнал дій ({app.audit.length})
+              </h2>
+              <Input
+                value={auditQuery}
+                onChange={(e) => setAuditQuery(e.target.value)}
+                placeholder="Фільтр журналу…"
+                className="h-9 w-48 rounded-lg bg-white text-xs"
+              />
+            </div>
+
+            {filteredAudit.length === 0 ? (
+              <p className="py-6 text-sm text-slate-500">Журнал дій порожній.</p>
+            ) : (
+              <div className="max-h-[540px] divide-y divide-slate-200/70 overflow-y-auto">
+                {filteredAudit.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-950">{entry.action}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        {entry.actor} · {entry.target}
+                      </p>
+                    </div>
+                    <p className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                      {entry.at?.slice(0, 16).replace("T", " ")}
                     </p>
                   </div>
-                  <p className="font-mono text-xs text-slate-400 tabular-nums">
-                    {entry.at?.slice(0, 16).replace("T", " ")}
-                  </p>
-                </div>
-              ))
+                ))}
+              </div>
             )}
-          </div>
+          </section>
         </div>
       )}
     </div>
@@ -473,7 +1597,7 @@ export function AdminFinancePage() {
   return <AdminSystemHub initialTab="commissions" />;
 }
 export function AdminPayoutsPage() {
-  return <AdminSystemHub initialTab="commissions" />;
+  return <AdminSystemHub initialTab="history" />;
 }
 export function AdminSettingsPage() {
   return <AdminSystemHub initialTab="settings" />;

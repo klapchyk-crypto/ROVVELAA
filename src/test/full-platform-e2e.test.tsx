@@ -665,7 +665,7 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     await renderAt("/control/commissions");
     loginAs(adminUser);
     await waitFor(() => {
-      expect(screen.getByText(/Тестовий Власник Карпат/i)).toBeTruthy();
+      expect(screen.getAllByText(/Тестовий Власник Карпат/i).length).toBeGreaterThan(0);
       expect(screen.getByTestId("control-mobile-bottom-nav")).toBeTruthy();
     });
     cleanup();

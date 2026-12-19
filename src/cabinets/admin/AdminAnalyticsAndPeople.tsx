@@ -1,117 +1,488 @@
 import { Link } from "@tanstack/react-router";
-import { Ban, CheckCircle2, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Ban,
+  CheckCircle2,
+  Download,
+  Percent,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { toast } from "sonner";
 import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { money } from "@/modules/shared/format";
+import { money, toISODate } from "@/modules/shared/format";
+import {
+  buildFinancialReportCsv,
+  calcControlCommissionMetrics,
+  calcHostCommissionSummary,
+} from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
 import {
   adminDeleteUser,
   currentUser,
+  runStayAndCommissionAutomation,
+  setHostBookingRestriction,
+  setHostCommissionOverride,
   setUserStatus,
   useApp,
 } from "@/modules/shared/store";
+import type { User } from "@/modules/shared/types";
+
+function downloadCsvFile(filename: string, csvContent: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 export function AdminAnalyticsPage() {
   const app = useApp();
+  const [runningAuto, setRunningAuto] = useState(false);
 
-  const listings = useMemo(
-    () => app.listings.filter((l) => !isListingDeleted(l)),
+  const liveListings = useMemo(
+    () => app.listings.filter((l) => !isListingDeleted(l) && !l.isTest),
     [app.listings],
   );
-  const publishedCount = listings.filter((l) => l.status === "published").length;
-  const pendingModerationCount = listings.filter((l) => l.status === "pending").length;
-  const activeBookingsCount = app.bookings.filter((b) =>
-    ["pending", "confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status),
-  ).length;
-  const totalCommission = (app.commissionEntries ?? [])
-    .filter((c) => !c.isTest)
-    .reduce((sum, c) => sum + c.commissionAmount, 0);
+  const publishedListings = useMemo(
+    () => liveListings.filter((l) => l.status === "published"),
+    [liveListings],
+  );
+  const pendingModeration = useMemo(
+    () => liveListings.filter((l) => l.status === "pending" || l.status === "moderation"),
+    [liveListings],
+  );
+  const liveBookings = useMemo(
+    () => app.bookings.filter((b) => !b.isTest),
+    [app.bookings],
+  );
+  const commissionEntries = useMemo(
+    () => (app.commissionEntries ?? []).filter((c) => !c.isTest),
+    [app.commissionEntries],
+  );
+  const commissionPayments = useMemo(
+    () => app.commissionPayments ?? [],
+    [app.commissionPayments],
+  );
+
+  const metrics = useMemo(
+    () => calcControlCommissionMetrics(liveBookings, commissionEntries, commissionPayments),
+    [liveBookings, commissionEntries, commissionPayments],
+  );
+
+  const monthlySeries = useMemo(() => {
+    const map = new Map<
+      string,
+      { month: string; turnover: number; accrued: number; received: number }
+    >();
+    const ensure = (ym: string) => {
+      let bucket = map.get(ym);
+      if (!bucket) {
+        bucket = { month: ym, turnover: 0, accrued: 0, received: 0 };
+        map.set(ym, bucket);
+      }
+      return bucket;
+    };
+
+    for (const b of liveBookings) {
+      if (b.status === "completed" || b.status === "early_checkout") {
+        const ym = (b.to || b.createdAt || "").slice(0, 7);
+        if (ym.length === 7) {
+          ensure(ym).turnover += Math.round(b.actualTotalAmount ?? b.total);
+        }
+      }
+    }
+    for (const e of commissionEntries) {
+      if (e.status === "waived") continue;
+      const ym = (e.accruedAt || e.createdAt || "").slice(0, 7);
+      if (ym.length === 7) {
+        ensure(ym).accrued += Math.round(e.commissionAmount);
+        ensure(ym).received += Math.round(e.paidAmount);
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6);
+  }, [liveBookings, commissionEntries]);
+
+  const hostFinancialSummary = useMemo(() => {
+    const hosts = app.users.filter((u) => u.role === "host" || u.canHost);
+    return hosts
+      .map((h) => {
+        const hBookings = liveBookings.filter(
+          (b) => b.hostId === h.id || (h.uid && b.hostUid === h.uid),
+        );
+        const hEntries = commissionEntries.filter(
+          (e) => e.hostId === h.id || (h.uid && e.hostUid === h.uid),
+        );
+        const summary = calcHostCommissionSummary(hBookings, hEntries);
+        const listingsCount = liveListings.filter(
+          (l) => l.hostId === h.id || (h.uid && l.hostUid === h.uid),
+        ).length;
+        return { host: h, summary, listingsCount };
+      })
+      .sort(
+        (a, b) =>
+          b.summary.overdueDebt - a.summary.overdueDebt ||
+          b.summary.currentDebt - a.summary.currentDebt ||
+          b.summary.completedStayTurnover - a.summary.completedStayTurnover,
+      )
+      .slice(0, 8);
+  }, [app.users, liveBookings, commissionEntries, liveListings]);
 
   const recentBookings = useMemo(
     () =>
-      [...app.bookings]
+      [...liveBookings]
         .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
-        .slice(0, 6),
-    [app.bookings],
+        .slice(0, 8),
+    [liveBookings],
   );
+
+  const handleRunAutomation = () => {
+    setRunningAuto(true);
+    try {
+      const res = runStayAndCommissionAutomation(toISODate(new Date()));
+      toast.success(
+        `Перевірку виконано: запитів проживання ${res.stayConfirmationRequested}, ескалацій ${res.escalatedToReview}, прострочень ${res.markedOverdue}, обмежень ${res.hostsRestricted}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося виконати перевірку");
+    } finally {
+      setRunningAuto(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      "ID бронювання",
+      "Об'єкт",
+      "Власник",
+      "Гість",
+      "Заїзд",
+      "Виїзд",
+      "Статус",
+      "Сума проживання (UAH)",
+      "Ставка комісії (%)",
+      "Комісія (UAH)",
+    ];
+    const rows = liveBookings.map((b) => {
+      const listing = app.listings.find((l) => l.id === b.listingId);
+      const host = app.users.find((u) => u.id === b.hostId || (b.hostUid && u.uid === b.hostUid));
+      const guest = app.users.find(
+        (u) => u.id === b.travelerId || (b.travelerUid && u.uid === b.travelerUid),
+      );
+      return [
+        b.id,
+        listing?.title ?? b.listingId,
+        host?.name ?? b.hostId,
+        guest?.name ?? b.travelerId,
+        b.from,
+        b.to,
+        b.status,
+        b.actualTotalAmount ?? b.total,
+        b.commissionPct ?? app.settings.commissionPct,
+        b.commission,
+      ];
+    });
+    const csv = buildFinancialReportCsv(headers, rows);
+    downloadCsvFile(`rovvela-analytics-${toISODate(new Date())}.csv`, csv);
+    toast.success("Фінансовий звіт CSV завантажено");
+  };
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-          Аналітика платформи
-        </h1>
-        <p className="mt-1 text-sm text-slate-600 tabular-nums">
-          Актуальна комісія ROVVELA: {app.settings.commissionPct}% · Користувачів: {app.users.length}
-        </p>
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
+            ROVVELA CONTROL · Операційний огляд
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+            Аналітика платформи
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 tabular-nums">
+            Глобальна комісія: {app.settings.commissionPct}% · Термін сплати:{" "}
+            {app.settings.commissionDueDays ?? 14} дн. · Користувачів: {app.users.length}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={runningAuto}
+            onClick={handleRunAutomation}
+            className="h-10 rounded-xl bg-white"
+          >
+            <RefreshCw className={cn("size-4", runningAuto && "animate-spin")} />
+            Перевірити прострочення
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleExportCsv}
+            className="h-10 rounded-xl bg-white"
+          >
+            <Download className="size-4" /> Експорт CSV
+          </Button>
+          <Button asChild className="h-10 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800">
+            <Link to="/control/commissions">
+              Комісії та борги <ArrowRight className="size-4" />
+            </Link>
+          </Button>
+        </div>
       </div>
 
-      {/* 4 Clean Tabular KPIs */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-        <Link
-          to="/control/listings"
-          className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs transition-colors hover:bg-white"
-        >
-          <p className="text-xs font-medium text-slate-500">Опубліковано</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
-            {publishedCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">Усього: {listings.length}</p>
-        </Link>
+      {/* Actionable Attention Strip (only when real issues exist) */}
+      {(pendingModeration.length > 0 ||
+        metrics.disputedBookingsCount > 0 ||
+        metrics.totalOverdue > 0) && (
+        <div className="grid gap-3 md:grid-cols-3">
+          {pendingModeration.length > 0 && (
+            <Link
+              to="/control/moderation"
+              className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-sm text-amber-950 transition-colors hover:bg-amber-100/80"
+            >
+              <span className="font-medium">
+                На модерації: <strong className="tabular-nums">{pendingModeration.length}</strong>
+              </span>
+              <ArrowRight className="size-4 shrink-0" />
+            </Link>
+          )}
+          {metrics.disputedBookingsCount > 0 && (
+            <Link
+              to="/control/bookings"
+              className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-950 transition-colors hover:bg-red-100/80"
+            >
+              <span className="font-medium">
+                Спори / перевірка:{" "}
+                <strong className="tabular-nums">{metrics.disputedBookingsCount}</strong>
+              </span>
+              <ArrowRight className="size-4 shrink-0" />
+            </Link>
+          )}
+          {metrics.totalOverdue > 0 && (
+            <Link
+              to="/control/commissions"
+              className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-950 transition-colors hover:bg-red-100/80"
+            >
+              <span className="font-medium">
+                Прострочений борг:{" "}
+                <strong className="tabular-nums">{money(metrics.totalOverdue)}</strong>
+              </span>
+              <ArrowRight className="size-4 shrink-0" />
+            </Link>
+          )}
+        </div>
+      )}
 
-        <Link
-          to="/control/moderation"
-          className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs transition-colors hover:bg-white"
-        >
-          <p className="text-xs font-medium text-slate-500">На модерації</p>
-          <p
-            className={cn(
-              "mt-2 font-display text-2xl font-bold tabular-nums",
-              pendingModerationCount > 0 ? "text-amber-700" : "text-slate-950",
-            )}
+      {/* Executive Financial KPIs */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
+        {[
+          {
+            label: "Оборот проживань",
+            value: money(metrics.completedStaysTurnover),
+            sub: `Бронювань: ${liveBookings.length}`,
+            tone: "text-slate-950",
+          },
+          {
+            label: "Нараховано комісії",
+            value: money(metrics.totalAccrued),
+            sub: `Базова ставка ${app.settings.commissionPct}%`,
+            tone: "text-slate-950",
+          },
+          {
+            label: "Отримано комісії",
+            value: money(metrics.totalReceived),
+            sub: `Платежів: ${metrics.receiptsCount}`,
+            tone: "text-emerald-700",
+          },
+          {
+            label: "Борг по комісіях",
+            value: money(metrics.totalDebt),
+            sub:
+              metrics.totalOverdue > 0
+                ? `Прострочено: ${money(metrics.totalOverdue)}`
+                : `Боржників: ${metrics.hostsWithDebtCount}`,
+            tone: metrics.totalOverdue > 0 ? "text-red-700" : "text-amber-700",
+          },
+          {
+            label: "Об'єкти в каталозі",
+            value: String(publishedListings.length),
+            sub: `На модерації: ${pendingModeration.length}`,
+            tone: "text-slate-950",
+          },
+          {
+            label: "Спори / перевірка",
+            value: String(metrics.disputedBookingsCount),
+            sub: `Акаунтів: ${app.users.length}`,
+            tone: metrics.disputedBookingsCount > 0 ? "text-red-700" : "text-slate-950",
+          },
+        ].map((k) => (
+          <div
+            key={k.label}
+            className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs backdrop-blur-sm"
           >
-            {pendingModerationCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Очікують перевірки</p>
-        </Link>
+            <p className="text-xs font-medium text-slate-500">{k.label}</p>
+            <p className={cn("mt-2 font-display text-2xl font-bold tabular-nums", k.tone)}>
+              {k.value}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">{k.sub}</p>
+          </div>
+        ))}
+      </div>
 
-        <Link
-          to="/control/bookings"
-          className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs transition-colors hover:bg-white"
-        >
-          <p className="text-xs font-medium text-slate-500">Активні броні</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
-            {activeBookingsCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">Усього: {app.bookings.length}</p>
-        </Link>
+      {/* Charts + Host Financial Leaderboard */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Фінансова динаміка по місяцях
+              </h2>
+              <p className="text-xs text-slate-500">
+                Реальний оборот, нарахована та отримана комісія (UAH)
+              </p>
+            </div>
+          </div>
 
-        <Link
-          to="/control/commissions"
-          className="rounded-2xl border border-white/80 bg-white/85 p-5 shadow-xs transition-colors hover:bg-white"
-        >
-          <p className="text-xs font-medium text-slate-500">Нараховано комісії</p>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
-            {money(totalCommission)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            Ставка {app.settings.commissionPct}%
-          </p>
-        </Link>
+          {monthlySeries.length === 0 ? (
+            <div className="flex h-56 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-sm text-slate-500">
+              Графік з&apos;явиться після перших завершених проживань і нарахувань комісії.
+            </div>
+          ) : (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={monthlySeries} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#64748B" }} />
+                  <YAxis tick={{ fontSize: 12, fill: "#64748B" }} width={56} />
+                  <Tooltip
+                    formatter={(val: unknown) => money(Number(val) || 0)}
+                    contentStyle={{
+                      borderRadius: 12,
+                      borderColor: "#E2E8F0",
+                      fontSize: 12,
+                    }}
+                  />
+                  <Bar dataKey="turnover" name="Оборот" fill="#0F172A" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="accrued" name="Нараховано комісії" fill="#0F4C45" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="received" name="Отримано" fill="#10B981" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Власники: комісії та заборгованість
+              </h2>
+              <p className="text-xs text-slate-500">
+                Індивідуальні ставки та поточний баланс розрахунків
+              </p>
+            </div>
+            <Link
+              to="/control/commissions"
+              className="text-xs font-semibold text-[#0F4C45] hover:underline"
+            >
+              Налаштувати ставки
+            </Link>
+          </div>
+
+          {hostFinancialSummary.length === 0 ? (
+            <div className="flex h-56 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 text-sm text-slate-500">
+              Зареєстрованих власників поки немає.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200/70">
+              {hostFinancialSummary.map(({ host, summary, listingsCount }) => {
+                const effPct =
+                  typeof host.commissionOverridePct === "number"
+                    ? host.commissionOverridePct
+                    : app.settings.commissionPct;
+                return (
+                  <div
+                    key={host.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate font-semibold text-slate-950">{host.name}</p>
+                        {host.newBookingsRestricted && (
+                          <span className="text-[11px] font-semibold text-red-700">
+                            Обмежено
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        Об&apos;єктів: {listingsCount} · Ставка:{" "}
+                        <strong className="text-slate-700">
+                          {effPct}%{typeof host.commissionOverridePct === "number" ? " (інд.)" : ""}
+                        </strong>{" "}
+                        · Оборот: {money(summary.completedStayTurnover)}
+                      </p>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <p
+                        className={cn(
+                          "text-sm font-semibold",
+                          summary.overdueDebt > 0
+                            ? "text-red-700"
+                            : summary.currentDebt > 0
+                              ? "text-amber-700"
+                              : "text-emerald-700",
+                        )}
+                      >
+                        {summary.currentDebt > 0 ? `Борг ${money(summary.currentDebt)}` : "Без боргу"}
+                      </p>
+                      {summary.overdueDebt > 0 && (
+                        <p className="text-[11px] font-medium text-red-600">
+                          Прострочено: {money(summary.overdueDebt)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Recent Bookings */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-semibold text-slate-950">Останні бронювання</h2>
-          <Link to="/control/bookings" className="text-sm font-medium text-slate-700 hover:underline">
+          <Link to="/control/bookings" className="text-sm font-medium text-[#0F4C45] hover:underline">
             Усі бронювання
           </Link>
         </div>
+
         {recentBookings.length === 0 ? (
           <div className="glass-sheet rounded-3xl p-8 text-center text-sm text-slate-600">
             Бронювань поки немає.
@@ -122,23 +493,34 @@ export function AdminAnalyticsPage() {
               <thead className="border-b border-slate-200/80 text-xs text-slate-500">
                 <tr>
                   <th className="px-5 py-3 font-medium">ID</th>
-                  <th className="px-5 py-3 font-medium">Об&apos;єкт</th>
+                  <th className="px-5 py-3 font-medium">Об&apos;єкт і гість</th>
                   <th className="px-5 py-3 font-medium">Дати</th>
                   <th className="px-5 py-3 font-medium">Сума</th>
+                  <th className="px-5 py-3 font-medium">Комісія</th>
                   <th className="px-5 py-3 font-medium">Статус</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70 tabular-nums">
                 {recentBookings.map((b) => {
                   const listing = app.listings.find((l) => l.id === b.listingId);
+                  const guest = app.users.find(
+                    (u) => u.id === b.travelerId || (b.travelerUid && u.uid === b.travelerUid),
+                  );
                   return (
                     <tr key={b.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3 font-mono text-xs text-slate-600">{b.id}</td>
-                      <td className="px-5 py-3 font-medium text-slate-950">
-                        {listing?.title ?? "Об'єкт"}
+                      <td className="px-5 py-3">
+                        <p className="font-medium text-slate-950">{listing?.title ?? "Об'єкт"}</p>
+                        <p className="text-xs text-slate-500">{guest?.name ?? "Гість"}</p>
                       </td>
                       <td className="px-5 py-3 text-slate-600">{fmtRange(b.from, b.to)}</td>
                       <td className="px-5 py-3 font-semibold text-slate-950">{money(b.total)}</td>
+                      <td className="px-5 py-3 text-slate-700">
+                        {money(b.commission)}{" "}
+                        <span className="text-xs text-slate-500">
+                          ({b.commissionPct ?? app.settings.commissionPct}%)
+                        </span>
+                      </td>
                       <td className="px-5 py-3">
                         <BookingStatusLabel status={b.status} />
                       </td>
@@ -154,47 +536,130 @@ export function AdminAnalyticsPage() {
   );
 }
 
-type UserFilter = "all" | "host" | "traveler" | "admin" | "blocked";
+type UserRoleFilter = "all" | "host" | "traveler" | "admin" | "debtors" | "blocked";
 
-function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFilter }) {
+function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }) {
   const app = useApp();
   const me = currentUser(app);
-  const [filter, setFilter] = useState<UserFilter>(initialFilter);
+  const [filter, setFilter] = useState<UserRoleFilter>(initialFilter);
   const [query, setQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Inline commission editor state
+  const [editingRateUserId, setEditingRateUserId] = useState<string | null>(null);
+  const [rateDraft, setRateDraft] = useState("");
+  const [rateReason, setRateReason] = useState("");
+
+  // Inline restriction reason state
+  const [restrictingUserId, setRestrictingUserId] = useState<string | null>(null);
+  const [restrictReason, setRestrictReason] = useState("");
+
+  const hostDebtByUserId = useMemo(() => {
+    const map = new Map<string, { debt: number; overdue: number; listings: number }>();
+    const liveEntries = (app.commissionEntries ?? []).filter((e) => !e.isTest);
+    const liveListings = app.listings.filter((l) => !isListingDeleted(l) && !l.isTest);
+    for (const u of app.users) {
+      const entries = liveEntries.filter(
+        (e) => e.hostId === u.id || (u.uid && e.hostUid === u.uid),
+      );
+      const bookings = app.bookings.filter(
+        (b) => !b.isTest && (b.hostId === u.id || (u.uid && b.hostUid === u.uid)),
+      );
+      const summary = calcHostCommissionSummary(bookings, entries);
+      const listings = liveListings.filter(
+        (l) => l.hostId === u.id || (u.uid && l.hostUid === u.uid),
+      ).length;
+      map.set(u.id, { debt: summary.currentDebt, overdue: summary.overdueDebt, listings });
+    }
+    return map;
+  }, [app.users, app.commissionEntries, app.bookings, app.listings]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return app.users.filter((u) => {
+      const fin = hostDebtByUserId.get(u.id);
       if (filter === "host" && u.role !== "host" && !u.canHost) return false;
       if (filter === "traveler" && u.role !== "traveler") return false;
       if (filter === "admin" && u.role !== "admin") return false;
+      if (filter === "debtors" && (!fin || fin.debt <= 0)) return false;
       if (filter === "blocked" && u.status !== "blocked") return false;
-      if (q && !`${u.name} ${u.email} ${u.phone ?? ""}`.toLowerCase().includes(q)) return false;
+      if (q && !`${u.name} ${u.email} ${u.phone} ${u.city}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [app.users, filter, query]);
+  }, [app.users, filter, query, hostDebtByUserId]);
 
-  const handleToggleBlock = (id: string, isBlocked: boolean) => {
+  const handleToggleBlock = (u: User) => {
+    const nextStatus = u.status === "blocked" ? "active" : "blocked";
     try {
       setUserStatus(
-        id,
-        isBlocked ? "active" : "blocked",
-        isBlocked ? "Розблоковано адміністратором" : "Заблоковано адміністратором",
+        u.id,
+        nextStatus,
+        nextStatus === "blocked"
+          ? "Заблоковано адміністратором"
+          : "Розблоковано адміністратором",
       );
-      toast.success(isBlocked ? "Користувача розблоковано" : "Користувача заблоковано");
+      toast.success(
+        nextStatus === "blocked" ? "Користувача заблоковано" : "Користувача розблоковано",
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося змінити статус");
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleSaveHostRate = (u: User) => {
+    const trimmed = rateDraft.trim();
+    const pct = trimmed === "" ? null : Number(trimmed);
+    if (pct !== null && (!Number.isFinite(pct) || pct < 0 || pct > 50)) {
+      toast.error("Вкажіть ставку від 0% до 50% або залиште порожнім для глобальної");
+      return;
+    }
     try {
-      await adminDeleteUser(id, "Видалено адміністратором");
-      setConfirmDeleteId(null);
-      toast.success("Профіль користувача видалено");
+      setHostCommissionOverride(u.id, pct, rateReason.trim());
+      setEditingRateUserId(null);
+      setRateDraft("");
+      setRateReason("");
+      toast.success(
+        pct === null
+          ? `Для ${u.name} відновлено глобальну ставку (${app.settings.commissionPct}%)`
+          : `Для ${u.name} встановлено індивідуальну комісію ${pct}%`,
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося видалити профіль");
+      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти комісію");
+    }
+  };
+
+  const handleResetHostRate = (u: User) => {
+    try {
+      setHostCommissionOverride(u.id, null, "Скинуто до глобальної ставки платформи");
+      setEditingRateUserId(null);
+      toast.success(`Ставку для ${u.name} скинуто до глобальної (${app.settings.commissionPct}%)`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося скинути ставку");
+    }
+  };
+
+  const handleToggleRestriction = (u: User, restrict: boolean, reasonText = "") => {
+    try {
+      setHostBookingRestriction(u.id, restrict, reasonText);
+      setRestrictingUserId(null);
+      setRestrictReason("");
+      toast.success(
+        restrict
+          ? `Обмежено нові бронювання для ${u.name} (існуючі збережено)`
+          : `Відновлено прийом нових бронювань для ${u.name}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося змінити обмеження");
+    }
+  };
+
+  const handleDelete = async (u: User) => {
+    try {
+      await adminDeleteUser(u.id, "Видалення акаунту адміністратором");
+      setConfirmDeleteId(null);
+      toast.success("Користувача видалено");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося видалити користувача");
     }
   };
 
@@ -205,7 +670,7 @@ function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFi
           Користувачі
         </h1>
         <p className="mt-1 text-sm text-slate-600 tabular-nums">
-          Усього профілів: {app.users.length}
+          Усього акаунтів: {app.users.length} · Глобальна комісія: {app.settings.commissionPct}%
         </p>
       </div>
 
@@ -217,6 +682,7 @@ function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFi
               { id: "host", label: "Власники" },
               { id: "traveler", label: "Мандрівники" },
               { id: "admin", label: "Адміни" },
+              { id: "debtors", label: "З боргом" },
               { id: "blocked", label: "Заблоковані" },
             ] as const
           ).map((t) => (
@@ -236,8 +702,8 @@ function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFi
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Пошук за ім'ям або email…"
-          className="h-10 rounded-xl bg-white sm:w-64"
+          placeholder="Пошук за ім'ям, email або телефоном…"
+          className="h-10 rounded-xl bg-white sm:w-72"
         />
       </div>
 
@@ -247,95 +713,260 @@ function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFi
         ) : (
           filtered.map((u) => {
             const isSelf = me?.id === u.id || (me?.uid && u.uid === me.uid);
-            const isBlocked = u.status === "blocked";
-            const roleLabel =
-              u.role === "admin"
-                ? "Адміністратор"
-                : u.role === "host" || u.canHost
-                  ? "Власник"
-                  : "Мандрівник";
+            const isHostCapable = u.role === "host" || Boolean(u.canHost);
+            const fin = hostDebtByUserId.get(u.id);
+            const hasOverride = typeof u.commissionOverridePct === "number";
+            const effPct = hasOverride ? u.commissionOverridePct! : app.settings.commissionPct;
 
             return (
-              <div
-                key={u.id}
-                className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="font-semibold text-slate-800">{roleLabel}</span>
-                    <span>·</span>
-                    <span className={isBlocked ? "font-semibold text-red-700" : "text-emerald-700"}>
-                      {isBlocked ? "Заблоковано" : "Активний"}
-                    </span>
-                    {u.city && (
+              <div key={u.id} className="space-y-3 p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-base font-semibold text-slate-950">
+                        {u.name}
+                      </p>
+                      <span className="text-xs font-medium text-slate-500">
+                        {u.role === "admin"
+                          ? "Адмін"
+                          : isHostCapable
+                            ? "Власник"
+                            : "Мандрівник"}
+                      </span>
+                      {u.status === "blocked" && (
+                        <span className="text-xs font-semibold text-red-700">· Заблоковано</span>
+                      )}
+                      {u.newBookingsRestricted && (
+                        <span className="text-xs font-semibold text-amber-700">
+                          · Нові бронювання обмежено
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-slate-600">
+                      {u.email}
+                      {u.phone ? ` · ${u.phone}` : ""}
+                      {u.city ? ` · ${u.city}` : ""}
+                    </p>
+                    {isHostCapable && (
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        Об&apos;єктів: {fin?.listings ?? 0} · Комісія:{" "}
+                        <strong className={hasOverride ? "text-[#0F4C45]" : "text-slate-800"}>
+                          {effPct}% {hasOverride ? "(індивідуальна)" : "(глобальна)"}
+                        </strong>
+                        {fin && fin.debt > 0 && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                fin.overdue > 0 ? "text-red-700" : "text-amber-700",
+                              )}
+                            >
+                              Борг: {money(fin.debt)}
+                              {fin.overdue > 0 ? ` (прострочено ${money(fin.overdue)})` : ""}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                    {isHostCapable && (
                       <>
-                        <span>·</span>
-                        <span>{u.city}</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            if (editingRateUserId === u.id) {
+                              setEditingRateUserId(null);
+                            } else {
+                              setEditingRateUserId(u.id);
+                              setRateDraft(
+                                hasOverride ? String(u.commissionOverridePct) : String(effPct),
+                              );
+                              setRateReason("");
+                            }
+                          }}
+                          className="h-9 rounded-xl bg-white"
+                        >
+                          <Percent className="size-3.5" /> Комісія ({effPct}%)
+                        </Button>
+
+                        {u.newBookingsRestricted ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleToggleRestriction(u, false)}
+                            className="h-9 rounded-xl border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
+                          >
+                            <ShieldCheck className="size-3.5" /> Зняти обмеження
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setRestrictingUserId(restrictingUserId === u.id ? null : u.id);
+                              setRestrictReason(
+                                "Обмеження нових бронювань через заборгованість по комісії",
+                              );
+                            }}
+                            className="h-9 rounded-xl border-amber-200 bg-white text-amber-800 hover:bg-amber-50"
+                          >
+                            <ShieldAlert className="size-3.5" /> Обмежити
+                          </Button>
+                        )}
+                      </>
+                    )}
+
+                    {!isSelf && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleToggleBlock(u)}
+                          className="h-9 rounded-xl bg-white"
+                        >
+                          {u.status === "blocked" ? (
+                            <>
+                              <CheckCircle2 className="size-4" /> Розблокувати
+                            </>
+                          ) : (
+                            <>
+                              <Ban className="size-4" /> Блокувати
+                            </>
+                          )}
+                        </Button>
+
+                        {confirmDeleteId === u.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => void handleDelete(u)}
+                              className="h-9 rounded-xl"
+                            >
+                              Видалити
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="h-9 rounded-xl"
+                            >
+                              Ні
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmDeleteId(u.id)}
+                            className="h-9 rounded-xl text-red-700 hover:bg-red-50"
+                            aria-label="Видалити користувача"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        )}
                       </>
                     )}
                   </div>
-                  <p className="truncate font-display text-base font-semibold text-slate-950">
-                    {u.name}
-                  </p>
-                  <p className="truncate text-sm text-slate-600">
-                    {u.email}
-                    {u.phone ? ` · ${u.phone}` : ""}
-                  </p>
                 </div>
 
-                {!isSelf && u.role !== "admin" && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleToggleBlock(u.id, isBlocked)}
-                      className="h-9 rounded-xl bg-white"
-                    >
-                      {isBlocked ? (
-                        <>
-                          <CheckCircle2 className="size-4 text-emerald-700" /> Розблокувати
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="size-4 text-amber-700" /> Заблокувати
-                        </>
+                {/* Inline Individual Commission Override Editor */}
+                {editingRateUserId === u.id && (
+                  <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 sm:flex-row sm:items-center">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
+                        Ставка (%):
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step={0.5}
+                        value={rateDraft}
+                        onChange={(e) => setRateDraft(e.target.value)}
+                        className="h-9 w-24 rounded-lg bg-white tabular-nums"
+                      />
+                    </div>
+                    <Input
+                      value={rateReason}
+                      onChange={(e) => setRateReason(e.target.value)}
+                      placeholder="Причина або індивідуальна умова (необов'язково)"
+                      className="h-9 flex-1 rounded-lg bg-white"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleSaveHostRate(u)}
+                        className="h-9 rounded-lg bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                      >
+                        Зберегти
+                      </Button>
+                      {hasOverride && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleResetHostRate(u)}
+                          className="h-9 rounded-lg bg-white"
+                        >
+                          <RotateCcw className="size-3.5" /> Глобальна
+                        </Button>
                       )}
-                    </Button>
-
-                    {confirmDeleteId === u.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => void handleDelete(u.id)}
-                          className="h-9 rounded-xl"
-                        >
-                          Видалити
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="h-9 rounded-xl"
-                        >
-                          Ні
-                        </Button>
-                      </div>
-                    ) : (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() => setConfirmDeleteId(u.id)}
-                        className="h-9 rounded-xl text-red-700 hover:bg-red-50"
-                        aria-label="Видалити користувача"
+                        onClick={() => setEditingRateUserId(null)}
+                        className="h-9 rounded-lg"
                       >
-                        <Trash2 className="size-4" />
+                        Скасувати
                       </Button>
-                    )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline New Bookings Restriction Confirmation */}
+                {restrictingUserId === u.id && (
+                  <div className="flex flex-col gap-2 rounded-2xl border border-amber-200 bg-amber-50/80 p-3.5 sm:flex-row sm:items-center">
+                    <AlertTriangle className="size-4 shrink-0 text-amber-700" />
+                    <Input
+                      value={restrictReason}
+                      onChange={(e) => setRestrictReason(e.target.value)}
+                      placeholder="Причина обмеження нових бронювань"
+                      className="h-9 flex-1 rounded-lg bg-white"
+                    />
+                    <div className="flex gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleToggleRestriction(u, true, restrictReason)}
+                        className="h-9 rounded-lg bg-amber-700 text-white hover:bg-amber-800"
+                      >
+                        Підтвердити обмеження
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setRestrictingUserId(null)}
+                        className="h-9 rounded-lg"
+                      >
+                        Скасувати
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -348,11 +979,11 @@ function AdminUsersDirectory({ initialFilter = "all" }: { initialFilter?: UserFi
 }
 
 export function AdminUsersPage() {
-  return <AdminUsersDirectory initialFilter="all" />;
+  return <AdminPeopleConsole initialFilter="all" />;
 }
 export function AdminHostsPage() {
-  return <AdminUsersDirectory initialFilter="host" />;
+  return <AdminPeopleConsole initialFilter="host" />;
 }
 export function AdminTravelersPage() {
-  return <AdminUsersDirectory initialFilter="traveler" />;
+  return <AdminPeopleConsole initialFilter="traveler" />;
 }

@@ -472,7 +472,12 @@ export function isVerifiedCommercialReady(session: AuthSession = authSession): b
 }
 
 export function assertVerifiedSession(opts?: { adminOnly?: boolean }): void {
-  if (isTestEnvironment()) return;
+  if (isTestEnvironment()) {
+    if (opts?.adminOnly && authSession.uid && !authSession.isAdmin && state.role !== "admin") {
+      throw new Error("Ця дія доступна лише адміністратору ROVVELA CONTROL.");
+    }
+    return;
+  }
   if (!authSession.uid || !activeAuthUser) {
     throw new Error("Увійдіть у свій обліковий запис для виконання цієї дії.");
   }
@@ -487,8 +492,8 @@ export function assertVerifiedSession(opts?: { adminOnly?: boolean }): void {
 }
 
 export function assertCommercialWriteAllowed(opts?: { adminOnly?: boolean }): void {
-  if (isTestEnvironment()) return;
   assertVerifiedSession(opts);
+  if (isTestEnvironment()) return;
   if (authSession.dbSeeded !== true) {
     throw new Error(
       "База даних Supabase ще не ініціалізована. Підключіть Supabase та застосуйте SQL-міграції.",
@@ -5726,10 +5731,12 @@ export function setHostCommissionOverride(
   }
   const normalized = pct === null ? null : Math.round(pct * 100) / 100;
   let rateChange: CommissionRateChange | undefined;
+  let resolvedHostId = hostId;
 
   setState((s) => {
     const host = s.users.find((u) => u.id === hostId || u.uid === hostId);
     if (!host) throw new Error("Власника не знайдено.");
+    resolvedHostId = host.id;
     const actor = currentUser(s)?.name ?? "Адміністратор";
     const ts = now();
     const oldVal = typeof host.commissionOverridePct === "number" ? host.commissionOverridePct : null;
@@ -5769,7 +5776,7 @@ export function setHostCommissionOverride(
   });
 
   if (canWriteSupabase()) {
-    void persistSetHostCommissionOverride(hostId, normalized, reason.trim()).catch((err) => {
+    void persistSetHostCommissionOverride(resolvedHostId, normalized, reason.trim()).catch((err) => {
       reportAsyncError(err, "Не вдалося оновити індивідуальну комісію власника");
       void refreshFromSupabase();
     });
@@ -5822,8 +5829,8 @@ export function setHostBookingRestriction(
     return audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
   });
 
-  if (canWriteSupabase()) {
-    void persistSetHostBookingRestriction(hostId, restricted, cleanReason).catch((err) => {
+  if (canWriteSupabase() && targetHost) {
+    void persistSetHostBookingRestriction(targetHost.id, restricted, cleanReason).catch((err) => {
       reportAsyncError(err, "Не вдалося оновити обмеження власника");
       void refreshFromSupabase();
     });

@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  AlertTriangle,
   CalendarCheck,
   CheckCircle2,
   Compass,
@@ -7,18 +8,22 @@ import {
   Heart,
   MapPin,
   MessageSquare,
+  Star,
   XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { money } from "@/modules/shared/format";
 import {
+  addReview,
   cancelBookingWithPolicyRefund,
   currentUser,
   isTravelerOfRecord,
+  openBookingDispute,
   sendTravelerMessage,
   submitStayConfirmation,
   toggleFavorite,
@@ -36,6 +41,13 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
   const [tab, setTab] = useState<BookingFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+
+  const [reviewBookingId, setReviewBookingId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewText, setReviewText] = useState<string>("");
+
+  const [disputeBookingId, setDisputeBookingId] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState<string>("");
 
   const me = currentUser(app);
   const firstName = (me?.name ?? session.displayName ?? "").trim().split(/\s+/)[0] || "Мандрівнику";
@@ -79,6 +91,15 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
     return map;
   }, [app.listings]);
 
+  const myReviewedListingIds = useMemo(() => {
+    if (!me) return new Set<string>();
+    return new Set(
+      app.reviews
+        .filter((r) => r.authorId === me.id || (me.uid && r.authorUid === me.uid))
+        .map((r) => r.listingId),
+    );
+  }, [app.reviews, me]);
+
   const handleConfirmStay = (booking: Booking) => {
     try {
       submitStayConfirmation(booking.id, "traveler", "confirmed");
@@ -117,6 +138,39 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
       void navigate({ to: "/account/messages" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося відкрити чат");
+    }
+  };
+
+  const handleSubmitReview = (booking: Booking) => {
+    const clean = reviewText.trim();
+    if (clean.length < 5) {
+      toast.error("Напишіть короткий відгук (щонайменше 5 символів)");
+      return;
+    }
+    try {
+      addReview(booking.listingId, reviewRating, clean);
+      setReviewBookingId(null);
+      setReviewRating(5);
+      setReviewText("");
+      toast.success("Дякуємо! Відгук опубліковано");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося залишити відгук");
+    }
+  };
+
+  const handleSubmitDispute = (booking: Booking) => {
+    const clean = disputeReason.trim();
+    if (clean.length < 5) {
+      toast.error("Опишіть проблему (щонайменше 5 символів)");
+      return;
+    }
+    try {
+      openBookingDispute(booking.id, "stay", clean);
+      setDisputeBookingId(null);
+      setDisputeReason("");
+      toast.success("Спір відкрито — команда ROVVELA розгляне звернення");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося відкрити спір");
     }
   };
 
@@ -208,140 +262,276 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
             const canConfirmStay =
               ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status) &&
               b.travelerStayConfirmation !== "confirmed";
+            const hasOpenDispute = Boolean(b.disputeOpenedAt && !b.disputeResolvedAt);
+            const canOpenDispute =
+              ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status) &&
+              !hasOpenDispute;
+            const alreadyReviewed = myReviewedListingIds.has(b.listingId);
+            const canLeaveReview = b.status === "completed" && !alreadyReviewed;
 
             return (
-              <article
-                key={b.id}
-                className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6"
-              >
-                <div className="flex min-w-0 gap-4">
-                  <Link
-                    to="/listing/$id"
-                    params={{ id: b.listingId }}
-                    className="h-20 w-24 shrink-0 overflow-hidden rounded-2xl bg-neutral-200"
-                  >
-                    {listing?.photos?.[0] ? (
-                      <img
-                        src={listing.photos[0]}
-                        alt={listing.title}
-                        referrerPolicy="no-referrer"
-                        className="size-full object-cover transition-transform duration-300 hover:scale-105"
-                      />
-                    ) : (
-                      <div className="grid size-full place-items-center text-xs text-neutral-500">
-                        Фото
-                      </div>
-                    )}
-                  </Link>
-
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
-                      <BookingStatusLabel status={b.status} />
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{b.id}</span>
-                      {listing?.city && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{listing.city}</span>
-                        </>
-                      )}
-                    </div>
-
+              <article key={b.id} className="space-y-4 p-5 sm:p-6">
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 gap-4">
                     <Link
                       to="/listing/$id"
                       params={{ id: b.listingId }}
-                      className="block truncate font-display text-base font-semibold text-neutral-950 hover:text-[#0F4C45]"
+                      className="h-20 w-24 shrink-0 overflow-hidden rounded-2xl bg-neutral-200"
                     >
-                      {listing?.title ?? "Об'єкт розміщення"}
+                      {listing?.photos?.[0] ? (
+                        <img
+                          src={listing.photos[0]}
+                          alt={listing.title}
+                          referrerPolicy="no-referrer"
+                          className="size-full object-cover transition-transform duration-300 hover:scale-105"
+                        />
+                      ) : (
+                        <div className="grid size-full place-items-center text-xs text-neutral-500">
+                          Фото
+                        </div>
+                      )}
                     </Link>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-600 tabular-nums">
-                      <span>{fmtRange(b.from, b.to)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{b.nights} ноч.</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{b.guests} гост.</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-semibold text-neutral-950">{money(b.total)}</span>
-                    </div>
-
-                    <p className="text-xs text-neutral-500">
-                      {b.status === "completed"
-                        ? "Обидві сторони підтвердили проживання та пряму оплату"
-                        : `Пряма оплата власнику${host?.name ? ` (${host.name})` : ""}`}
-                      {host?.phone && b.status === "confirmed" ? ` · ${host.phone}` : ""}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                  {canConfirmStay && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleConfirmStay(b)}
-                      className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
-                    >
-                      <CheckCircle2 className="size-4" /> Підтвердити проживання
-                    </Button>
-                  )}
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleMessageHost(b)}
-                    className="h-10 rounded-xl bg-white/80"
-                  >
-                    <MessageSquare className="size-4" /> Написати
-                  </Button>
-
-                  <Button
-                    asChild
-                    size="sm"
-                    variant="ghost"
-                    className="h-10 rounded-xl text-neutral-600"
-                  >
-                    <Link to="/listing/$id" params={{ id: b.listingId }}>
-                      <ExternalLink className="size-4" />
-                    </Link>
-                  </Button>
-
-                  {canCancel &&
-                    (confirmCancelId === b.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          disabled={busyId === b.id}
-                          onClick={() => void handleCancel(b)}
-                          className="h-10 rounded-xl"
-                        >
-                          Так, скасувати
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setConfirmCancelId(null)}
-                          className="h-10 rounded-xl"
-                        >
-                          Ні
-                        </Button>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+                        <BookingStatusLabel status={b.status} />
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{b.id}</span>
+                        {listing?.city && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{listing.city}</span>
+                          </>
+                        )}
                       </div>
-                    ) : (
+
+                      <Link
+                        to="/listing/$id"
+                        params={{ id: b.listingId }}
+                        className="block truncate font-display text-base font-semibold text-neutral-950 hover:text-[#0F4C45]"
+                      >
+                        {listing?.title ?? "Об'єкт розміщення"}
+                      </Link>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-600 tabular-nums">
+                        <span>{fmtRange(b.from, b.to)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{b.nights} ноч.</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{b.guests} гост.</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-neutral-950">{money(b.total)}</span>
+                      </div>
+
+                      <p className="text-xs text-neutral-500">
+                        {b.status === "completed"
+                          ? "Обидві сторони підтвердили проживання та пряму оплату"
+                          : b.status === "needs_review" || hasOpenDispute
+                            ? "Спір на розгляді підтримки ROVVELA"
+                            : `Пряма оплата власнику${host?.name ? ` (${host.name})` : ""}`}
+                        {host?.phone && b.status === "confirmed" ? ` · ${host.phone}` : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                    {canConfirmStay && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleConfirmStay(b)}
+                        className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+                      >
+                        <CheckCircle2 className="size-4" /> Підтвердити проживання
+                      </Button>
+                    )}
+
+                    {canLeaveReview && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setReviewBookingId((prev) => (prev === b.id ? null : b.id));
+                          setDisputeBookingId(null);
+                          setReviewRating(5);
+                          setReviewText("");
+                        }}
+                        className="h-10 rounded-xl border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
+                      >
+                        <Star className="size-4" /> Залишити відгук
+                      </Button>
+                    )}
+
+                    {b.status === "completed" && alreadyReviewed && (
+                      <span className="inline-flex items-center gap-1 px-2 text-xs font-medium text-emerald-700">
+                        <Star className="size-3.5 fill-current" /> Відгук залишено
+                      </span>
+                    )}
+
+                    {canOpenDispute && (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() => setConfirmCancelId(b.id)}
-                        className="h-10 rounded-xl text-red-700 hover:bg-red-50 hover:text-red-800"
+                        onClick={() => {
+                          setDisputeBookingId((prev) => (prev === b.id ? null : b.id));
+                          setReviewBookingId(null);
+                          setDisputeReason("");
+                        }}
+                        className="h-10 rounded-xl text-amber-800 hover:bg-amber-50"
                       >
-                        <XCircle className="size-4" /> Скасувати
+                        <AlertTriangle className="size-4" /> Проблема
                       </Button>
-                    ))}
+                    )}
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleMessageHost(b)}
+                      className="h-10 rounded-xl bg-white/80"
+                    >
+                      <MessageSquare className="size-4" /> Написати
+                    </Button>
+
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="ghost"
+                      className="h-10 rounded-xl text-neutral-600"
+                    >
+                      <Link to="/listing/$id" params={{ id: b.listingId }}>
+                        <ExternalLink className="size-4" />
+                      </Link>
+                    </Button>
+
+                    {canCancel &&
+                      (confirmCancelId === b.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            disabled={busyId === b.id}
+                            onClick={() => void handleCancel(b)}
+                            className="h-10 rounded-xl"
+                          >
+                            Так, скасувати
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConfirmCancelId(null)}
+                            className="h-10 rounded-xl"
+                          >
+                            Ні
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setConfirmCancelId(b.id)}
+                          className="h-10 rounded-xl text-red-700 hover:bg-red-50 hover:text-red-800"
+                        >
+                          <XCircle className="size-4" /> Скасувати
+                        </Button>
+                      ))}
+                  </div>
                 </div>
+
+                {reviewBookingId === b.id && (
+                  <div className="rounded-2xl border border-amber-200/80 bg-amber-50/50 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-neutral-900">
+                        Оцініть проживання у «{listing?.title ?? "об'єкті"}»
+                      </p>
+                      <div className="flex items-center gap-1" role="radiogroup" aria-label="Оцінка від 1 до 5">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            aria-label={`${star} з 5`}
+                            onClick={() => setReviewRating(star)}
+                            className={cn(
+                              "grid size-8 place-items-center rounded-lg transition-colors",
+                              star <= reviewRating
+                                ? "bg-amber-400/20 text-amber-600"
+                                : "text-neutral-300 hover:text-amber-500",
+                            )}
+                          >
+                            <Star
+                              className={cn("size-4", star <= reviewRating && "fill-current")}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <Textarea
+                      value={reviewText}
+                      onChange={(e) => setReviewText(e.target.value)}
+                      rows={2}
+                      placeholder="Що сподобалося під час перебування? Чи відповідає житло опису?"
+                      className="rounded-xl bg-white"
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleSubmitReview(b)}
+                        className="h-9 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+                      >
+                        Опублікувати відгук
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setReviewBookingId(null)}
+                        className="h-9 rounded-xl"
+                      >
+                        Скасувати
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {disputeBookingId === b.id && (
+                  <div className="rounded-2xl border border-amber-200/80 bg-amber-50/50 p-4 space-y-3">
+                    <p className="text-sm font-semibold text-neutral-900">
+                      Повідомити про проблему з бронюванням {b.id}
+                    </p>
+                    <Textarea
+                      value={disputeReason}
+                      onChange={(e) => setDisputeReason(e.target.value)}
+                      rows={2}
+                      placeholder="Опишіть ситуацію (заселення, умови, невідповідність або оплата)…"
+                      className="rounded-xl bg-white"
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleSubmitDispute(b)}
+                        className="h-9 rounded-xl bg-amber-700 px-4 text-white hover:bg-amber-800"
+                      >
+                        Відкрити спір
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setDisputeBookingId(null)}
+                        className="h-9 rounded-xl"
+                      >
+                        Скасувати
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </article>
             );
           })}

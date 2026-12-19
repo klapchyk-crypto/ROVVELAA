@@ -17,10 +17,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
+  activateHostCapability,
   createTicket,
   currentUser,
   logoutAccount,
   markThreadRead,
+  replyUserTicket,
   sendThreadMessage,
   setRole,
   updateProfile,
@@ -241,6 +243,7 @@ export function TravelerProfilePage() {
   const [supportSubject, setSupportSubject] = useState("");
   const [supportMessage, setSupportMessage] = useState("");
   const [supportOpen, setSupportOpen] = useState(false);
+  const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!me) return;
@@ -253,6 +256,13 @@ export function TravelerProfilePage() {
   const isHost = Boolean(
     session.canHost || session.accountRole === "host" || me?.canHost || me?.role === "host",
   );
+
+  const myTickets = useMemo(() => {
+    if (!me) return [];
+    return app.tickets
+      .filter((t) => t.userId === me.id || (me.uid && t.userUid === me.uid))
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  }, [app.tickets, me]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -391,8 +401,18 @@ export function TravelerProfilePage() {
                 <Button
                   type="button"
                   onClick={() => {
-                    if (isHost && !session.isAdmin) setRole("host");
-                    void navigate({ to: "/host" });
+                    if (isHost || session.isAdmin) {
+                      if (isHost && !session.isAdmin) setRole("host");
+                      void navigate({ to: "/host" });
+                      return;
+                    }
+                    try {
+                      activateHostCapability();
+                      toast.success("Кабінет власника підключено до вашого акаунта");
+                      void navigate({ to: "/host" });
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Не вдалося підключити кабінет власника");
+                    }
                   }}
                   className="mt-4 h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
                 >
@@ -428,7 +448,9 @@ export function TravelerProfilePage() {
 
           <div className="rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-semibold text-neutral-950">Підтримка</h2>
+              <h2 className="font-display text-sm font-semibold text-neutral-950">
+                Підтримка {myTickets.length > 0 ? `(${myTickets.length})` : ""}
+              </h2>
               <Button
                 type="button"
                 variant="ghost"
@@ -458,6 +480,97 @@ export function TravelerProfilePage() {
                   Надіслати
                 </Button>
               </form>
+            )}
+
+            {myTickets.length > 0 && (
+              <div className="mt-4 space-y-3 border-t border-neutral-200/70 pt-4">
+                <p className="text-xs font-medium text-neutral-500">Мої звернення</p>
+                {myTickets.slice(0, 5).map((ticket) => {
+                  const statusLabel =
+                    ticket.status === "open"
+                      ? "Відкрито"
+                      : ticket.status === "in_progress"
+                        ? "У роботі"
+                        : "Вирішено";
+                  const replyDraft = ticketReplies[ticket.id] ?? "";
+                  return (
+                    <div
+                      key={ticket.id}
+                      className="space-y-2 rounded-2xl border border-neutral-200/80 bg-neutral-50/70 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-semibold text-neutral-900">
+                          {ticket.subject}
+                        </p>
+                        <span
+                          className={cn(
+                            "shrink-0 text-[11px] font-medium",
+                            ticket.status === "resolved"
+                              ? "text-emerald-700"
+                              : ticket.status === "in_progress"
+                                ? "text-amber-700"
+                                : "text-slate-600",
+                          )}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 text-xs">
+                        {ticket.messages.slice(-3).map((m, idx) => (
+                          <p
+                            key={`${m.at}-${idx}`}
+                            className={cn(
+                              "rounded-xl px-2.5 py-1.5 leading-relaxed",
+                              m.from === "support"
+                                ? "bg-[#0F4C45]/10 text-neutral-900"
+                                : "bg-white text-neutral-700",
+                            )}
+                          >
+                            <span className="font-semibold">
+                              {m.from === "support" ? "Підтримка: " : "Ви: "}
+                            </span>
+                            {m.text}
+                          </p>
+                        ))}
+                      </div>
+                      {ticket.status !== "resolved" && (
+                        <div className="flex gap-1.5 pt-1">
+                          <Input
+                            value={replyDraft}
+                            onChange={(e) =>
+                              setTicketReplies((prev) => ({
+                                ...prev,
+                                [ticket.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Додати відповідь…"
+                            className="h-9 rounded-lg bg-white text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={!replyDraft.trim()}
+                            onClick={() => {
+                              try {
+                                replyUserTicket(ticket.id, replyDraft.trim());
+                                setTicketReplies((prev) => ({ ...prev, [ticket.id]: "" }));
+                                toast.success("Повідомлення додано до звернення");
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error ? err.message : "Не вдалося надіслати відповідь",
+                                );
+                              }
+                            }}
+                            className="h-9 rounded-lg bg-[#0F4C45] px-3 text-xs text-white hover:bg-[#0B3B35]"
+                          >
+                            <Send className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
 
             <div className="mt-4 border-t border-neutral-200/70 pt-4">
