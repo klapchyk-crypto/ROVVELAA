@@ -1240,7 +1240,7 @@ export function createBooking(
   setState((s) => {
     const l = s.listings.find((x) => x.id === listingId);
     const me = currentUser(s);
-    if (!l || !me || s.role !== "traveler" || me.status === "blocked") {
+    if (!l || !me || !s.role || me.status === "blocked") {
       throw new Error("Бронювання недоступне");
     }
     const hostUser = s.users.find((u) => u.id === l.hostId || (l.hostUid && u.uid === l.hostUid));
@@ -2625,20 +2625,37 @@ export const markNoticesRead = (hostId: string) => {
 };
 
 
-export const sendThreadMessage = (threadId: string, text: string) => {
+export const sendThreadMessage = (
+  threadId: string,
+  text: string,
+  sender?: "guest" | "host",
+) => {
   assertCommercialWriteAllowed();
+  const clean = text.trim();
+  if (!clean) return;
   let targetThread: Thread | undefined;
-  setState((s) => ({
-    ...s,
-    threads: s.threads.map((t) => {
-      if (t.id !== threadId) return t;
-      const nextMessages = [...t.messages, { from: "host" as const, text, at: now() }];
-      targetThread = { ...t, unread: false, messages: nextMessages };
-      return targetThread;
-    }),
-  }));
+  let resolvedSender: "guest" | "host" = sender ?? "host";
+  setState((s) => {
+    const me = currentUser(s);
+    return {
+      ...s,
+      threads: s.threads.map((t) => {
+        if (t.id !== threadId) return t;
+        const isGuestParty = Boolean(
+          me && (t.travelerId === me.id || (me.uid && t.travelerUid === me.uid)),
+        );
+        const isHostParty = Boolean(
+          me && (t.hostId === me.id || (me.uid && t.hostUid === me.uid)),
+        );
+        resolvedSender = sender ?? (isHostParty && !isGuestParty ? "host" : isGuestParty ? "guest" : "host");
+        const nextMessages = [...t.messages, { from: resolvedSender, text: clean, at: now() }];
+        targetThread = { ...t, unread: resolvedSender === "guest", messages: nextMessages };
+        return targetThread;
+      }),
+    };
+  });
   if (canWriteSupabase() && targetThread) {
-    void persistThreadMessage(targetThread, "host", text).catch((err) => {
+    void persistThreadMessage(targetThread, resolvedSender, clean).catch((err) => {
       reportAsyncError(err, "Не вдалося надіслати повідомлення");
       void refreshFromSupabase();
     });

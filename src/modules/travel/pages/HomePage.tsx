@@ -685,11 +685,11 @@ export function HomePage() {
           >
             Про нас
           </Link>
-          <div className="glass col-start-3 row-start-1 flex h-11 items-center gap-0.5 justify-self-end rounded-full px-1 md:col-start-4">
+          <div className="glass col-start-3 row-start-1 flex h-11 items-center gap-1 justify-self-end rounded-full px-1 md:col-start-4">
             <span className="hidden items-center gap-0.5 lg:flex">
               <TravelNavLinks />
             </span>
-            <RoleMenu compact className="h-9 border-0 bg-transparent" />
+            <RoleMenu compact className="h-9 border-0 bg-transparent shadow-none" />
           </div>
         </div>
 

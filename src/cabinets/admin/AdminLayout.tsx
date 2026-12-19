@@ -4,7 +4,6 @@ import {
   Bell,
   Building2,
   CalendarCheck,
-  Compass,
   ExternalLink,
   FileCheck2,
   Home,
@@ -214,6 +213,13 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             <UserRound className="size-3.5" /> Мій профіль
           </Link>
           <Link
+            to="/account/bookings"
+            onClick={() => setDrawerOpen(false)}
+            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+          >
+            <CalendarCheck className="size-3.5" /> Мої бронювання
+          </Link>
+          <Link
             to="/host"
             onClick={() => {
               setRole("host");
@@ -224,21 +230,11 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             <Home className="size-3.5" /> Кабінет власника
           </Link>
           <Link
-            to="/account"
-            onClick={() => {
-              setRole("traveler");
-              setDrawerOpen(false);
-            }}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
-          >
-            <Compass className="size-3.5" /> Кабінет мандрівника
-          </Link>
-          <Link
             to="/"
             search={{}}
             className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <ExternalLink className="size-3.5" /> Публічний каталог
+            <ExternalLink className="size-3.5" /> Пошук та карта житла
           </Link>
           <button
             type="button"

@@ -1,12 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEMO_ACCOUNT } from "@/modules/shared/catalog";
 import {
   adminDeleteBooking,
   adminDeleteUser,
   adminUpdateListing,
+  createBooking,
   deleteListing,
   getState,
   moderate,
@@ -233,16 +234,25 @@ describe("ROVVELA CONTROL Admin Panel Management & Profile Navigation", () => {
     }
   });
 
-  it("routes HomePage profile link accurately by role (guest -> /login, traveler -> /account, host -> /host, admin -> /control)", async () => {
+  it("renders unified Airbnb profile menu accurately by role and never shows Кабінет мандрівника", async () => {
+    const openMenu = (el: HTMLElement) => {
+      fireEvent.pointerDown(el, { button: 0, ctrlKey: false });
+      fireEvent.keyDown(el, { key: "Enter" });
+    };
+
     // 1. Guest
     let v = await renderAt("/", signOutGuest);
+    openMenu(await screen.findByTestId("profile-menu-trigger"));
     await waitFor(() => {
-      const link = screen.getByTestId("travel-nav-profile-link");
-      expect(link.getAttribute("href")).toBe("/login");
+      expect(screen.getByText(/Увійти або зареєструватися/i)).toBeTruthy();
+      expect(screen.getByText(/Стати власником \/ Здавати житло/i)).toBeTruthy();
     });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    expect(screen.queryByText(/Кабінет власника/i)).toBeNull();
+    expect(screen.queryByText(/Адмін-панель/i)).toBeNull();
     v.unmount();
 
-    // 2. Traveler (buyallse@gmail.com)
+    // 2. Regular user (buyallse@gmail.com)
     const signInTraveler = () => {
       setAuthSessionForTests({
         uid: DEMO_ACCOUNT.traveler,
@@ -258,10 +268,16 @@ describe("ROVVELA CONTROL Admin Panel Management & Profile Navigation", () => {
       setRole("traveler");
     };
     v = await renderAt("/", signInTraveler);
+    openMenu(await screen.findByTestId("profile-menu-trigger"));
     await waitFor(() => {
-      const link = screen.getByTestId("travel-nav-profile-link");
-      expect(link.getAttribute("href")).toBe("/account");
+      expect(screen.getByText(/Мої бронювання/i)).toBeTruthy();
+      expect(screen.getByText(/Мій профіль/i)).toBeTruthy();
+      expect(screen.getByText(/Стати власником \/ Здавати житло/i)).toBeTruthy();
+      expect(screen.getByText(/Вийти/i)).toBeTruthy();
     });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    expect(screen.queryByText(/Кабінет власника/i)).toBeNull();
+    expect(screen.queryByText(/Адмін-панель/i)).toBeNull();
     v.unmount();
 
     // 3. Host
@@ -280,18 +296,98 @@ describe("ROVVELA CONTROL Admin Panel Management & Profile Navigation", () => {
       setRole("host");
     };
     v = await renderAt("/", signInHost);
+    openMenu(await screen.findByTestId("profile-menu-trigger"));
     await waitFor(() => {
-      const link = screen.getByTestId("travel-nav-profile-link");
-      expect(link.getAttribute("href")).toBe("/host");
+      expect(screen.getByText(/Мої бронювання/i)).toBeTruthy();
+      expect(screen.getByText(/Мій профіль/i)).toBeTruthy();
+      expect(screen.getAllByText(/Кабінет власника/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Вийти/i)).toBeTruthy();
     });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    expect(screen.queryByText(/Стати власником \/ Здавати житло/i)).toBeNull();
+    expect(screen.queryByText(/Адмін-панель/i)).toBeNull();
     v.unmount();
 
     // 4. Admin (klapchyk@gmail.com)
     v = await renderAt("/", signInAsAdmin);
+    openMenu(await screen.findByTestId("profile-menu-trigger"));
     await waitFor(() => {
-      const link = screen.getByTestId("travel-nav-profile-link");
-      expect(link.getAttribute("href")).toBe("/control");
+      expect(screen.getByText(/Мої бронювання/i)).toBeTruthy();
+      expect(screen.getByText(/Мій профіль/i)).toBeTruthy();
+      expect(screen.getAllByText(/Кабінет власника/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Адмін-панель/i)).toBeTruthy();
+      expect(screen.getByText(/Вийти/i)).toBeTruthy();
     });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    v.unmount();
+  });
+
+  it("preserves host role when browsing /account/* and lets hosts book stays directly on the same account", async () => {
+    const signInHost = () => {
+      setAuthSessionForTests({
+        uid: DEMO_ACCOUNT.host,
+        email: "host1@rovvela.test",
+        displayName: "Власник",
+        emailVerified: true,
+        isAdmin: false,
+        accountRole: "host",
+        canHost: true,
+        authReady: true,
+        syncing: false,
+      });
+      setRole("host");
+    };
+
+    // Host opens /account/bookings -> renders cleanly, role remains "host"
+    let v = await renderAt("/account/bookings", signInHost);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Мої бронювання/i).length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    expect(screen.getByTestId("traveler-mobile-bottom-nav")).toBeTruthy();
+    expect(getState().role).toBe("host");
+    v.unmount();
+
+    // Host opens /account/profile -> renders cleanly, role remains "host"
+    v = await renderAt("/account/profile", signInHost);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Мій профіль/i).length).toBeGreaterThan(0);
+    });
+    expect(getState().role).toBe("host");
+    v.unmount();
+
+    // Host books a stay directly without switching roles
+    signInHost();
+    const bookingId = createBooking("l-2", "2027-07-10", "2027-07-12", 2, {
+      paymentMethod: "cash",
+    });
+    expect(bookingId).toBeTruthy();
+    expect(getState().bookings.some((b) => b.id === bookingId)).toBe(true);
+    expect(getState().role).toBe("host");
+  });
+
+  it("allows a regular user to become a host via /host on the same account without 404", async () => {
+    const signInTraveler = () => {
+      setAuthSessionForTests({
+        uid: DEMO_ACCOUNT.traveler,
+        email: "buyallse@gmail.com",
+        displayName: "Мандрівник",
+        emailVerified: true,
+        isAdmin: false,
+        accountRole: "traveler",
+        canHost: false,
+        authReady: true,
+        syncing: false,
+      });
+      setRole("traveler");
+    };
+
+    const v = await renderAt("/host", signInTraveler);
+    await waitFor(() => {
+      expect(screen.getByText(/Стати власником на ROVVELA/i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/Кабінет мандрівника/i)).toBeNull();
+    expect(screen.queryByText(/Сторінку не знайдено/i)).toBeNull();
     v.unmount();
   });
 });

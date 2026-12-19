@@ -54,10 +54,17 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
 
   useEffect(() => {
     if (!canAutoEnterWorkspace) return;
+    // Never overwrite a host or admin's primary role when they open standard user pages (/account/*)
+    if (requiredRole === "traveler") {
+      if (!app.role) {
+        setRole(session.isAdmin ? "admin" : session.accountRole === "host" ? "host" : "traveler");
+      }
+      return;
+    }
     if (app.role !== requiredRole) {
       setRole(requiredRole);
     }
-  }, [canAutoEnterWorkspace, app.role, requiredRole]);
+  }, [canAutoEnterWorkspace, app.role, requiredRole, session.isAdmin, session.accountRole]);
 
   useEffect(() => {
     if (requiredRole !== "admin") {
@@ -113,7 +120,7 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
         ? "Панель ROVVELA CONTROL"
         : requiredRole === "host"
           ? "Кабінет власника (HOST)"
-          : "Особистий кабінет мандрівника";
+          : "Увійдіть у свій акаунт ROVVELA";
     return (
       <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
         <div className="glass-sheet w-full max-w-md rounded-3xl p-8">
@@ -182,8 +189,8 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
               Панель ROVVELA CONTROL доступна лише підтвердженим адміністраторам платформи.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
-              <Button variant="outline" className="bg-white/60" onClick={() => void navigate({ to: "/account" })}>
-                До кабінету мандрівника
+              <Button variant="outline" className="bg-white/60" onClick={() => void navigate({ to: "/account/profile" })}>
+                Мій профіль
               </Button>
               <Button variant="ghost" onClick={() => void navigate({ to: "/", search: {} })}>
                 На головну
@@ -209,12 +216,12 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
               ROVVELA HOST
             </p>
             <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-neutral-950">
-              Кабінет власника (HOST)
+              Стати власником на ROVVELA
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-neutral-600">
-              Публікуйте житло по всій Україні, керуйте календарем доступності, приймайте прямі
-              оплати від гостей та відстежуйте комісію ROVVELA {app.settings.commissionPct}% за
-              фактично завершені проживання.
+              Підключіть розділ власника до вашого поточного акаунта без створення нового профілю:
+              публікуйте житло по всій Україні, керуйте календарем, приймайте прямі оплати та
+              відстежуйте комісію ROVVELA {app.settings.commissionPct}% за фактично завершені проживання.
             </p>
             <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-white/60 p-4 text-xs leading-relaxed text-neutral-700">
               <input
@@ -245,18 +252,18 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
                     if (!canBeHost) activateHostCapability();
                     acceptHostLegalAgreement(hostAgreementVersion);
                     setRole("host");
-                    toast.success("Кабінет власника активовано");
+                    toast.success("Кабінет власника підключено до вашого акаунта");
                   } catch (err) {
                     toast.error(
-                      err instanceof Error ? err.message : "Не вдалося активувати кабінет",
+                      err instanceof Error ? err.message : "Не вдалося підключити кабінет власника",
                     );
                   }
                 }}
               >
-                <CheckCircle2 className="size-4" /> Активувати кабінет власника
+                <CheckCircle2 className="size-4" /> Стати власником
               </Button>
-              <Button variant="outline" onClick={() => void navigate({ to: "/account" })}>
-                Повернутися до кабінету мандрівника
+              <Button variant="outline" onClick={() => void navigate({ to: "/", search: {} })}>
+                Повернутися на головну
               </Button>
             </div>
           </div>

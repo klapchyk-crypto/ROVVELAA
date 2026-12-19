@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Bell, CalendarCheck, Heart, Map as MapIcon, User } from "lucide-react";
+import { Bell, CalendarCheck, Heart, Home, KeyRound, Map as MapIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -11,15 +11,8 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import type { Role } from "@/modules/shared/types";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
-
-const BASE_LINKS = [
-  { to: "/", label: "Карта", icon: MapIcon },
-  { to: "/account/favorites", label: "Обране", icon: Heart },
-  { to: "/account/bookings", label: "Бронювання", icon: CalendarCheck },
-] as const;
 
 function emailBadge(status: string) {
   if (status === "sent") return "Надіслано на email";
@@ -27,49 +20,69 @@ function emailBadge(status: string) {
 }
 
 export function TravelNavLinks() {
+  const app = useApp();
   const session = useAuthSession();
+  const me = currentUser(app);
+  const isSignedIn = Boolean(session.uid && session.emailVerified);
+  const isHost = Boolean(
+    session.canHost || session.accountRole === "host" || me?.canHost || me?.role === "host",
+  );
 
-  const profileTarget: {
-    to: "/login" | "/control" | "/host" | "/account";
-    label: string;
-    role: Role | null;
-  } = !session.uid
-    ? { to: "/login", label: "Увійти", role: null }
-    : !session.emailVerified
-      ? { to: "/login", label: "Профіль", role: null }
-      : session.isAdmin
-        ? { to: "/control", label: "Кабінет", role: "admin" }
-        : session.accountRole === "host"
-          ? { to: "/host", label: "Кабінет", role: "host" }
-          : { to: "/account", label: "Профіль", role: "traveler" };
+  const linkClass =
+    "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:font-medium data-[status=active]:text-foreground sm:px-3";
 
   return (
     <>
-      {BASE_LINKS.map(({ to, label, icon: Icon }) => (
-        <Link
-          key={to}
-          to={to}
-          {...(to === "/" ? { search: {} } : {})}
-          activeOptions={{ exact: true }}
-          className="flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:font-medium data-[status=active]:text-foreground sm:px-3"
-        >
-          <Icon className="size-4" />
-          <span className="hidden md:inline">{label}</span>
-          <span className="sr-only md:hidden">{label}</span>
-        </Link>
-      ))}
-      <Link
-        to={profileTarget.to}
-        data-testid="travel-nav-profile-link"
-        onClick={() => {
-          if (profileTarget.role) setRole(profileTarget.role);
-        }}
-        className="flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[status=active]:bg-accent data-[status=active]:font-medium data-[status=active]:text-foreground sm:px-3"
-      >
-        <User className="size-4" />
-        <span className="hidden md:inline">{profileTarget.label}</span>
-        <span className="sr-only md:hidden">{profileTarget.label}</span>
+      <Link to="/" search={{}} activeOptions={{ exact: true }} className={linkClass}>
+        <MapIcon className="size-4" />
+        <span className="hidden md:inline">Карта</span>
+        <span className="sr-only md:hidden">Карта</span>
       </Link>
+
+      {isSignedIn && (
+        <>
+          <Link to="/account/favorites" className={linkClass}>
+            <Heart className="size-4" />
+            <span className="hidden md:inline">Обране</span>
+            <span className="sr-only md:hidden">Обране</span>
+          </Link>
+          <Link to="/account/bookings" className={linkClass}>
+            <CalendarCheck className="size-4" />
+            <span className="hidden md:inline">Бронювання</span>
+            <span className="sr-only md:hidden">Бронювання</span>
+          </Link>
+        </>
+      )}
+
+      {isSignedIn && (isHost || session.isAdmin) ? (
+        <Link
+          to="/host"
+          onClick={() => {
+            if (!session.isAdmin) setRole("host");
+          }}
+          className={linkClass}
+          data-testid="travel-nav-host-link"
+        >
+          <KeyRound className="size-4" />
+          <span className="hidden xl:inline">Кабінет власника</span>
+          <span className="hidden md:inline xl:hidden">Власник</span>
+        </Link>
+      ) : isSignedIn ? (
+        <Link to="/host" className={linkClass} data-testid="travel-nav-become-host-link">
+          <Home className="size-4" />
+          <span className="hidden md:inline">Здавати житло</span>
+        </Link>
+      ) : (
+        <Link
+          to="/login"
+          search={{ mode: "register", role: "host" } as never}
+          className={linkClass}
+          data-testid="travel-nav-become-host-link"
+        >
+          <Home className="size-4" />
+          <span className="hidden md:inline">Здавати житло</span>
+        </Link>
+      )}
     </>
   );
 }

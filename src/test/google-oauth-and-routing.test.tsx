@@ -342,8 +342,8 @@ describe("Google OAuth Callback, Role Routing, 404 Rescue, and Homepage Catalog 
     render(<RouterProvider router={router} />);
 
     expect(screen.queryByText("ROVVELA CONTROL")).toBeNull();
-    const travelerBtn = await screen.findByRole("button", { name: /Мандрівник/i });
-    fireEvent.click(travelerBtn);
+    const accountBtn = await screen.findByRole("button", { name: /Мої бронювання та профіль/i });
+    fireEvent.click(accountBtn);
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/account");

@@ -32,6 +32,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface NavItem {
   to: string;
@@ -206,14 +207,18 @@ export function HostLayout({ children }: { children?: ReactNode }) {
         </div>
         <div className="grid gap-1 text-xs">
           <Link
-            to="/account"
-            onClick={() => {
-              setRole("traveler");
-              setDrawerOpen(false);
-            }}
+            to="/account/bookings"
+            onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <Compass className="size-3.5" /> Кабінет мандрівника
+            <CalendarCheck className="size-3.5" /> Мої бронювання
+          </Link>
+          <Link
+            to="/account/profile"
+            onClick={() => setDrawerOpen(false)}
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+          >
+            <UserRound className="size-3.5" /> Мій профіль
           </Link>
           {session.isAdmin && (
             <Link
@@ -224,15 +229,16 @@ export function HostLayout({ children }: { children?: ReactNode }) {
               }}
               className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
             >
-              <Shield className="size-3.5" /> ROVVELA CONTROL
+              <Shield className="size-3.5" /> Адмін-панель
             </Link>
           )}
           <Link
             to="/"
             search={{}}
+            onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <ExternalLink className="size-3.5" /> Карта житла
+            <ExternalLink className="size-3.5" /> Пошук та карта житла
           </Link>
           <button
             type="button"
@@ -339,6 +345,13 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                   </span>
                 )}
               </Link>
+              <Link
+                to="/"
+                search={{}}
+                className="glass-soft hidden min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-white/85 md:inline-flex"
+              >
+                <Compass className="size-3.5 text-[#0F4C45]" /> Карта житла
+              </Link>
               <Button
                 type="button"
                 size="sm"
@@ -347,6 +360,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
               >
                 <Plus className="size-4" /> Додати об&apos;єкт
               </Button>
+              <RoleMenu compact />
             </div>
           </header>
 

@@ -61,7 +61,7 @@ export function TravelerMessagesPage() {
     e.preventDefault();
     if (!active || !draft.trim()) return;
     try {
-      sendThreadMessage(active.id, draft.trim());
+      sendThreadMessage(active.id, draft.trim(), "guest");
       setDraft("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося надіслати");
@@ -234,11 +234,15 @@ export function TravelerProfilePage() {
     }
   };
 
+  const isHost = Boolean(
+    session.canHost || session.accountRole === "host" || me?.canHost || me?.role === "host",
+  );
+
   return (
     <div className="space-y-6">
       <CabinetHeader
-        title="Профіль мандрівника"
-        subtitle="Ваші контактні дані бачить власник житла після підтвердження бронювання."
+        title="Мій профіль"
+        subtitle="Ваші особисті та контактні дані для бронювань і спілкування на платформі ROVVELA."
       />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
@@ -303,22 +307,55 @@ export function TravelerProfilePage() {
         </Panel>
 
         <div className="space-y-5">
-          <Panel title="Здаєте житло?">
-            <p className="text-sm leading-relaxed text-neutral-600">
-              Активуйте кабінет власника ROVVELA HOST, щоб публікувати об&apos;єкти та приймати
-              бронювання напряму від гостей.
-            </p>
-            <Button
-              variant="outline"
-              className="mt-4 w-full"
-              onClick={() => {
-                setRole("host");
-                void navigate({ to: "/host" });
-              }}
-            >
-              <KeyRound className="size-4" /> Перейти до кабінету власника
-            </Button>
-          </Panel>
+          {isHost || session.isAdmin ? (
+            <Panel title="Кабінет власника">
+              <p className="text-sm leading-relaxed text-neutral-600">
+                Керуйте вашими об&apos;єктами, календарем доступності, бронюваннями гостей та
+                фінансами в одному розділі.
+              </p>
+              <Button
+                className="mt-4 w-full bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                onClick={() => {
+                  setRole("host");
+                  void navigate({ to: "/host" });
+                }}
+              >
+                <KeyRound className="size-4" /> Кабінет власника
+              </Button>
+            </Panel>
+          ) : (
+            <Panel title="Здаєте житло?">
+              <p className="text-sm leading-relaxed text-neutral-600">
+                Підключіть кабінет власника до вашого поточного акаунта без створення нового
+                профілю — публікуйте житло та приймайте бронювання напряму.
+              </p>
+              <Button
+                variant="outline"
+                className="mt-4 w-full"
+                onClick={() => void navigate({ to: "/host" })}
+              >
+                <KeyRound className="size-4" /> Стати власником / Здавати житло
+              </Button>
+            </Panel>
+          )}
+
+          {session.isAdmin && (
+            <Panel title="Адміністрування">
+              <p className="text-sm leading-relaxed text-neutral-600">
+                Перейдіть до панелі ROVVELA CONTROL для керування платформою.
+              </p>
+              <Button
+                variant="outline"
+                className="mt-4 w-full"
+                onClick={() => {
+                  setRole("admin");
+                  void navigate({ to: "/control" });
+                }}
+              >
+                <Shield className="size-4" /> Відкрити ROVVELA CONTROL
+              </Button>
+            </Panel>
+          )}
 
           <Panel title="Безпека та підтримка">
             <div className="space-y-2.5 text-sm">

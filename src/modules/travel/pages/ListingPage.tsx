@@ -43,7 +43,6 @@ import {
   loginWithGoogle,
   reportListing,
   sendTravelerMessage,
-  setRole,
   useApp,
   useAuthSession,
   useBookingLocks,
@@ -258,11 +257,6 @@ function BookingCard({
       void navigate({ to: "/login" });
       return;
     }
-    if (app.role !== "traveler") {
-      setRole("traveler");
-      toast.info("Робочий режим перемкнуто на мандрівника");
-      return;
-    }
     setBusy(true);
     try {
       const id = createBooking(listing.id, from, to, guests, {
@@ -423,7 +417,7 @@ function BookingCard({
           hostRestricted ||
           busy ||
           !visible ||
-          (session.uid !== null && session.emailVerified && app.role === "traveler" && !ready)
+          (session.uid !== null && session.emailVerified && !ready)
         }
         onClick={book}
       >
@@ -435,11 +429,9 @@ function BookingCard({
               ? "Увійти для бронювання"
               : !session.emailVerified
                 ? "Підтвердіть email для бронювання"
-                : app.role === "traveler"
-                  ? effectiveIsTest
-                    ? "Забронювати (TEST)"
-                    : "Забронювати"
-                  : "Перемкнутися на мандрівника"}
+                : effectiveIsTest
+                  ? "Забронювати (TEST)"
+                  : "Забронювати"}
       </Button>
       {!session.uid && !demoBlockedForVisitor && (
         <p className="mt-2 text-center text-xs text-muted-foreground">

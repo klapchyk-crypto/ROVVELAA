@@ -351,8 +351,8 @@ export function LoginPage() {
                   Для власників житла
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-neutral-600">
-                  Професійний мобільний кабінет, гнучкий календар дат і чесна комісія 10% лише після
-                  підтвердженого проживання.
+                  Професійний мобільний кабінет, гнучкий календар дат і чесна комісія{" "}
+                  {app.settings.commissionPct}% лише після підтвердженого проживання.
                 </p>
               </div>
             </div>
@@ -419,18 +419,26 @@ export function LoginPage() {
                     ) : null}
                     <Button
                       type="button"
-                      variant={session.accountRole === "traveler" ? "default" : "outline"}
+                      variant={
+                        session.accountRole !== "host" && !session.isAdmin ? "default" : "outline"
+                      }
                       className={cn(
                         "h-12 w-full rounded-xl",
-                        session.accountRole === "traveler" &&
+                        session.accountRole !== "host" &&
+                          !session.isAdmin &&
                           "bg-[#0F4C45] text-white hover:bg-[#0B3B35]",
                       )}
-                      onClick={() => {
-                        setRole("traveler");
-                        void navigate({ to: "/account" });
-                      }}
+                      onClick={() => void navigate({ to: "/account" })}
                     >
-                      <Compass className="size-4" /> Кабінет мандрівника
+                      <UserRound className="size-4" /> Мої бронювання та профіль
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-11 w-full rounded-xl bg-white/70"
+                      onClick={() => void navigate({ to: "/", search: {} })}
+                    >
+                      <Compass className="size-4" /> Пошук та карта житла
                     </Button>
                     <Button
                       type="button"
@@ -817,7 +825,8 @@ export function LoginPage() {
                                 >
                                   Умови співпраці власника з ROVVELA (v{hostAgreementVersion})
                                 </Link>{" "}
-                                щодо комісії 10% після підтвердженого проживання.
+                                щодо комісії {app.settings.commissionPct}% після підтвердженого
+                                проживання.
                               </span>
                             </label>
                           )}
