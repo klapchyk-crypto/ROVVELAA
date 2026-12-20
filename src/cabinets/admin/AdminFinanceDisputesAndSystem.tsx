@@ -1,5 +1,7 @@
 import {
+  Building,
   CheckCircle2,
+  Clock,
   Download,
   Edit3,
   FileText,
@@ -13,6 +15,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -21,6 +24,7 @@ import { CommissionStatusLabel } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { CATEGORIES } from "@/modules/shared/catalog";
 import { money, toISODate } from "@/modules/shared/format";
@@ -32,7 +36,11 @@ import {
 import { isListingDeleted } from "@/modules/shared/rules";
 import {
   adjustCommissionEntry,
+  approveCommissionSettlementClaim,
+  getCommissionSettlementClaims,
+  isSettlementClaimTicket,
   recordCommissionPayment,
+  rejectCommissionSettlementClaim,
   replyTicket,
   runStayAndCommissionAutomation,
   setHostBookingRestriction,
@@ -44,7 +52,7 @@ import {
   updateSettings,
   useApp,
 } from "@/modules/shared/store";
-import type { CategoryId, LegalDocSlug } from "@/modules/shared/types";
+import type { CategoryId, CommissionPaymentMethod, LegalDocSlug } from "@/modules/shared/types";
 
 type SystemTab = "commissions" | "history" | "settings" | "legal" | "audit";
 type EntryFilter = "all" | "open" | "overdue" | "paid" | "waived";
@@ -70,6 +78,7 @@ const SCOPE_LABELS: Record<string, string> = {
 
 function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const app = useApp();
+  const { t } = useI18n();
   const [tab, setTab] = useState<SystemTab>(initialTab);
 
   // Global commission & settlement terms
@@ -110,7 +119,11 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [adjAmount, setAdjAmount] = useState("");
   const [adjReason, setAdjReason] = useState("");
 
-  // Platform operator settings
+  // Host payment claim rejection inline state
+  const [rejectingClaimId, setRejectingClaimId] = useState<string | null>(null);
+  const [rejectClaimReason, setRejectClaimReason] = useState("");
+
+  // Platform operator & settlement banking requisites
   const [opName, setOpName] = useState(app.settings.operatorLegalName ?? "");
   const [opStatus, setOpStatus] = useState(app.settings.operatorStatus ?? "");
   const [opEmail, setOpEmail] = useState(
@@ -118,6 +131,20 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   );
   const [opEdrpou, setOpEdrpou] = useState(app.settings.operatorEdrpou ?? "");
   const [opAddress, setOpAddress] = useState(app.settings.operatorAddress ?? "");
+  const [opIban, setOpIban] = useState(app.settings.operatorIban ?? "");
+  const [opBankName, setOpBankName] = useState(app.settings.operatorBankName ?? "");
+  const [opMfo, setOpMfo] = useState(app.settings.operatorMfo ?? "");
+  const [opPurposeTpl, setOpPurposeTpl] = useState(
+    app.settings.operatorPaymentPurposeTemplate ??
+      "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+  );
+  const [opPaymentUrl, setOpPaymentUrl] = useState(app.settings.operatorCommissionPaymentUrl ?? "");
+  const [channelBank, setChannelBank] = useState(
+    app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true,
+  );
+  const [channelHosted, setChannelHosted] = useState(
+    app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false,
+  );
   const [premoderation, setPremoderation] = useState(app.settings.premoderation);
   const [minPhotos, setMinPhotos] = useState(String(app.settings.minPhotos ?? 3));
 
@@ -148,6 +175,16 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     setOpEmail(app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "");
     setOpEdrpou(app.settings.operatorEdrpou ?? "");
     setOpAddress(app.settings.operatorAddress ?? "");
+    setOpIban(app.settings.operatorIban ?? "");
+    setOpBankName(app.settings.operatorBankName ?? "");
+    setOpMfo(app.settings.operatorMfo ?? "");
+    setOpPurposeTpl(
+      app.settings.operatorPaymentPurposeTemplate ??
+        "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+    );
+    setOpPaymentUrl(app.settings.operatorCommissionPaymentUrl ?? "");
+    setChannelBank(app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true);
+    setChannelHosted(app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false);
     setPremoderation(app.settings.premoderation);
     setMinPhotos(String(app.settings.minPhotos ?? 3));
     const nextCats: Partial<Record<CategoryId, string>> = {};
@@ -187,6 +224,16 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         (b.changedAt ?? "").localeCompare(a.changedAt ?? ""),
       ),
     [app.commissionRateHistory],
+  );
+
+  const settlementClaims = useMemo(() => getCommissionSettlementClaims(app), [app]);
+  const pendingClaims = useMemo(
+    () => settlementClaims.filter((cl) => cl.status === "pending_review"),
+    [settlementClaims],
+  );
+  const supportTickets = useMemo(
+    () => app.tickets.filter((tk) => !isSettlementClaimTicket(tk)),
+    [app.tickets],
   );
 
   const metrics = useMemo(
@@ -440,6 +487,79 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     toast.success("Реєстр комісій CSV завантажено");
   };
 
+  const handleApproveClaim = (claimId: string) => {
+    try {
+      approveCommissionSettlementClaim(claimId);
+      toast.success("Надходження комісії підтверджено та зафіксовано в історії");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити заявку");
+    }
+  };
+
+  const handleRejectClaim = (claimId: string) => {
+    const clean = rejectClaimReason.trim();
+    if (clean.length < 3) {
+      toast.error("Вкажіть причину відхилення (мін. 3 символи)");
+      return;
+    }
+    try {
+      rejectCommissionSettlementClaim(claimId, clean);
+      setRejectingClaimId(null);
+      setRejectClaimReason("");
+      toast.success("Заявку відхилено, власнику надіслано сповіщення");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося відхилити заявку");
+    }
+  };
+
+  const handleSaveSettlementRequisites = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanIban = opIban.replace(/\s+/g, "").toUpperCase();
+    if (cleanIban && !/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(cleanIban)) {
+      toast.error("Вкажіть коректний формат IBAN (наприклад, UA213223130000026007233566001)");
+      return;
+    }
+    const cleanUrl = opPaymentUrl.trim();
+    if (cleanUrl) {
+      try {
+        const parsed = new URL(cleanUrl);
+        if (parsed.protocol !== "https:") {
+          toast.error("Посилання на оплату повинно використовувати захищений протокол https://");
+          return;
+        }
+      } catch {
+        toast.error("Вкажіть коректне https:// посилання платіжного провайдера");
+        return;
+      }
+    }
+    const channels: CommissionPaymentMethod[] = [];
+    if (channelBank) channels.push("bank_transfer");
+    if (channelHosted && cleanUrl) channels.push("hosted_link");
+    if (channels.length === 0) channels.push("bank_transfer");
+
+    try {
+      updateSettings(
+        {
+          operatorLegalName: opName.trim(),
+          operatorEdrpou: opEdrpou.trim(),
+          operatorContactEmail: opEmail.trim(),
+          operatorIban: cleanIban,
+          operatorBankName: opBankName.trim(),
+          operatorMfo: opMfo.trim(),
+          operatorPaymentPurposeTemplate:
+            opPurposeTpl.trim() || "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+          operatorPaymentChannels: channels,
+          operatorCommissionPaymentUrl: cleanUrl,
+          hostCommissionOnlinePayEnabled: Boolean(channelHosted && cleanUrl),
+        },
+        "Оновлено банківські реквізити та способи отримання комісії ROVVELAA",
+      );
+      toast.success("Реквізити для отримання комісії збережено в базі");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти реквізити");
+    }
+  };
+
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     const pct = Number(pctInput);
@@ -594,6 +714,248 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </p>
             </div>
           </div>
+
+          {/* Pending Host Payment Confirmations Review Queue */}
+          <section
+            data-testid="admin-pending-claims"
+            className="space-y-4 rounded-3xl border border-emerald-200/80 bg-emerald-50/50 p-6 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
+                  <Clock className="size-4 text-[#0F4C45]" />
+                  {t("settlements.admin.claimsTitle", { count: pendingClaims.length })}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {t("settlements.admin.claimsSubtitle")}
+                </p>
+              </div>
+            </div>
+
+            {pendingClaims.length === 0 ? (
+              <p className="rounded-2xl border border-emerald-200/60 bg-white/80 px-4 py-3 text-sm text-slate-500">
+                {t("settlements.admin.noPendingClaims")}
+              </p>
+            ) : (
+              <div className="divide-y divide-emerald-200/70 overflow-hidden rounded-2xl border border-emerald-200/80 bg-white">
+                {pendingClaims.map((cl) => (
+                  <div key={cl.id} className="space-y-3 p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-semibold text-slate-950">
+                          {cl.hostName} ·{" "}
+                          <span className="font-mono text-xs text-slate-600">{cl.bookingId}</span>
+                        </p>
+                        <p className="text-sm text-slate-700 tabular-nums">
+                          Сума:{" "}
+                          <strong className="text-[#0F4C45]">{money(cl.amount)}</strong> ·
+                          Референс:{" "}
+                          <span className="font-mono font-semibold text-slate-950">
+                            {cl.reference}
+                          </span>{" "}
+                          · Дата: {cl.paymentDate}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Спосіб:{" "}
+                          {cl.method === "hosted_link"
+                            ? t("settlements.host.payMethodOnline")
+                            : t("settlements.host.payMethodBank")}
+                          {cl.note ? ` · ${cl.note}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          data-testid={`approve-claim-${cl.id}`}
+                          onClick={() => handleApproveClaim(cl.id)}
+                          className="h-9 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                        >
+                          <CheckCircle2 className="size-3.5" /> {t("settlements.admin.approve")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid={`reject-claim-${cl.id}`}
+                          onClick={() => {
+                            if (rejectingClaimId === cl.id) {
+                              setRejectingClaimId(null);
+                            } else {
+                              setRejectingClaimId(cl.id);
+                              setRejectClaimReason("");
+                            }
+                          }}
+                          className="h-9 rounded-xl border-red-200 bg-white text-red-700 hover:bg-red-50"
+                        >
+                          <XCircle className="size-3.5" /> {t("settlements.admin.reject")}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {rejectingClaimId === cl.id && (
+                      <div className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50/70 p-3 sm:flex-row">
+                        <Input
+                          value={rejectClaimReason}
+                          onChange={(e) => setRejectClaimReason(e.target.value)}
+                          placeholder={t("settlements.admin.rejectReason")}
+                          data-testid="reject-claim-reason-input"
+                          className="h-9 flex-1 rounded-lg bg-white text-sm"
+                        />
+                        <div className="flex gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid="confirm-reject-claim-btn"
+                            onClick={() => handleRejectClaim(cl.id)}
+                            className="h-9 rounded-lg bg-red-700 text-white hover:bg-red-800"
+                          >
+                            {t("settlements.admin.confirmReject")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setRejectingClaimId(null)}
+                            className="h-9 rounded-lg"
+                          >
+                            {t("common.cancel")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Platform Bank Requisites & Receiving Channels Management */}
+          <form
+            onSubmit={handleSaveSettlementRequisites}
+            data-testid="admin-settlement-requisites"
+            className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
+          >
+            <div>
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
+                <Building className="size-4 text-[#0F4C45]" />
+                {t("settlements.admin.requisitesTitle")}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {t("settlements.admin.requisitesSubtitle")}
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="space-y-1 text-xs sm:col-span-2">
+                <span className="font-medium text-slate-700">{t("settlements.host.iban")}</span>
+                <Input
+                  value={opIban}
+                  onChange={(e) => setOpIban(e.target.value)}
+                  placeholder="UA213223130000026007233566001"
+                  data-testid="admin-iban-input"
+                  className="h-10 rounded-xl bg-white font-mono"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">{t("settlements.host.bankName")}</span>
+                <Input
+                  value={opBankName}
+                  onChange={(e) => setOpBankName(e.target.value)}
+                  placeholder="АТ КБ «ПриватБанк»"
+                  data-testid="admin-bank-input"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">{t("settlements.host.recipient")}</span>
+                <Input
+                  value={opName}
+                  onChange={(e) => setOpName(e.target.value)}
+                  placeholder="ФОП / ТОВ РОВВЕЛАА"
+                  data-testid="admin-legal-name-input"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">{t("settlements.host.edrpou")}</span>
+                <Input
+                  value={opEdrpou}
+                  onChange={(e) => setOpEdrpou(e.target.value)}
+                  placeholder="12345678"
+                  className="h-10 rounded-xl bg-white font-mono"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">{t("settlements.host.mfo")}</span>
+                <Input
+                  value={opMfo}
+                  onChange={(e) => setOpMfo(e.target.value)}
+                  placeholder="305299"
+                  className="h-10 rounded-xl bg-white font-mono"
+                />
+              </label>
+              <label className="space-y-1 text-xs sm:col-span-2 lg:col-span-3">
+                <span className="font-medium text-slate-700">
+                  {t("settlements.admin.purposeTemplate")}
+                </span>
+                <Input
+                  value={opPurposeTpl}
+                  onChange={(e) => setOpPurposeTpl(e.target.value)}
+                  placeholder="Оплата комісії ROVVELAA за бронюванням {bookingId}"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelBank}
+                  onChange={(e) => setChannelBank(e.target.checked)}
+                  className="size-4 accent-[#0F4C45]"
+                />
+                <span>{t("settlements.admin.channelBank")}</span>
+              </label>
+              <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelHosted}
+                  onChange={(e) => setChannelHosted(e.target.checked)}
+                  className="size-4 accent-[#0F4C45]"
+                />
+                <span>{t("settlements.admin.channelHosted")}</span>
+              </label>
+            </div>
+
+            {channelHosted && (
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-slate-700">
+                  {t("settlements.admin.paymentUrl")}
+                </span>
+                <Input
+                  type="url"
+                  value={opPaymentUrl}
+                  onChange={(e) => setOpPaymentUrl(e.target.value)}
+                  placeholder="https://pay.liqpay.ua/..."
+                  data-testid="admin-payment-url-input"
+                  className="h-10 rounded-xl bg-white font-mono"
+                />
+              </label>
+            )}
+
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                data-testid="admin-save-requisites-btn"
+                className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
+              >
+                {t("settlements.admin.saveRequisites")}
+              </Button>
+            </div>
+          </form>
 
           {/* Global Rate & Settlement Terms */}
           <form
@@ -1459,15 +1821,15 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
             <div className="flex items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
                 <MessageSquare className="size-4 text-[#0F4C45]" /> Звернення підтримки (
-                {app.tickets.length})
+                {supportTickets.length})
               </h2>
             </div>
 
-            {app.tickets.length === 0 ? (
+            {supportTickets.length === 0 ? (
               <p className="py-6 text-sm text-slate-500">Відкритих звернень поки немає.</p>
             ) : (
               <div className="divide-y divide-slate-200/70">
-                {app.tickets.map((t) => {
+                {supportTickets.map((t) => {
                   const author = app.users.find(
                     (u) => u.id === t.userId || (t.userUid && u.uid === t.userUid),
                   );

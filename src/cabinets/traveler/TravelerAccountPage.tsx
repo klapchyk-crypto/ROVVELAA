@@ -15,11 +15,13 @@ import { NotificationsView } from "@/cabinets/shared/NotificationsView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   activateHostCapability,
   createTicket,
   currentUser,
+  isSettlementClaimTicket,
   logoutAccount,
   markThreadRead,
   replyUserTicket,
@@ -29,6 +31,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { PWAInstallButton, PushNotificationsCard } from "@/modules/shared/ui/pwa-controls";
 import { TravelerBookingsPage } from "./TravelerBookingsPage";
 
 function TravelerInboxView({ initialTab = "chats" }: { initialTab?: "chats" | "notifications" }) {
@@ -260,7 +263,11 @@ export function TravelerProfilePage() {
   const myTickets = useMemo(() => {
     if (!me) return [];
     return app.tickets
-      .filter((t) => t.userId === me.id || (me.uid && t.userUid === me.uid))
+      .filter(
+        (t) =>
+          !isSettlementClaimTicket(t) &&
+          (t.userId === me.id || (me.uid && t.userUid === me.uid)),
+      )
       .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }, [app.tickets, me]);
 
@@ -301,16 +308,20 @@ export function TravelerProfilePage() {
     }
   };
 
+  const { t } = useI18n();
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
-          Мій профіль
-        </h1>
-        <p className="mt-1 text-sm text-neutral-600">
-          Єдиний акаунт ROVVELA для подорожей, бронювань і здачі житла.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
+            {t("traveler.profile.title")}
+          </h1>
+          <p className="mt-1 text-sm text-neutral-600">{t("traveler.profile.subtitle")}</p>
+        </div>
+        <PWAInstallButton />
       </div>
+
+      <PushNotificationsCard />
 
       <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
         {/* Personal Info Form */}

@@ -45,3 +45,11 @@ createRoot(container).render(
     <RouterProvider router={router} />
   </StrictMode>,
 );
+
+if (typeof document !== "undefined") {
+  const splash = document.getElementById("rovvela-splash");
+  if (splash) {
+    splash.classList.add("is-hidden");
+    window.setTimeout(() => splash.remove(), 280);
+  }
+}

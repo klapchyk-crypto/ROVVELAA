@@ -13,12 +13,13 @@ function normalizeBasePath(raw: string | undefined): string {
 }
 
 function resolvePagesBasePath(): string {
+  if (process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true") {
+    const vercelExplicit = process.env["VITE_VERCEL_BASE_PATH"]?.trim();
+    return vercelExplicit ? normalizeBasePath(vercelExplicit) : "/";
+  }
   const explicit = process.env["VITE_BASE_PATH"]?.trim();
   if (explicit) {
     return normalizeBasePath(explicit);
-  }
-  if (process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true") {
-    return "/";
   }
   const ghRepo = process.env["GITHUB_REPOSITORY"]?.trim();
   if (ghRepo && ghRepo.includes("/")) {

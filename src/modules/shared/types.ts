@@ -336,6 +336,30 @@ export interface CommissionPayment {
   createdAt: string;
 }
 
+export type CommissionClaimStatus = "pending_review" | "approved" | "rejected";
+export type CommissionPaymentMethod = "bank_transfer" | "hosted_link";
+
+export interface CommissionSettlementClaim {
+  id: string;
+  ticketId: string;
+  commissionEntryId: string;
+  bookingId: string;
+  hostId: string;
+  hostUid?: string;
+  hostName: string;
+  amount: number;
+  currency: Currency;
+  method: CommissionPaymentMethod;
+  paymentDate: string;
+  reference: string;
+  note: string;
+  status: CommissionClaimStatus;
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  rejectionReason?: string;
+}
+
 export interface CommissionRateChange {
   id: string;
   scope: "global" | "category" | "host" | "listing";
@@ -587,14 +611,20 @@ export interface Settings {
   overdueRestrictionDays?: number;
   /** Days after check-out to collect dual-side stay confirmation before escalating to admin review (default 5). */
   stayConfirmationWindowDays?: number;
-  /** Future optional channel for host-to-platform commission payment (kept disabled now, never simulated). */
+  /** Optional channel for host-to-platform commission settlement payment (never collects guest stay funds). */
   hostCommissionOnlinePayEnabled?: boolean;
-  /** Optional legal entity requisites filled by platform administrator (never fabricated). */
+  /** Platform legal & banking requisites filled by administrator (persisted in operator_requisites JSONB). */
   operatorLegalName?: string;
   operatorStatus?: string;
   operatorEdrpou?: string;
   operatorAddress?: string;
   operatorContactEmail?: string;
+  operatorIban?: string;
+  operatorBankName?: string;
+  operatorMfo?: string;
+  operatorPaymentPurposeTemplate?: string;
+  operatorPaymentChannels?: CommissionPaymentMethod[];
+  operatorCommissionPaymentUrl?: string;
 }
 
 export interface AppState {

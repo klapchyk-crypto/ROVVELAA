@@ -21,7 +21,10 @@ import {
   SITE_BRAND,
 } from "@/lib/site-config";
 import { toast } from "sonner";
+import { useI18n } from "@/lib/i18n";
+import { initPwaRuntime } from "@/lib/pwa";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
+import { OfflineIndicator, PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
@@ -146,6 +149,7 @@ export function getRescuedNotFoundHref(
 
 function NotFoundComponent() {
   const router = useRouter();
+  const { t } = useI18n();
   const loc = router.state.location;
   const routerBase = router.basepath && router.basepath !== "/" ? router.basepath : undefined;
   const rescuedHref = getRescuedNotFoundHref(
@@ -186,10 +190,7 @@ function NotFoundComponent() {
       <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
         <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
           <div className="mx-auto size-9 animate-spin rounded-full border-2 border-neutral-300 border-t-[#0F4C45]" />
-          <h1 className="mt-5 text-xl font-semibold text-neutral-950">Завершуємо перехід…</h1>
-          <p className="mt-2 text-sm text-neutral-600">
-            Перенаправляємо вас до відповідного розділу ROVVELA.
-          </p>
+          <h1 className="mt-5 text-xl font-semibold text-neutral-950">{t("common.loading")}</h1>
         </div>
       </div>
     );
@@ -198,12 +199,12 @@ function NotFoundComponent() {
   return (
     <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
       <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0F4C45]">ROVVELA</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0F4C45]">ROVVELAA</p>
         <h1 className="mt-2 font-display text-6xl font-bold text-neutral-950">404</h1>
-        <h2 className="mt-3 text-xl font-semibold text-neutral-950">Сторінку не знайдено</h2>
-        <p className="mt-2 text-sm text-neutral-600">
-          Такої сторінки немає або її адресу було оновлено.
-        </p>
+        <h2 className="mt-3 text-xl font-semibold text-neutral-950">
+          {t("error.notFoundTitle")}
+        </h2>
+        <p className="mt-2 text-sm text-neutral-600">{t("error.notFoundDesc")}</p>
         {typeof window !== "undefined" && window.location.pathname && (
           <p className="mt-2 break-all font-mono text-xs text-neutral-400">
             {window.location.pathname}
@@ -215,13 +216,13 @@ function NotFoundComponent() {
             search={{}}
             className="inline-flex h-11 items-center justify-center rounded-xl bg-[#0F4C45] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0B3B35]"
           >
-            На головну
+            {t("common.backHome")}
           </Link>
           <Link
             to="/account/bookings"
             className="inline-flex h-11 items-center justify-center rounded-xl border border-neutral-300 bg-white/70 px-5 text-sm font-medium text-neutral-800 transition-colors hover:bg-white"
           >
-            Мої бронювання
+            {t("roleMenu.myBookings")}
           </Link>
         </div>
       </div>
@@ -274,21 +275,26 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // twitter:image here: every page without its own would inherit the root's preview image.
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "theme-color", content: "#0F4C45" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { name: "apple-mobile-web-app-title", content: "ROVVELAA" },
+      { title: "ROVVELAA — житло, глемпінги та кемпінги на карті України" },
       {
         name: "description",
         content:
-          "ROVVELA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
+          "ROVVELAA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
       },
       { name: "author", content: SITE_BRAND },
       { property: "og:site_name", content: SITE_BRAND },
       { property: "og:locale", content: "uk_UA" },
-      { property: "og:title", content: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
+      { property: "og:title", content: "ROVVELAA — житло, глемпінги та кемпінги на карті України" },
       {
         property: "og:description",
         content:
-          "Туристична платформа ROVVELA: житло та місця на природі на інтерактивній карті України.",
+          "Туристична платформа ROVVELAA: житло та місця на природі на інтерактивній карті України.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -298,7 +304,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
+      { rel: "manifest", href: resolvePublicAssetUrl("manifest.webmanifest") },
       { rel: "icon", href: resolvePublicAssetUrl("favicon.svg"), type: "image/svg+xml" },
+      {
+        rel: "apple-touch-icon",
+        sizes: "180x180",
+        href: resolvePublicAssetUrl("apple-touch-icon.png"),
+      },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
@@ -339,7 +351,12 @@ function RootComponent() {
         description: "Сховище переповнене — спробуйте видалити частину фото.",
       }),
     );
-    return initSupabaseSync();
+    const stopSync = initSupabaseSync();
+    const stopPwa = initPwaRuntime();
+    return () => {
+      stopSync();
+      stopPwa();
+    };
   }, []);
 
   useEffect(() => {
@@ -359,7 +376,9 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+      <OfflineIndicator />
       <Outlet />
+      <PWAUpdateBanner />
       <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );

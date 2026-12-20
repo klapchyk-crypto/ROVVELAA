@@ -17,6 +17,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { AuthRoleGate } from "@/cabinets/shared/AuthRoleGate";
 import { UserAvatar } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   currentUser,
@@ -27,6 +28,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface NavItem {
@@ -52,6 +54,7 @@ function isRouteActive(pathname: string, item: NavItem): boolean {
  */
 export function HostLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -84,38 +87,38 @@ export function HostLayout({ children }: { children?: ReactNode }) {
   const navItems: NavItem[] = [
     {
       to: "/host",
-      label: "Огляд",
-      shortLabel: "Огляд",
+      label: t("host.nav.overview"),
+      shortLabel: t("host.nav.overview"),
       icon: LayoutDashboard,
       exact: true,
       aliases: ["/host/analytics"],
     },
     {
       to: "/host/listings",
-      label: "Об'єкти",
-      shortLabel: "Об'єкти",
+      label: t("host.nav.listings"),
+      shortLabel: t("host.nav.listings"),
       icon: Building2,
       aliases: ["/host/add"],
     },
     {
       to: "/host/calendar",
-      label: "Календар",
-      shortLabel: "Календар",
+      label: t("host.nav.calendar"),
+      shortLabel: t("host.nav.calendar"),
       icon: Calendar,
       aliases: ["/host/pricing"],
     },
     {
       to: "/host/bookings",
-      label: "Бронювання",
-      shortLabel: "Броні",
+      label: t("host.nav.bookings"),
+      shortLabel: t("host.nav.bookingsShort"),
       icon: CalendarCheck,
       aliases: ["/host/requests", "/host/guests", "/host/messages", "/host/notifications", "/host/reviews"],
       badge: badges.pendingRequests + badges.unreadInbox || undefined,
     },
     {
       to: "/host/commissions",
-      label: "Фінанси",
-      shortLabel: "Фінанси",
+      label: t("host.nav.settlements"),
+      shortLabel: t("host.nav.settlementsShort"),
       icon: Wallet,
       aliases: ["/host/income", "/host/commission-payments", "/host/settings", "/host/documents", "/host/support"],
       badge: badges.unpaidComm || undefined,
@@ -143,7 +146,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
           type="button"
           onClick={() => setDrawerOpen(false)}
           className="grid size-10 place-items-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white lg:hidden"
-          aria-label="Закрити меню"
+          aria-label={t("common.closeMenu")}
         >
           <X className="size-4" />
         </button>
@@ -155,7 +158,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
           onClick={handleAddProperty}
           className="h-11 w-full justify-center rounded-xl bg-emerald-400 font-semibold text-neutral-950 hover:bg-emerald-300"
         >
-          <Plus className="size-4" /> Додати об&apos;єкт
+          <Plus className="size-4" /> {t("host.addListing")}
         </Button>
       </div>
 
@@ -204,14 +207,14 @@ export function HostLayout({ children }: { children?: ReactNode }) {
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <ExternalLink className="size-3.5" /> На карту житла
+            <ExternalLink className="size-3.5" /> {t("nav.toMap")}
           </Link>
           <Link
             to="/account/profile"
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <UserRound className="size-3.5" /> Мій профіль
+            <UserRound className="size-3.5" /> {t("roleMenu.profile")}
           </Link>
           {session.isAdmin && (
             <Link
@@ -222,7 +225,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
               }}
               className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
             >
-              <Shield className="size-3.5" /> Адмін-панель
+              <Shield className="size-3.5" /> {t("nav.adminPanel")}
             </Link>
           )}
           <button
@@ -232,7 +235,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
             }}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-left text-white/70 hover:bg-white/10 hover:text-white"
           >
-            <LogOut className="size-3.5" /> Вийти
+            <LogOut className="size-3.5" /> {t("nav.logout")}
           </button>
         </div>
       </div>
@@ -242,7 +245,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
   return (
     <AuthRoleGate requiredRole="host" productLabel="ROVVELA HOST">
       <div className="rovvela-canvas flex min-h-screen text-neutral-950">
-        <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 lg:block">
+        <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 lg:block">
           {sidebarContent}
         </aside>
 
@@ -263,12 +266,12 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 type="button"
                 onClick={() => setDrawerOpen(true)}
                 className="glass-soft grid size-10 place-items-center rounded-xl text-neutral-800 hover:bg-white/85 lg:hidden"
-                aria-label="Відкрити меню"
+                aria-label={t("common.openMenu")}
               >
                 <Menu className="size-4" />
               </button>
               <p className="truncate font-display text-base font-semibold text-neutral-950">
-                {activeItem?.label ?? "Огляд"}
+                {activeItem?.label ?? t("host.nav.overview")}
               </p>
             </div>
 
@@ -279,13 +282,14 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 onClick={handleAddProperty}
                 className="hidden h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35] sm:inline-flex"
               >
-                <Plus className="size-4" /> Додати об&apos;єкт
+                <Plus className="size-4" /> {t("host.addListing")}
               </Button>
+              <LanguageSwitcher compact />
               <RoleMenu compact />
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
             {children ?? <Outlet />}
           </main>
         </div>

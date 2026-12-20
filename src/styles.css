@@ -139,6 +139,24 @@
 
   html {
     font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Restore comfortable, proportional desktop reading scale on laptops & large monitors
+     while keeping mobile (<768px) and tablet (768–1023px) layouts intact.
+     Uses pure root rem scaling (zero zoom/transform distortion on maps or popups). */
+  @media (min-width: 1024px) {
+    html {
+      font-size: 17px;
+    }
+  }
+
+  @media (min-width: 1440px) {
+    html {
+      font-size: 18px;
+    }
   }
 
   body {
@@ -146,6 +164,13 @@
     color: var(--color-foreground);
     -webkit-font-smoothing: antialiased;
     font-feature-settings: "ss01", "cv11";
+    line-height: 1.5;
+  }
+
+  @media (display-mode: standalone) {
+    body {
+      overscroll-behavior-y: contain;
+    }
   }
 
   h1, h2, h3 {
@@ -228,6 +253,10 @@
   overflow-x: clip;
 }
 
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -274,6 +303,12 @@
   touch-action: manipulation;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+@media (min-width: 1024px) {
+  .rv-pin {
+    padding: 6px 11px;
+    font-size: 13.5px;
+  }
 }
 .rv-pin:hover {
   transform: translate(-50%, -100%) scale(1.07);

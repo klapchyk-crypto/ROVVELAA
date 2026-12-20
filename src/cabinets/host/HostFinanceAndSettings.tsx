@@ -1,11 +1,19 @@
 import { Link } from "@tanstack/react-router";
 import {
   Building,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
   Download,
+  ExternalLink,
   FileText,
   Landmark,
   Settings,
+  ShieldCheck,
   Wallet,
+  XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -14,6 +22,7 @@ import { CommissionStatusLabel } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { money, toISODate } from "@/modules/shared/format";
 import {
@@ -23,11 +32,14 @@ import {
 import {
   createTicket,
   currentUser,
+  getCommissionSettlementClaims,
   isHostOfRecord,
   saveHostPayoutSettings,
+  submitHostCommissionPaymentClaim,
   updateProfile,
   useApp,
 } from "@/modules/shared/store";
+import type { CommissionPaymentMethod } from "@/modules/shared/types";
 import { HostHomePage } from "./HostDashboardAndListings";
 
 function downloadCsvFile(filename: string, csvContent: string) {
@@ -42,8 +54,19 @@ function downloadCsvFile(filename: string, csvContent: string) {
   URL.revokeObjectURL(url);
 }
 
+function isSafeHttpsUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) {
   const app = useApp();
+  const { t } = useI18n();
   const me = currentUser(app);
   const [tab, setTab] = useState<"finance" | "settings">(initialTab);
 
@@ -61,6 +84,15 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   const [payoutRecipient, setPayoutRecipient] = useState(
     me?.payoutSettings?.recipientName ?? me?.name ?? "",
   );
+
+  // Host commission payment confirmation drawer
+  const [payingEntryId, setPayingEntryId] = useState<string | null>(null);
+  const [payMethod, setPayMethod] = useState<CommissionPaymentMethod>("bank_transfer");
+  const [payAmount, setPayAmount] = useState("");
+  const [payDate, setPayDate] = useState(toISODate(new Date()));
+  const [payRef, setPayRef] = useState("");
+  const [payNote, setPayNote] = useState("");
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // Support ticket
   const [supportSubject, setSupportSubject] = useState("");
@@ -109,15 +141,115 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
     [app.commissionPayments, me],
   );
 
+  const myClaims = useMemo(
+    () =>
+      getCommissionSettlementClaims(app).filter(
+        (cl) => me && (cl.hostId === me.id || (me.uid && cl.hostUid === me.uid)),
+      ),
+    [app, me],
+  );
+
+  const pendingAmountByEntry = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cl of myClaims) {
+      if (cl.status === "pending_review") {
+        map.set(cl.commissionEntryId, (map.get(cl.commissionEntryId) ?? 0) + cl.amount);
+      }
+    }
+    return map;
+  }, [myClaims]);
+
   const summary = useMemo(
     () => calcHostCommissionSummary(myBookings, myCommissions),
     [myBookings, myCommissions],
+  );
+
+  const firstUnpaidEntry = useMemo(
+    () =>
+      myCommissions.find(
+        (c) =>
+          c.status !== "paid" &&
+          c.status !== "waived" &&
+          c.status !== "cancelled" &&
+          Math.max(0, c.commissionAmount - c.paidAmount) > 0,
+      ),
+    [myCommissions],
+  );
+
+  const activeEntry = useMemo(
+    () => myCommissions.find((c) => c.id === payingEntryId) ?? null,
+    [myCommissions, payingEntryId],
   );
 
   const activeRate =
     typeof me?.commissionOverridePct === "number"
       ? me.commissionOverridePct
       : app.settings.commissionPct;
+
+  const hasHostedLink =
+    Boolean(app.settings.operatorPaymentChannels?.includes("hosted_link")) &&
+    isSafeHttpsUrl(app.settings.operatorCommissionPaymentUrl);
+
+  const hasOperatorRequisites = Boolean(
+    app.settings.operatorIban ||
+      app.settings.operatorLegalName ||
+      app.settings.operatorContactEmail ||
+      hasHostedLink,
+  );
+
+  const openPayDrawerFor = (entryId: string) => {
+    const target = myCommissions.find((c) => c.id === entryId);
+    if (!target) return;
+    const remaining = Math.max(0, target.commissionAmount - target.paidAmount);
+    const pendingSum = pendingAmountByEntry.get(target.id) ?? 0;
+    const suggested = Math.max(0, remaining - pendingSum);
+    setPayingEntryId(target.id);
+    setPayMethod("bank_transfer");
+    setPayAmount(String(suggested > 0 ? suggested : remaining));
+    setPayDate(toISODate(new Date()));
+    setPayRef("");
+    setPayNote("");
+  };
+
+  const handleCopy = (label: string, value: string) => {
+    if (!value) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(value).catch(() => {});
+    }
+    setCopiedField(label);
+    toast.success(`${t("common.copied")}: ${label}`);
+    setTimeout(() => setCopiedField((prev) => (prev === label ? null : prev)), 2000);
+  };
+
+  const handleSubmitClaim = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEntry) return;
+    const amount = Math.round(Number(payAmount));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("Вкажіть коректну суму переказу");
+      return;
+    }
+    if (payRef.trim().length < 3) {
+      toast.error("Вкажіть номер платіжки або референс (мін. 3 символи)");
+      return;
+    }
+    try {
+      submitHostCommissionPaymentClaim(activeEntry.id, {
+        amount,
+        paymentDate: payDate || toISODate(new Date()),
+        reference: payRef.trim(),
+        method: payMethod,
+        note: payNote.trim(),
+      });
+      setPayingEntryId(null);
+      setPayAmount("");
+      setPayRef("");
+      setPayNote("");
+      toast.success(t("settlements.host.claimSubmitted"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося надіслати підтвердження");
+    }
+  };
 
   const handleExportCsv = () => {
     const headers = [
@@ -190,10 +322,17 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
       createTicket("host", supportSubject.trim(), supportText.trim());
       setSupportSubject("");
       setSupportText("");
-      toast.success("Звернення надіслано підтримці ROVVELA");
+      toast.success("Звернення надіслано підтримці ROVVELAA");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося надіслати звернення");
     }
+  };
+
+  const formattedPurpose = (bookingId?: string) => {
+    const tpl =
+      app.settings.operatorPaymentPurposeTemplate?.trim() ||
+      "Оплата комісії ROVVELAA за бронюванням {bookingId}";
+    return tpl.replaceAll("{bookingId}", bookingId || "ID_БРОНЮВАННЯ");
   };
 
   return (
@@ -201,42 +340,60 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
-            {tab === "finance" ? "Фінанси та комісії" : "Налаштування власника"}
+            {tab === "finance"
+              ? t("settlements.host.title")
+              : t("settlements.host.settingsTitle")}
           </h1>
           <p className="mt-1 text-sm text-neutral-600 tabular-nums">
-            Ваша ставка комісії: <strong className="text-neutral-950">{activeRate}%</strong>
-            {typeof me?.commissionOverridePct === "number"
-              ? " (індивідуальна умова)"
-              : " (базова ставка платформи)"}{" "}
-            · Термін сплати: {app.settings.commissionDueDays ?? 14} дн. після завершення проживання.
+            {t("settlements.host.rateInfo", {
+              rate: activeRate,
+              rateType:
+                typeof me?.commissionOverridePct === "number"
+                  ? t("settlements.host.rateIndividual")
+                  : t("settlements.host.rateGlobal"),
+              days: app.settings.commissionDueDays ?? 14,
+            })}
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-neutral-200/80 bg-white/75 p-1">
-          <button
-            type="button"
-            onClick={() => setTab("finance")}
-            className={cn(
-              "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-4 text-sm font-medium transition-all",
-              tab === "finance"
-                ? "bg-neutral-950 text-white"
-                : "text-neutral-600 hover:text-neutral-950",
-            )}
-          >
-            <Wallet className="size-4" /> Комісії
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("settings")}
-            className={cn(
-              "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-4 text-sm font-medium transition-all",
-              tab === "settings"
-                ? "bg-neutral-950 text-white"
-                : "text-neutral-600 hover:text-neutral-950",
-            )}
-          >
-            <Settings className="size-4" /> Налаштування
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {tab === "finance" && firstUnpaidEntry && (
+            <Button
+              type="button"
+              data-testid="host-pay-commission-cta"
+              onClick={() => openPayDrawerFor(firstUnpaidEntry.id)}
+              className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+            >
+              <CreditCard className="size-4" /> {t("settlements.host.payCommission")}
+            </Button>
+          )}
+
+          <div className="inline-flex rounded-xl border border-neutral-200/80 bg-white/75 p-1">
+            <button
+              type="button"
+              onClick={() => setTab("finance")}
+              className={cn(
+                "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-4 text-sm font-medium transition-all",
+                tab === "finance"
+                  ? "bg-neutral-950 text-white"
+                  : "text-neutral-600 hover:text-neutral-950",
+              )}
+            >
+              <Wallet className="size-4" /> {t("settlements.host.tabFinance")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("settings")}
+              className={cn(
+                "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-4 text-sm font-medium transition-all",
+                tab === "settings"
+                  ? "bg-neutral-950 text-white"
+                  : "text-neutral-600 hover:text-neutral-950",
+              )}
+            >
+              <Settings className="size-4" /> {t("settlements.host.tabSettings")}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -245,34 +402,42 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
           {/* 4 Live Financial KPIs */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-neutral-500">Завершений оборот</p>
+              <p className="text-xs font-medium text-neutral-500">
+                {t("settlements.host.kpiTurnover")}
+              </p>
               <p className="mt-2 font-display text-2xl font-bold text-neutral-950 tabular-nums">
                 {money(summary.completedStayTurnover)}
               </p>
               <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                Поїздок: {summary.completedCount}
+                {t("settlements.host.kpiTrips", { count: summary.completedCount })}
               </p>
             </div>
             <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-neutral-500">Нараховано комісії</p>
+              <p className="text-xs font-medium text-neutral-500">
+                {t("settlements.host.kpiAccrued")}
+              </p>
               <p className="mt-2 font-display text-2xl font-bold text-neutral-950 tabular-nums">
                 {money(summary.totalAccrued)}
               </p>
               <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                Нарахувань: {myCommissions.length}
+                {t("settlements.host.kpiAccruals", { count: myCommissions.length })}
               </p>
             </div>
             <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-neutral-500">Сплачено</p>
+              <p className="text-xs font-medium text-neutral-500">
+                {t("settlements.host.kpiPaid")}
+              </p>
               <p className="mt-2 font-display text-2xl font-bold text-emerald-700 tabular-nums">
                 {money(summary.totalPaid)}
               </p>
               <p className="mt-1 text-xs text-neutral-500 tabular-nums">
-                Підтверджених оплат: {myPayments.length}
+                {t("settlements.host.kpiPayments", { count: myPayments.length })}
               </p>
             </div>
             <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
-              <p className="text-xs font-medium text-neutral-500">До сплати</p>
+              <p className="text-xs font-medium text-neutral-500">
+                {t("settlements.host.kpiDebt")}
+              </p>
               <p
                 className={cn(
                   "mt-2 font-display text-2xl font-bold tabular-nums",
@@ -287,48 +452,301 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
               </p>
               <p className="mt-1 text-xs text-neutral-500 tabular-nums">
                 {summary.overdueDebt > 0
-                  ? `Прострочено: ${money(summary.overdueDebt)}`
+                  ? t("settlements.host.overdue", { amount: money(summary.overdueDebt) })
                   : summary.nextDueAt
-                    ? `Сплатити до ${summary.nextDueAt.slice(0, 10)}`
-                    : "Усе врегульовано"}
+                    ? t("settlements.host.dueBy", { date: summary.nextDueAt.slice(0, 10) })
+                    : t("settlements.host.settled")}
               </p>
             </div>
           </div>
 
-          {/* Operator Settlement Details (if configured by Admin) */}
-          {(app.settings.operatorLegalName || app.settings.operatorContactEmail) && (
-            <div className="flex flex-col gap-3 rounded-3xl border border-emerald-200/70 bg-emerald-50/60 p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3 text-sm text-neutral-800">
-                <Building className="mt-0.5 size-5 shrink-0 text-[#0F4C45]" />
+          {/* Platform Bank Requisites & Direct Settlement Model */}
+          <section
+            data-testid="host-platform-requisites"
+            className="space-y-4 rounded-3xl border border-emerald-200/80 bg-emerald-50/55 p-6 shadow-xs"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#0F4C45] text-white">
+                  <Building className="size-5" />
+                </div>
                 <div>
-                  <p className="font-semibold text-neutral-950">
-                    Оператор платформи ROVVELA для сплати комісії
-                  </p>
-                  <p className="mt-0.5 text-xs text-neutral-600">
-                    {app.settings.operatorLegalName || "ROVVELA"}
-                    {app.settings.operatorEdrpou ? ` · ЄДРПОУ/РНОКПП: ${app.settings.operatorEdrpou}` : ""}
-                    {app.settings.operatorContactEmail
-                      ? ` · Email: ${app.settings.operatorContactEmail}`
-                      : ""}
-                  </p>
-                  <p className="mt-0.5 text-xs text-neutral-500">
-                    У призначенні платежу вказуйте ID бронювання — адміністратор підтвердить
-                    зарахування.
+                  <h2 className="font-display text-base font-semibold text-neutral-950">
+                    {t("settlements.host.requisitesTitle")}
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-neutral-600">
+                    {t("settlements.host.modelNote")}
                   </p>
                 </div>
               </div>
-              {myCommissions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                {hasHostedLink && app.settings.operatorCommissionPaymentUrl && (
+                  <a
+                    href={app.settings.operatorCommissionPaymentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="host-hosted-payment-link"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0F4C45] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0B3B35]"
+                  >
+                    <ExternalLink className="size-3.5" /> {t("settlements.host.payOnlineLink")}
+                  </a>
+                )}
+                {myCommissions.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleExportCsv}
+                    className="h-9 rounded-xl bg-white"
+                  >
+                    <Download className="size-3.5" /> {t("common.exportCsv")}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {hasOperatorRequisites ? (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {app.settings.operatorIban && (
+                  <div className="rounded-2xl border border-emerald-200/80 bg-white/90 p-3.5 sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                        {t("settlements.host.iban")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy("IBAN", app.settings.operatorIban ?? "")}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0F4C45] hover:bg-emerald-50"
+                      >
+                        {copiedField === "IBAN" ? (
+                          <Check className="size-3.5" />
+                        ) : (
+                          <Copy className="size-3.5" />
+                        )}
+                        {copiedField === "IBAN" ? t("common.copied") : t("common.copy")}
+                      </button>
+                    </div>
+                    <p
+                      data-testid="host-operator-iban"
+                      className="mt-1 break-all font-mono text-sm font-semibold text-neutral-950"
+                    >
+                      {app.settings.operatorIban}
+                    </p>
+                  </div>
+                )}
+
+                {app.settings.operatorBankName && (
+                  <div className="rounded-2xl border border-emerald-200/70 bg-white/90 p-3.5">
+                    <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                      {t("settlements.host.bankName")}
+                    </span>
+                    <p className="mt-1 text-sm font-semibold text-neutral-950">
+                      {app.settings.operatorBankName}
+                      {app.settings.operatorMfo ? ` (МФО ${app.settings.operatorMfo})` : ""}
+                    </p>
+                  </div>
+                )}
+
+                {(app.settings.operatorLegalName || app.settings.operatorEdrpou) && (
+                  <div className="rounded-2xl border border-emerald-200/70 bg-white/90 p-3.5">
+                    <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                      {t("settlements.host.recipient")}
+                    </span>
+                    <p className="mt-1 text-sm font-semibold text-neutral-950">
+                      {app.settings.operatorLegalName || "ROVVELAA"}
+                    </p>
+                    {app.settings.operatorEdrpou && (
+                      <p className="mt-0.5 font-mono text-xs text-neutral-600">
+                        {t("settlements.host.edrpou")}: {app.settings.operatorEdrpou}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-emerald-200/70 bg-white/90 p-3.5 sm:col-span-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                      {t("settlements.host.purpose")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopy(
+                          t("settlements.host.purpose"),
+                          formattedPurpose(activeEntry?.bookingId ?? firstUnpaidEntry?.bookingId),
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0F4C45] hover:bg-emerald-50"
+                    >
+                      <Copy className="size-3.5" /> {t("common.copy")}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs font-medium text-neutral-800">
+                    {formattedPurpose(activeEntry?.bookingId ?? firstUnpaidEntry?.bookingId)}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-2xl border border-emerald-200/70 bg-white/80 p-3.5 text-xs text-neutral-600">
+                {t("settlements.host.requisitesMissing")}
+              </p>
+            )}
+          </section>
+
+          {/* Interactive Host Payment Confirmation Form */}
+          {activeEntry && (
+            <form
+              onSubmit={handleSubmitClaim}
+              data-testid="host-pay-commission-form"
+              className="space-y-4 rounded-3xl border-2 border-[#0F4C45]/30 bg-white p-6 shadow-md"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-neutral-950">
+                    <ShieldCheck className="size-5 text-[#0F4C45]" />
+                    {t("settlements.host.payDrawerTitle", { bookingId: activeEntry.bookingId })}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-neutral-600">
+                    {formattedPurpose(activeEntry.bookingId)}
+                  </p>
+                </div>
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  onClick={handleExportCsv}
-                  className="h-9 shrink-0 rounded-xl bg-white"
+                  variant="ghost"
+                  onClick={() => setPayingEntryId(null)}
                 >
-                  <Download className="size-3.5" /> Експорт CSV
+                  {t("common.close")}
                 </Button>
-              )}
-            </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayMethod("bank_transfer")}
+                  className={cn(
+                    "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
+                    payMethod === "bank_transfer"
+                      ? "border-[#0F4C45] bg-[#0F4C45] text-white"
+                      : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+                  )}
+                >
+                  <Landmark className="size-3.5" /> {t("settlements.host.payMethodBank")}
+                </button>
+                {hasHostedLink && (
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod("hosted_link")}
+                    className={cn(
+                      "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
+                      payMethod === "hosted_link"
+                        ? "border-[#0F4C45] bg-[#0F4C45] text-white"
+                        : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+                    )}
+                  >
+                    <ExternalLink className="size-3.5" /> {t("settlements.host.payMethodOnline")}
+                  </button>
+                )}
+              </div>
+
+              {payMethod === "hosted_link" &&
+                hasHostedLink &&
+                app.settings.operatorCommissionPaymentUrl && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-neutral-700">
+                    <p>
+                      Перейдіть на захищену сторінку платіжного провайдера, сплатіть комісію та
+                      вкажіть номер квитанції нижче для підтвердження.
+                    </p>
+                    <a
+                      href={app.settings.operatorCommissionPaymentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#0F4C45] px-4 font-semibold text-white hover:bg-[#0B3B35]"
+                    >
+                      <ExternalLink className="size-3.5" /> {t("settlements.host.payOnlineLink")}
+                    </a>
+                  </div>
+                )}
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-neutral-700">
+                    {t("settlements.host.payAmount", {
+                      max: Math.max(0, activeEntry.commissionAmount - activeEntry.paidAmount),
+                    })}
+                  </span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={Math.max(1, activeEntry.commissionAmount - activeEntry.paidAmount)}
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    data-testid="host-pay-amount-input"
+                    className="h-10 rounded-xl bg-white tabular-nums"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-neutral-700">
+                    {t("settlements.host.payDate")}
+                  </span>
+                  <Input
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    data-testid="host-pay-date-input"
+                    className="h-10 rounded-xl bg-white tabular-nums"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-neutral-700">
+                    {t("settlements.host.payRef")}
+                  </span>
+                  <Input
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="PB-2026-0041"
+                    data-testid="host-pay-ref-input"
+                    className="h-10 rounded-xl bg-white font-mono"
+                    required
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-neutral-700">
+                    {t("settlements.host.payNote")}
+                  </span>
+                  <Input
+                    value={payNote}
+                    onChange={(e) => setPayNote(e.target.value)}
+                    placeholder="Приват24 / Monobank"
+                    data-testid="host-pay-note-input"
+                    className="h-10 rounded-xl bg-white"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setPayingEntryId(null)}
+                  className="h-10 rounded-xl bg-white"
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  data-testid="host-pay-submit-btn"
+                  className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
+                >
+                  <CheckCircle2 className="size-4" /> {t("settlements.host.submitClaim")}
+                </Button>
+              </div>
+            </form>
           )}
 
           {/* Commission Accruals Table */}
@@ -336,10 +754,10 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
             <div className="glass-sheet rounded-3xl p-10 text-center">
               <Wallet className="mx-auto size-10 text-[#0F4C45]" />
               <h2 className="mt-4 font-display text-lg font-semibold text-neutral-950">
-                Нарахувань комісії поки немає
+                {t("settlements.host.noAccrualsTitle")}
               </h2>
               <p className="mt-1 text-sm text-neutral-600">
-                Комісія нараховується лише після взаємного підтвердження завершеного проживання.
+                {t("settlements.host.noAccrualsDesc")}
               </p>
             </div>
           ) : (
@@ -347,18 +765,33 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-neutral-200/80 text-xs text-neutral-500">
                   <tr>
-                    <th className="px-5 py-3.5 font-medium">Об&apos;єкт і бронювання</th>
-                    <th className="px-5 py-3.5 font-medium">Сума проживання</th>
-                    <th className="px-5 py-3.5 font-medium">Ставка</th>
-                    <th className="px-5 py-3.5 font-medium">Комісія / Залишок</th>
-                    <th className="px-5 py-3.5 font-medium">Термін</th>
-                    <th className="px-5 py-3.5 font-medium">Статус</th>
+                    <th className="px-5 py-3.5 font-medium">{t("settlements.host.tableListing")}</th>
+                    <th className="px-5 py-3.5 font-medium">
+                      {t("settlements.host.tableStayTotal")}
+                    </th>
+                    <th className="px-5 py-3.5 font-medium">{t("settlements.host.tableRate")}</th>
+                    <th className="px-5 py-3.5 font-medium">
+                      {t("settlements.host.tableCommission")}
+                    </th>
+                    <th className="px-5 py-3.5 font-medium">{t("settlements.host.tableDue")}</th>
+                    <th className="px-5 py-3.5 font-medium">{t("settlements.host.tableStatus")}</th>
+                    <th className="px-5 py-3.5 text-right font-medium">
+                      {t("settlements.host.tableAction")}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200/70 tabular-nums">
                   {myCommissions.map((c) => {
                     const listing = app.listings.find((l) => l.id === c.listingId);
                     const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+                    const pendingSum = pendingAmountByEntry.get(c.id) ?? 0;
+                    const canPay =
+                      remaining > 0 &&
+                      c.status !== "paid" &&
+                      c.status !== "waived" &&
+                      c.status !== "cancelled" &&
+                      remaining - pendingSum > 0;
+
                     return (
                       <tr key={c.id} className="hover:bg-neutral-50/70">
                         <td className="px-5 py-3.5">
@@ -374,7 +807,14 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                             {money(c.commissionAmount)}
                           </p>
                           {remaining > 0 && c.status !== "waived" && (
-                            <p className="text-xs text-amber-700">Залишок: {money(remaining)}</p>
+                            <p className="text-xs text-amber-700">
+                              {t("settlements.host.remaining", { amount: money(remaining) })}
+                            </p>
+                          )}
+                          {pendingSum > 0 && (
+                            <p className="text-xs font-medium text-[#0F4C45]">
+                              {t("settlements.host.pendingBadge", { amount: money(pendingSum) })}
+                            </p>
                           )}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-neutral-600">
@@ -382,6 +822,25 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                         </td>
                         <td className="px-5 py-3.5">
                           <CommissionStatusLabel status={c.status} />
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          {canPay ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              data-testid={`pay-commission-${c.id}`}
+                              onClick={() => openPayDrawerFor(c.id)}
+                              className="h-8 rounded-lg bg-[#0F4C45] px-3 text-xs text-white hover:bg-[#0B3B35]"
+                            >
+                              {t("settlements.host.payCommission")}
+                            </Button>
+                          ) : pendingSum > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                              <Clock className="size-3.5" /> {t("settlements.host.claimPending")}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-neutral-400">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -391,11 +850,77 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
             </div>
           )}
 
+          {/* Host Submitted Payment Confirmations */}
+          {myClaims.length > 0 && (
+            <section
+              data-testid="host-settlement-claims"
+              className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
+            >
+              <h2 className="font-display text-base font-semibold text-neutral-950">
+                {t("settlements.host.claimsTitle", { count: myClaims.length })}
+              </h2>
+              <div className="divide-y divide-neutral-200/70">
+                {myClaims.map((cl) => (
+                  <div
+                    key={cl.id}
+                    className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-neutral-950">
+                          {cl.bookingId} · <span className="font-mono text-xs">{cl.reference}</span>
+                        </span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 text-xs font-semibold",
+                            cl.status === "approved"
+                              ? "text-emerald-700"
+                              : cl.status === "rejected"
+                                ? "text-red-700"
+                                : "text-amber-700",
+                          )}
+                        >
+                          {cl.status === "approved" ? (
+                            <CheckCircle2 className="size-3.5" />
+                          ) : cl.status === "rejected" ? (
+                            <XCircle className="size-3.5" />
+                          ) : (
+                            <Clock className="size-3.5" />
+                          )}
+                          {cl.status === "approved"
+                            ? t("settlements.host.claimApproved")
+                            : cl.status === "rejected"
+                              ? t("settlements.host.claimRejected")
+                              : t("settlements.host.claimPending")}
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500">
+                        {cl.paymentDate} ·{" "}
+                        {cl.method === "hosted_link"
+                          ? t("settlements.host.payMethodOnline")
+                          : t("settlements.host.payMethodBank")}
+                        {cl.note ? ` · ${cl.note}` : ""}
+                      </p>
+                      {cl.rejectionReason && (
+                        <p className="mt-1 text-xs font-medium text-red-700">
+                          Причина: {cl.rejectionReason}
+                        </p>
+                      )}
+                    </div>
+                    <p className="shrink-0 font-display font-bold text-neutral-950 tabular-nums">
+                      {money(cl.amount)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Confirmed Payments History */}
           {myPayments.length > 0 && (
             <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
               <h2 className="font-display text-base font-semibold text-neutral-950">
-                Історія підтверджених оплат комісії ({myPayments.length})
+                {t("settlements.host.historyTitle", { count: myPayments.length })}
               </h2>
               <div className="divide-y divide-neutral-200/70">
                 {myPayments.map((p) => (
@@ -454,7 +979,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
               />
             </label>
             <Button type="submit" className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white">
-              Зберегти
+              {t("common.save")}
             </Button>
 
             <div className="border-t border-neutral-200/70 pt-4">
@@ -463,7 +988,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 params={{ slug: "host-terms" }}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0F4C45] hover:underline"
               >
-                <FileText className="size-4" /> Умови співпраці власника з ROVVELA
+                <FileText className="size-4" /> Умови співпраці власника з ROVVELAA
               </Link>
             </div>
           </form>

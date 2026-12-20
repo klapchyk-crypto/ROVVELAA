@@ -38,7 +38,9 @@ import {
   useAuthSession,
 } from "@/modules/shared/store";
 import { EmailVerificationCard } from "@/modules/shared/ui/email-verification-card";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { fieldInputClass } from "@/cabinets/shared/primitives";
+import { useI18n } from "@/lib/i18n";
 
 type AuthMode = "login" | "register" | "reset";
 
@@ -75,6 +77,7 @@ function isValidEmailFormat(email: string): boolean {
 
 export function LoginPage() {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const navigate = useNavigate();
   const me = currentUser(app);
@@ -272,7 +275,7 @@ export function LoginPage() {
             className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-neutral-700 transition-colors hover:text-neutral-950"
           >
             <ArrowLeft className="size-4" />
-            <span>На карту</span>
+            <span>{t("nav.map")}</span>
           </Link>
 
           <Link
@@ -280,15 +283,12 @@ export function LoginPage() {
             search={{}}
             className="font-display text-lg font-bold tracking-tight text-neutral-950"
           >
-            ROVVELA
+            ROVVELAA
           </Link>
 
-          <Link
-            to="/about"
-            className="inline-flex min-h-[44px] items-center text-sm font-medium text-neutral-700 transition-colors hover:text-neutral-950"
-          >
-            Про нас
-          </Link>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+          </div>
         </div>
       </header>
 

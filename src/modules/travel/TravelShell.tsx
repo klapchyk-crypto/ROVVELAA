@@ -3,6 +3,7 @@ import { Bell, CalendarCheck, Heart, Home, KeyRound, Map as MapIcon } from "luci
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useI18n } from "@/lib/i18n";
 import { fmtDateTime } from "@/modules/shared/format";
 import {
   currentUser,
@@ -11,7 +12,9 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { Logo } from "@/modules/shared/ui/primitives";
+import { PWAInstallButton } from "@/modules/shared/ui/pwa-controls";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 function emailBadge(status: string) {
@@ -21,6 +24,7 @@ function emailBadge(status: string) {
 
 export function TravelNavLinks() {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const me = currentUser(app);
   const isSignedIn = Boolean(session.uid && session.emailVerified);
@@ -35,21 +39,21 @@ export function TravelNavLinks() {
     <>
       <Link to="/" search={{}} activeOptions={{ exact: true }} className={linkClass}>
         <MapIcon className="size-4" />
-        <span className="hidden md:inline">Карта</span>
-        <span className="sr-only md:hidden">Карта</span>
+        <span className="hidden md:inline">{t("nav.map")}</span>
+        <span className="sr-only md:hidden">{t("nav.map")}</span>
       </Link>
 
       {isSignedIn && (
         <>
           <Link to="/account/favorites" className={linkClass}>
             <Heart className="size-4" />
-            <span className="hidden md:inline">Обране</span>
-            <span className="sr-only md:hidden">Обране</span>
+            <span className="hidden md:inline">{t("traveler.nav.favorites")}</span>
+            <span className="sr-only md:hidden">{t("traveler.nav.favorites")}</span>
           </Link>
           <Link to="/account/bookings" className={linkClass}>
             <CalendarCheck className="size-4" />
-            <span className="hidden md:inline">Бронювання</span>
-            <span className="sr-only md:hidden">Бронювання</span>
+            <span className="hidden md:inline">{t("traveler.nav.bookings")}</span>
+            <span className="sr-only md:hidden">{t("traveler.nav.bookings")}</span>
           </Link>
         </>
       )}
@@ -64,13 +68,13 @@ export function TravelNavLinks() {
           data-testid="travel-nav-host-link"
         >
           <KeyRound className="size-4" />
-          <span className="hidden xl:inline">Кабінет власника</span>
-          <span className="hidden md:inline xl:hidden">Власник</span>
+          <span className="hidden xl:inline">{t("nav.hostCabinet")}</span>
+          <span className="hidden md:inline xl:hidden">{t("roleMenu.roleHost")}</span>
         </Link>
       ) : isSignedIn ? (
         <Link to="/host" className={linkClass} data-testid="travel-nav-become-host-link">
           <Home className="size-4" />
-          <span className="hidden md:inline">Здавати житло</span>
+          <span className="hidden md:inline">{t("roleMenu.becomeHost")}</span>
         </Link>
       ) : (
         <Link
@@ -80,7 +84,7 @@ export function TravelNavLinks() {
           data-testid="travel-nav-become-host-link"
         >
           <Home className="size-4" />
-          <span className="hidden md:inline">Здавати житло</span>
+          <span className="hidden md:inline">{t("roleMenu.becomeHost")}</span>
         </Link>
       )}
     </>
@@ -162,11 +166,13 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
               </PopoverContent>
             </Popover>
           )}
+          <PWAInstallButton compact className="hidden lg:inline-flex" />
+          <LanguageSwitcher compact />
           <RoleMenu compact />
         </div>
       </header>
       <main
-        className={`mx-auto w-full animate-fade px-3 py-6 sm:px-5 ${wide ? "max-w-7xl" : "max-w-5xl"}`}
+        className={`mx-auto w-full animate-fade px-3 py-6 sm:px-6 ${wide ? "max-w-7xl" : "max-w-6xl"}`}
       >
         {children}
       </main>

@@ -7,6 +7,7 @@ import {
   UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   canUseTestMode,
@@ -15,6 +16,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { AuthRoleGate } from "../shared/AuthRoleGate";
 
@@ -46,6 +48,7 @@ function isMatch(pathname: string, item: NavItem): boolean {
  */
 export function TravelerLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
@@ -77,47 +80,47 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
   const navItems: NavItem[] = [
     {
       to: "/account/bookings",
-      label: "Бронювання",
+      label: t("traveler.nav.bookings"),
       icon: CalendarCheck,
       badge: activeCount,
       aliases: ["/account", "/account/trips", "/account/history", "/account/payments", "/trips"],
     },
     {
       to: "/account/favorites",
-      label: "Обране",
+      label: t("traveler.nav.favorites"),
       icon: Heart,
       badge: app.favorites.length,
       aliases: ["/favorites"],
     },
     {
       to: "/account/messages",
-      label: "Повідомлення",
+      label: t("traveler.nav.messages"),
       icon: MessageSquare,
       badge: unreadInbox,
       aliases: ["/account/notifications"],
     },
     {
       to: "/account/profile",
-      label: "Профіль",
+      label: t("traveler.nav.profile"),
       icon: UserRound,
       aliases: ["/profile", "/account/security", "/account/support"],
     },
   ];
 
   const mobileTabs: NavItem[] = [
-    { to: "/", label: "Пошук", icon: Search, exact: true },
+    { to: "/", label: t("traveler.nav.search"), icon: Search, exact: true },
     navItems[1]!,
     navItems[0]!,
-    { ...navItems[2]!, label: "Чати" },
+    { ...navItems[2]!, label: t("traveler.nav.chatsShort") },
     navItems[3]!,
   ];
 
   return (
     <AuthRoleGate requiredRole="traveler" productLabel="ROVVELA">
       <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
-        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Profile Menu */}
+        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Language + Profile Menu */}
         <header className="glass-nav sticky top-0 z-30 border-b">
-          <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-8 px-4 sm:px-6">
+          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
             <Link
               to="/"
               search={{}}
@@ -126,7 +129,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
               ROVVELA
             </Link>
 
-            <nav aria-label="Особиста навігація" className="hidden items-center gap-6 md:flex">
+            <nav aria-label="Особиста навігація" className="hidden items-center gap-7 md:flex">
               {navItems.map((item) => {
                 const active =
                   item.to === "/account/bookings"
@@ -159,13 +162,14 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
               })}
             </nav>
 
-            <div className="flex shrink-0 items-center">
+            <div className="flex shrink-0 items-center gap-2">
+              <LanguageSwitcher compact />
               <RoleMenu compact />
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-8 pb-24 sm:px-6 md:pb-14">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6 lg:px-8 md:pb-14">
           {children ?? <Outlet />}
         </main>
 

@@ -335,8 +335,8 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
       "utf8",
     );
     expect(dashboardShellSrc).toContain("canAutoEnterWorkspace");
-    expect(dashboardShellSrc).toContain("Панель ROVVELA CONTROL");
-    expect(dashboardShellSrc).toContain("Кабінет власника (HOST)");
+    expect(dashboardShellSrc).toContain('t("nav.adminPanel")');
+    expect(dashboardShellSrc).toContain('t("nav.hostCabinet")');
     expect(dashboardShellSrc).toContain("session.syncing && !session.accountRole");
   });
 

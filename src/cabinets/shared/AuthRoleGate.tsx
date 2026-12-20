@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { verifyServerAdminAccess } from "@/lib/commercial-client";
+import { useI18n } from "@/lib/i18n";
 import {
   acceptHostLegalAgreement,
   activateHostCapability,
@@ -29,6 +30,7 @@ interface AuthRoleGateProps {
  */
 export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleGateProps) {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const hydrated = useHydrated();
   const navigate = useNavigate();
@@ -117,10 +119,10 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
   if (!session.uid) {
     const title =
       requiredRole === "admin"
-        ? "Панель ROVVELA CONTROL"
+        ? t("nav.adminPanel")
         : requiredRole === "host"
-          ? "Кабінет власника (HOST)"
-          : "Увійдіть у свій акаунт ROVVELA";
+          ? t("nav.hostCabinet")
+          : t("auth.loginRequired");
     return (
       <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
         <div className="glass-sheet w-full max-w-md rounded-3xl p-8">
@@ -131,22 +133,21 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
             {title}
           </h1>
           <p className="mt-2.5 text-sm leading-relaxed text-neutral-600">
-            Увійдіть до свого облікового запису ROVVELA, щоб керувати поїздками, житлом і
-            бронюваннями.
+            {t("auth.loginPrompt")}
           </p>
           <div className="mt-6 flex flex-wrap gap-2.5">
             <Button
               className="h-11 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
               onClick={() => void navigate({ to: "/login" })}
             >
-              Увійти або зареєструватися
+              {t("auth.signInBtn")}
             </Button>
             <Button
               variant="outline"
               className="h-11 rounded-xl bg-white/60"
               onClick={() => void navigate({ to: "/", search: {} })}
             >
-              До каталогу
+              {t("common.backHome")}
             </Button>
           </div>
         </div>
@@ -183,17 +184,17 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
               <ShieldAlert className="size-5" />
             </div>
             <h1 className="font-display text-xl font-semibold text-neutral-950">
-              Доступ обмежено
+              {t("auth.accessDenied")}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-neutral-600">
-              Панель ROVVELA CONTROL доступна лише підтвердженим адміністраторам платформи.
+              {t("auth.adminRequired")}
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
               <Button variant="outline" className="bg-white/60" onClick={() => void navigate({ to: "/account/profile" })}>
-                Мій профіль
+                {t("roleMenu.profile")}
               </Button>
               <Button variant="ghost" onClick={() => void navigate({ to: "/", search: {} })}>
-                На головну
+                {t("common.backHome")}
               </Button>
             </div>
           </div>

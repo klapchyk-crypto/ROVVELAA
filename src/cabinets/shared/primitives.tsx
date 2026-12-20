@@ -2,6 +2,7 @@ import { Home, Search, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   BOOKING_LABELS,
@@ -158,6 +159,7 @@ export function StatusLabel({
 }
 
 export function BookingStatusLabel({ status }: { status: BookingStatus }) {
+  const { locale, t } = useI18n();
   const tone: "neutral" | "positive" | "warning" | "danger" | "info" =
     status === "completed" || status === "confirmed" || status === "checked_in"
       ? "positive"
@@ -168,7 +170,9 @@ export function BookingStatusLabel({ status }: { status: BookingStatus }) {
         : status === "needs_review" || status === "rejected" || status === "no_show"
           ? "danger"
           : "neutral";
-  return <StatusLabel tone={tone} label={BOOKING_LABELS[status] ?? status} />;
+  const key = `status.${status}` as TranslationKey;
+  const label = locale === "uk" ? (BOOKING_LABELS[status] ?? status) : t(key);
+  return <StatusLabel tone={tone} label={label} />;
 }
 
 export function ListingStatusLabel({ status }: { status: ListingStatus }) {
@@ -184,13 +188,16 @@ export function ListingStatusLabel({ status }: { status: ListingStatus }) {
 }
 
 export function CommissionStatusLabel({ status }: { status: CommissionEntryStatus }) {
+  const { locale, t } = useI18n();
   const tone: "neutral" | "positive" | "warning" | "danger" | "info" =
     status === "paid" || status === "waived"
       ? "positive"
       : status === "overdue" || status === "disputed"
         ? "danger"
         : "warning";
-  return <StatusLabel tone={tone} label={COMMISSION_STATUS_LABELS[status] ?? status} />;
+  const key = `commission.${status}` as TranslationKey;
+  const label = locale === "uk" ? (COMMISSION_STATUS_LABELS[status] ?? status) : t(key);
+  return <StatusLabel tone={tone} label={label} />;
 }
 
 /** Interactive frosted-glass segmented filter buttons (single-line, touch-friendly). */

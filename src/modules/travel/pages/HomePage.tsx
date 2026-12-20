@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
+import { useI18n } from "@/lib/i18n";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { AMENITY_LABELS, CATEGORIES, CATEGORY_MAP } from "@/modules/shared/catalog";
@@ -50,7 +51,9 @@ import {
   type GeoSettlement,
 } from "@/modules/shared/ukraine-geo";
 import { CategoryIcon } from "@/modules/shared/ui/category-icon";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { Empty, Logo } from "@/modules/shared/ui/primitives";
+import { PWAInstallButton } from "@/modules/shared/ui/pwa-controls";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { useUkraineGeo } from "@/modules/shared/ui/settlement-picker";
 import type { MapFocus, MapSelectedPlace, MapUserLocation } from "../ExploreMap";
@@ -722,6 +725,7 @@ export function HomePage() {
       });
   }, [geoIndex, disabledRegions, setSearch]);
 
+  const { t } = useI18n();
   const enabledCategories = CATEGORIES.filter((c) => !app.disabledCategories.includes(c.id));
   const chip =
     "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors";
@@ -781,6 +785,8 @@ export function HomePage() {
             <span className="hidden items-center gap-0.5 lg:flex">
               <TravelNavLinks />
             </span>
+            <PWAInstallButton compact className="hidden h-9 rounded-full border-0 bg-transparent px-2.5 hover:bg-white/60 xl:inline-flex" />
+            <LanguageSwitcher compact className="[&>button]:h-9 [&>button]:rounded-full [&>button]:border-0 [&>button]:bg-transparent [&>button]:shadow-none [&>button]:hover:bg-white/60" />
             <RoleMenu compact className="h-9 border-0 bg-transparent shadow-none" />
           </div>
         </div>
@@ -802,7 +808,7 @@ export function HomePage() {
               )}
             >
               <LayoutGrid className="size-3.5" />
-              Усі
+              {t("common.all")}
             </button>
             {enabledCategories.map((c) => {
               const on = search.cat === c.id;
@@ -839,10 +845,10 @@ export function HomePage() {
                   {activeFilterCount > 0
                     ? selectedAmenities.length === 0 && selectedFeatures.length === 0 && search.max
                       ? `до ${money(search.max)}`
-                      : `Фільтри (${activeFilterCount})`
-                    : "Фільтри"}
+                      : `${t("home.filters")} (${activeFilterCount})`
+                    : t("home.filters")}
                 </span>
-                <span className="sr-only sm:hidden">Фільтри</span>
+                <span className="sr-only sm:hidden">{t("home.filters")}</span>
               </button>
             </PopoverTrigger>
             <PopoverContent

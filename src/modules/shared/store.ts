@@ -111,9 +111,12 @@ import type {
   BookingLock,
   BookingStatus,
   CategoryId,
+  CommissionClaimStatus,
   CommissionEntry,
   CommissionPayment,
+  CommissionPaymentMethod,
   CommissionRateChange,
+  CommissionSettlementClaim,
   DirectPaymentMethod,
   Draft,
   HostNotice,
@@ -5540,6 +5543,16 @@ export function recordCommissionPayment(
         `Сума переказу (${amount}) перевищує залишок боргу (${remaining} ${entry.currency}).`,
       );
     }
+    const duplicateRef = (s.commissionPayments ?? []).some(
+      (p) =>
+        p.commissionEntryId === entry.id &&
+        p.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+    );
+    if (duplicateRef) {
+      throw new Error(
+        `Платіж із референсом «${cleanRef}» вже підтверджено для цього нарахування (захист від повторної оплати).`,
+      );
+    }
 
     const actor = currentUser(s)?.name ?? "Адміністратор";
     const ts = now();
@@ -5628,6 +5641,415 @@ export function recordCommissionPayment(
   }
 
   return createdPayment?.id ?? "";
+}
+
+const SETTLEMENT_CLAIM_PREFIX = "[SETTLEMENT_CLAIM]";
+const SETTLEMENT_PAYLOAD_PREFIX = "__ROVVELA_SETTLEMENT_CLAIM__:";
+const SETTLEMENT_REVIEW_PREFIX = "__ROVVELA_SETTLEMENT_REVIEW__:";
+
+/** Identifies internal settlement payment claim records stored in support_requests with strict RLS. */
+export function isSettlementClaimTicket(t: Pick<Ticket, "subject">): boolean {
+  return typeof t.subject === "string" && t.subject.startsWith(SETTLEMENT_CLAIM_PREFIX);
+}
+
+/** Parses a support_requests record into a typed CommissionSettlementClaim. */
+export function parseSettlementClaim(
+  ticket: Ticket,
+  users: User[] = [],
+): CommissionSettlementClaim | null {
+  if (!isSettlementClaimTicket(ticket)) return null;
+  const firstMsg = ticket.messages[0]?.text ?? "";
+  if (!firstMsg.startsWith(SETTLEMENT_PAYLOAD_PREFIX)) return null;
+  try {
+    const raw = JSON.parse(firstMsg.slice(SETTLEMENT_PAYLOAD_PREFIX.length)) as Record<
+      string,
+      unknown
+    >;
+    const commissionEntryId = String(raw["commissionEntryId"] ?? "").trim();
+    const bookingId = String(raw["bookingId"] ?? "").trim();
+    const amount = Number(raw["amount"] ?? 0);
+    if (!commissionEntryId || !bookingId || !Number.isFinite(amount) || amount <= 0) return null;
+
+    let status: CommissionClaimStatus = "pending_review";
+    let reviewedAt: string | undefined;
+    let reviewedBy: string | undefined;
+    let rejectionReason: string | undefined;
+
+    for (let i = ticket.messages.length - 1; i >= 1; i -= 1) {
+      const m = ticket.messages[i];
+      if (!m || !m.text.startsWith(SETTLEMENT_REVIEW_PREFIX)) continue;
+      try {
+        const rev = JSON.parse(m.text.slice(SETTLEMENT_REVIEW_PREFIX.length)) as Record<
+          string,
+          unknown
+        >;
+        if (rev["status"] === "approved" || rev["status"] === "rejected") {
+          status = rev["status"];
+          reviewedAt = typeof rev["reviewedAt"] === "string" ? rev["reviewedAt"] : m.at;
+          reviewedBy = typeof rev["reviewedBy"] === "string" ? rev["reviewedBy"] : undefined;
+          rejectionReason =
+            typeof rev["rejectionReason"] === "string" ? rev["rejectionReason"] : undefined;
+          break;
+        }
+      } catch {
+        // ignore malformed review entry
+      }
+    }
+
+    const host = users.find(
+      (u) => u.id === ticket.userId || (ticket.userUid && u.uid === ticket.userUid),
+    );
+    const method: CommissionPaymentMethod =
+      raw["method"] === "hosted_link" ? "hosted_link" : "bank_transfer";
+    const currency =
+      raw["currency"] === "EUR" || raw["currency"] === "USD" ? raw["currency"] : "UAH";
+
+    return {
+      id: ticket.id,
+      ticketId: ticket.id,
+      commissionEntryId,
+      bookingId,
+      hostId: String(raw["hostId"] ?? ticket.userId),
+      ...(ticket.userUid ? { hostUid: ticket.userUid } : {}),
+      hostName: String(raw["hostName"] ?? host?.name ?? ticket.userId),
+      amount,
+      currency,
+      method,
+      paymentDate: String(raw["paymentDate"] ?? ticket.updatedAt.slice(0, 10)),
+      reference: String(raw["reference"] ?? ""),
+      note: String(raw["note"] ?? ""),
+      status,
+      submittedAt: ticket.messages[0]?.at ?? ticket.updatedAt,
+      ...(reviewedAt ? { reviewedAt } : {}),
+      ...(reviewedBy ? { reviewedBy } : {}),
+      ...(rejectionReason ? { rejectionReason } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Returns all host commission payment claims sorted newest-first. */
+export function getCommissionSettlementClaims(s: AppState): CommissionSettlementClaim[] {
+  const claims: CommissionSettlementClaim[] = [];
+  for (const t of s.tickets) {
+    const parsed = parseSettlementClaim(t, s.users);
+    if (parsed) claims.push(parsed);
+  }
+  return claims.sort((a, b) => (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""));
+}
+
+/**
+ * Host submits a commission payment confirmation (bank transfer by IBAN or hosted payment link).
+ * Strictly validates ownership, remaining balance, and protects against duplicate claims.
+ * Persists to Supabase `support_requests` with RLS and notifies Admin for verification.
+ */
+export function submitHostCommissionPaymentClaim(
+  entryId: string,
+  input: {
+    amount: number;
+    paymentDate: string;
+    reference: string;
+    method: CommissionPaymentMethod;
+    note?: string;
+  },
+): string {
+  assertCommercialWriteAllowed();
+  const amount = Math.round(Number(input.amount));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Сума оплати повинна бути більшою за 0.");
+  }
+  const cleanRef = input.reference.trim();
+  if (cleanRef.length < 3) {
+    throw new Error("Вкажіть номер платіжного доручення або референс (мін. 3 символи).");
+  }
+  const paymentDate = isValidISODate(input.paymentDate)
+    ? input.paymentDate
+    : toISODate(new Date());
+  const cleanNote = (input.note ?? "").trim();
+
+  let createdTicket: Ticket | null = null;
+  let targetEntry: CommissionEntry | undefined;
+  let hostName = "";
+
+  setState((s) => {
+    const me = currentUser(s);
+    if (!me) throw new Error("Увійдіть у профіль власника для підтвердження оплати.");
+
+    const entry = (s.commissionEntries ?? []).find((c) => c.id === entryId);
+    if (!entry) throw new Error("Нарахування комісії не знайдено.");
+
+    const isOwner =
+      entry.hostId === me.id ||
+      (Boolean(me.uid) && (entry.hostUid === me.uid || entry.hostId === me.uid));
+    if (!isOwner && !authSession.isAdmin && s.role !== "admin") {
+      throw new Error("Ви можете підтверджувати оплату лише за власними нарахуваннями.");
+    }
+    if (entry.status === "paid" || entry.status === "waived" || entry.status === "cancelled") {
+      throw new Error("Це нарахування вже закрито або повністю оплачено.");
+    }
+
+    const remaining = Math.max(0, entry.commissionAmount - entry.paidAmount);
+    if (remaining <= 0) {
+      throw new Error("Заборгованість за цим бронюванням відсутня.");
+    }
+    if (amount > remaining) {
+      throw new Error(
+        `Сума (${amount} ${entry.currency}) перевищує залишок заборгованості (${remaining} ${entry.currency}).`,
+      );
+    }
+
+    const existingConfirmedRef = (s.commissionPayments ?? []).some(
+      (p) =>
+        p.commissionEntryId === entry.id &&
+        p.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+    );
+    if (existingConfirmedRef) {
+      throw new Error(`Переказ із референсом «${cleanRef}» вже підтверджено раніше.`);
+    }
+
+    const existingClaims = getCommissionSettlementClaims(s).filter(
+      (cl) => cl.commissionEntryId === entry.id && cl.status === "pending_review",
+    );
+    if (
+      existingClaims.some(
+        (cl) => cl.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+      )
+    ) {
+      throw new Error(
+        `Заявка з референсом «${cleanRef}» вже надіслана та очікує підтвердження адміністратора.`,
+      );
+    }
+    const pendingSum = existingClaims.reduce((acc, cl) => acc + cl.amount, 0);
+    if (pendingSum + amount > remaining) {
+      throw new Error(
+        `За цим нарахуванням уже є заявка на ${pendingSum} ${entry.currency} на перевірці. Неможливо подати повторну оплату понад залишок (${remaining} ${entry.currency}).`,
+      );
+    }
+
+    targetEntry = entry;
+    hostName = me.name;
+    const ts = now();
+    const payload = {
+      commissionEntryId: entry.id,
+      bookingId: entry.bookingId,
+      hostId: entry.hostId,
+      hostName: me.name,
+      amount,
+      currency: entry.currency,
+      method: input.method,
+      paymentDate,
+      reference: cleanRef,
+      note: cleanNote,
+    };
+
+    createdTicket = {
+      id: `SET-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
+      userId: me.id,
+      userUid: me.uid ?? me.id,
+      from: "host",
+      subject: `${SETTLEMENT_CLAIM_PREFIX} ${entry.bookingId} · ${amount} ${entry.currency}`,
+      status: "open",
+      updatedAt: ts,
+      messages: [
+        {
+          from: "user",
+          text: `${SETTLEMENT_PAYLOAD_PREFIX}${JSON.stringify(payload)}`,
+          at: ts,
+        },
+      ],
+    };
+
+    const nextState: AppState = {
+      ...s,
+      tickets: [createdTicket, ...s.tickets],
+    };
+    const auditRec = makeAuditEntry(
+      nextState,
+      `Власник надіслав підтвердження оплати комісії: ${amount} ${entry.currency}`,
+      `${entry.bookingId} (ref: ${cleanRef})`,
+    );
+    return audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
+  });
+
+  if (canWriteSupabase() && createdTicket) {
+    void persistNewTicket(createdTicket).catch((err) => {
+      reportAsyncError(err, "Не вдалося зберегти заявку на підтвердження оплати комісії");
+      void refreshFromSupabase();
+    });
+  }
+
+  if (targetEntry) {
+    const entrySnap = targetEntry;
+    const admins = getState().users.filter((u) => u.role === "admin");
+    for (const adm of admins) {
+      void emitCommercialNotification({
+        userId: adm.id,
+        userUid: adm.uid ?? adm.id,
+        role: "admin",
+        event: "commission_claim_submitted",
+        title: `Очікує підтвердження оплати комісії (${entrySnap.bookingId})`,
+        body: `Власник ${hostName} повідомив про оплату ${amount} ${entrySnap.currency} (референс: ${cleanRef}). Перевірте надходження в розділі «Взаєморозрахунки».`,
+        emailTo: adm.email,
+        link: "/control/commissions",
+        bookingId: entrySnap.bookingId,
+      });
+    }
+  }
+
+  return (createdTicket as Ticket | null)?.id ?? "";
+}
+
+/**
+ * Admin approves a host's pending commission payment claim:
+ * atomically records the verified payment in commission_payments & updates commission_entries,
+ * marks the claim resolved/approved, and notifies the host.
+ */
+export function approveCommissionSettlementClaim(claimTicketId: string, adminNote = ""): string {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  const snap = getState();
+  const ticket = snap.tickets.find((t) => t.id === claimTicketId);
+  if (!ticket) throw new Error("Заявку на підтвердження оплати не знайдено.");
+  const claim = parseSettlementClaim(ticket, snap.users);
+  if (!claim) throw new Error("Некоректний формат заявки на оплату.");
+  if (claim.status !== "pending_review") {
+    throw new Error("Цю заявку вже оброблено.");
+  }
+
+  const combinedNote = [claim.note, adminNote.trim()].filter(Boolean).join(" · ");
+  const paymentId = recordCommissionPayment(claim.commissionEntryId, {
+    amount: claim.amount,
+    paymentDate: claim.paymentDate,
+    reference: claim.reference,
+    note: combinedNote || (claim.method === "hosted_link" ? "Онлайн-оплата комісії" : "Банківський переказ IBAN"),
+  });
+
+  let nextPatch:
+    | Partial<{ status: Ticket["status"]; messages: Ticket["messages"]; updatedAt: string }>
+    | undefined;
+  let auditEntry: AuditEntry | undefined;
+
+  setState((s) => {
+    const ts = now();
+    const actor = currentUser(s)?.name ?? "Адміністратор";
+    const reviewMsg = {
+      from: "support" as const,
+      text: `${SETTLEMENT_REVIEW_PREFIX}${JSON.stringify({
+        status: "approved",
+        paymentId,
+        reviewedBy: actor,
+        reviewedAt: ts,
+      })}`,
+      at: ts,
+    };
+    const nextTickets = s.tickets.map((t) => {
+      if (t.id !== claimTicketId) return t;
+      const messages = [...t.messages, reviewMsg];
+      nextPatch = { status: "resolved", messages, updatedAt: ts };
+      return { ...t, status: "resolved" as const, messages, updatedAt: ts };
+    });
+    const nextState: AppState = { ...s, tickets: nextTickets };
+    auditEntry = makeAuditEntry(
+      nextState,
+      `Підтверджено заявку на оплату комісії ${claim.amount} ${claim.currency}`,
+      `${claim.bookingId} (ref: ${claim.reference})`,
+    );
+    return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (canWriteSupabase() && nextPatch) {
+    void persistTicketPatch(
+      claimTicketId,
+      nextPatch,
+      auditEntry,
+      authSession.uid ?? undefined,
+    ).catch((err) => {
+      reportAsyncError(err, "Не вдалося оновити статус заявки");
+      void refreshFromSupabase();
+    });
+  }
+
+  return paymentId;
+}
+
+/**
+ * Admin rejects a host's pending commission payment claim (e.g. funds not received or wrong reference)
+ * and notifies the host with the reason so they can submit a corrected transfer.
+ */
+export function rejectCommissionSettlementClaim(claimTicketId: string, reason: string): void {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new Error("Вкажіть причину відхилення (мін. 3 символи).");
+  }
+  const snap = getState();
+  const ticket = snap.tickets.find((t) => t.id === claimTicketId);
+  if (!ticket) throw new Error("Заявку на підтвердження оплати не знайдено.");
+  const claim = parseSettlementClaim(ticket, snap.users);
+  if (!claim) throw new Error("Некоректний формат заявки на оплату.");
+  if (claim.status !== "pending_review") {
+    throw new Error("Цю заявку вже оброблено.");
+  }
+
+  let nextPatch:
+    | Partial<{ status: Ticket["status"]; messages: Ticket["messages"]; updatedAt: string }>
+    | undefined;
+  let auditEntry: AuditEntry | undefined;
+
+  setState((s) => {
+    const ts = now();
+    const actor = currentUser(s)?.name ?? "Адміністратор";
+    const reviewMsg = {
+      from: "support" as const,
+      text: `${SETTLEMENT_REVIEW_PREFIX}${JSON.stringify({
+        status: "rejected",
+        rejectionReason: cleanReason,
+        reviewedBy: actor,
+        reviewedAt: ts,
+      })}`,
+      at: ts,
+    };
+    const nextTickets = s.tickets.map((t) => {
+      if (t.id !== claimTicketId) return t;
+      const messages = [...t.messages, reviewMsg];
+      nextPatch = { status: "resolved", messages, updatedAt: ts };
+      return { ...t, status: "resolved" as const, messages, updatedAt: ts };
+    });
+    const nextState: AppState = { ...s, tickets: nextTickets };
+    auditEntry = makeAuditEntry(
+      nextState,
+      `Відхилено заявку на оплату комісії (${claim.bookingId})`,
+      `${claim.reference} · ${cleanReason}`,
+    );
+    return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (canWriteSupabase() && nextPatch) {
+    void persistTicketPatch(
+      claimTicketId,
+      nextPatch,
+      auditEntry,
+      authSession.uid ?? undefined,
+    ).catch((err) => {
+      reportAsyncError(err, "Не вдалося відхилити заявку");
+      void refreshFromSupabase();
+    });
+  }
+
+  const host = getState().users.find(
+    (u) => u.id === claim.hostId || (claim.hostUid && u.uid === claim.hostUid),
+  );
+  void emitCommercialNotification({
+    userId: claim.hostId,
+    userUid: claim.hostUid ?? claim.hostId,
+    role: "host",
+    event: "commission_claim_rejected",
+    title: `Оплату комісії не підтверджено (${claim.bookingId})`,
+    body: `Адміністратор відхилив заявку за референсом ${claim.reference}: ${cleanReason}. Перевірте дані переказу та надішліть підтвердження повторно.`,
+    emailTo: host?.email,
+    link: "/host/commissions",
+    bookingId: claim.bookingId,
+  });
 }
 
 /** Admin manually adjusts an erroneous commission accrual with mandatory reason & author audit log. */

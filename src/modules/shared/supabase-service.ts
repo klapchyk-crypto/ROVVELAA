@@ -623,6 +623,26 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
           ...(typeof req["operatorContactEmail"] === "string"
             ? { operatorContactEmail: req["operatorContactEmail"] }
             : {}),
+          ...(typeof req["operatorIban"] === "string" ? { operatorIban: req["operatorIban"] } : {}),
+          ...(typeof req["operatorBankName"] === "string"
+            ? { operatorBankName: req["operatorBankName"] }
+            : {}),
+          ...(typeof req["operatorMfo"] === "string" ? { operatorMfo: req["operatorMfo"] } : {}),
+          ...(typeof req["operatorPaymentPurposeTemplate"] === "string"
+            ? { operatorPaymentPurposeTemplate: req["operatorPaymentPurposeTemplate"] }
+            : {}),
+          ...(Array.isArray(req["operatorPaymentChannels"])
+            ? {
+                operatorPaymentChannels: (req["operatorPaymentChannels"] as unknown[]).filter(
+                  (c): c is "bank_transfer" | "hosted_link" =>
+                    c === "bank_transfer" || c === "hosted_link",
+                ),
+              }
+            : {}),
+          ...(typeof req["operatorCommissionPaymentUrl"] === "string" &&
+          /^https:\/\/[^\s]+$/i.test(req["operatorCommissionPaymentUrl"].trim())
+            ? { operatorCommissionPaymentUrl: req["operatorCommissionPaymentUrl"].trim() }
+            : {}),
         };
       })(),
     },
@@ -2051,13 +2071,28 @@ export async function persistPlatformSettings(
     commission_due_days: settings.commissionDueDays ?? 14,
     overdue_restriction_days: settings.overdueRestrictionDays ?? 14,
     stay_confirmation_window_days: settings.stayConfirmationWindowDays ?? 5,
-    host_commission_online_pay_enabled: false,
+    host_commission_online_pay_enabled: Boolean(settings.hostCommissionOnlinePayEnabled),
     operator_requisites: {
       operatorLegalName: settings.operatorLegalName ?? "",
       operatorStatus: settings.operatorStatus ?? "",
       operatorEdrpou: settings.operatorEdrpou ?? "",
       operatorAddress: settings.operatorAddress ?? "",
       operatorContactEmail: settings.operatorContactEmail ?? "",
+      operatorIban: settings.operatorIban ?? "",
+      operatorBankName: settings.operatorBankName ?? "",
+      operatorMfo: settings.operatorMfo ?? "",
+      operatorPaymentPurposeTemplate:
+        settings.operatorPaymentPurposeTemplate ??
+        "Оплата комісії ROVVELAA за бронювання {bookingId}",
+      operatorPaymentChannels:
+        settings.operatorPaymentChannels && settings.operatorPaymentChannels.length > 0
+          ? settings.operatorPaymentChannels
+          : ["bank_transfer"],
+      operatorCommissionPaymentUrl:
+        settings.operatorCommissionPaymentUrl &&
+        /^https:\/\/[^\s]+$/i.test(settings.operatorCommissionPaymentUrl.trim())
+          ? settings.operatorCommissionPaymentUrl.trim()
+          : "",
     },
     disabled_categories: disabledCategories,
     regions,

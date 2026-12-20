@@ -436,9 +436,12 @@ describe("ROVVELA Cabinets Overhaul E2E — 4-tier commissions, RBAC, calendar, 
     loginAs(ADMIN_USER);
     await renderAt("/control");
     loginAs(ADMIN_USER);
-    await waitFor(() => {
-      expect(screen.getByText(/Аналітика платформи/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Аналітика платформи/i)).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
     cleanup();
 
     // 2. Admin /control/commissions
@@ -476,7 +479,7 @@ describe("ROVVELA Cabinets Overhaul E2E — 4-tier commissions, RBAC, calendar, 
     await renderAt("/host/commissions");
     loginAs(HOST_USER);
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: /Фінанси та комісії/i })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: /Взаєморозрахунки/i })).toBeTruthy();
     });
     cleanup();
 

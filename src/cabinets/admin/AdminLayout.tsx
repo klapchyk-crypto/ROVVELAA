@@ -15,9 +15,17 @@ import {
 import { useMemo, useState, type ReactNode } from "react";
 import { AuthRoleGate } from "@/cabinets/shared/AuthRoleGate";
 import { UserAvatar } from "@/cabinets/shared/primitives";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { isListingDeleted } from "@/modules/shared/rules";
-import { currentUser, logoutAccount, useApp, useAuthSession } from "@/modules/shared/store";
+import {
+  currentUser,
+  getCommissionSettlementClaims,
+  logoutAccount,
+  useApp,
+  useAuthSession,
+} from "@/modules/shared/store";
+import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface AdminNavItem {
@@ -47,6 +55,7 @@ function isRouteActive(pathname: string, item: AdminNavItem): boolean {
  */
 export function AdminLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -62,44 +71,47 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     const unpaidComm = (app.commissionEntries ?? []).filter(
       (c) => !c.isTest && c.status !== "paid" && c.status !== "waived",
     ).length;
-    return { pendingModeration, disputeBookings, unpaidComm };
-  }, [app.listings, app.bookings, app.commissionEntries]);
+    const pendingClaims = getCommissionSettlementClaims(app).filter(
+      (cl) => cl.status === "pending_review",
+    ).length;
+    return { pendingModeration, disputeBookings, unpaidComm: unpaidComm + pendingClaims };
+  }, [app]);
 
   const navItems: AdminNavItem[] = [
     {
       to: "/control",
-      label: "Огляд",
-      shortLabel: "Огляд",
+      label: t("admin.nav.overview"),
+      shortLabel: t("admin.nav.overview"),
       icon: BarChart3,
       exact: true,
       aliases: ["/control/analytics"],
     },
     {
       to: "/control/listings",
-      label: "Об'єкти",
-      shortLabel: "Об'єкти",
+      label: t("admin.nav.listings"),
+      shortLabel: t("admin.nav.listings"),
       icon: Building2,
       aliases: ["/control/moderation"],
       badge: badges.pendingModeration || undefined,
     },
     {
       to: "/control/bookings",
-      label: "Бронювання",
-      shortLabel: "Броні",
+      label: t("admin.nav.bookings"),
+      shortLabel: t("admin.nav.bookingsShort"),
       icon: CalendarCheck,
       badge: badges.disputeBookings || undefined,
     },
     {
       to: "/control/users",
-      label: "Користувачі",
-      shortLabel: "Люди",
+      label: t("admin.nav.users"),
+      shortLabel: t("admin.nav.usersShort"),
       icon: Users,
       aliases: ["/control/hosts", "/control/travelers"],
     },
     {
       to: "/control/commissions",
-      label: "Фінанси і система",
-      shortLabel: "Система",
+      label: t("admin.nav.system"),
+      shortLabel: t("admin.nav.systemShort"),
       icon: Sliders,
       aliases: [
         "/control/payments",
@@ -184,21 +196,21 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <ExternalLink className="size-3.5" /> На карту житла
+            <ExternalLink className="size-3.5" /> {t("nav.toMap")}
           </Link>
           <Link
             to="/host"
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <Home className="size-3.5" /> Кабінет власника
+            <Home className="size-3.5" /> {t("nav.hostCabinet")}
           </Link>
           <Link
             to="/account/profile"
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
-            <UserRound className="size-3.5" /> Мій профіль
+            <UserRound className="size-3.5" /> {t("roleMenu.profile")}
           </Link>
           <button
             type="button"
@@ -207,7 +219,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             }}
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-left text-slate-400 hover:bg-white/8 hover:text-white"
           >
-            <LogOut className="size-3.5" /> Вийти
+            <LogOut className="size-3.5" /> {t("nav.logout")}
           </button>
         </div>
       </div>
@@ -217,7 +229,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
   return (
     <AuthRoleGate requiredRole="admin" productLabel="ROVVELA CONTROL">
       <div className="rovvela-canvas flex min-h-screen text-neutral-950">
-        <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 lg:block">
+        <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 lg:block">
           {sidebarContent}
         </aside>
 
@@ -238,12 +250,12 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
                 type="button"
                 onClick={() => setDrawerOpen(true)}
                 className="grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
-                aria-label="Відкрити меню"
+                aria-label={t("common.openMenu")}
               >
                 <Menu className="size-4" />
               </button>
               <p className="truncate font-display text-base font-semibold text-slate-950">
-                {activeItem?.label ?? "Огляд"}
+                {activeItem?.label ?? t("admin.nav.overview")}
               </p>
             </div>
 
@@ -252,13 +264,14 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
                 to="/control/commissions"
                 className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
               >
-                Комісія {app.settings.commissionPct}%
+                {t("admin.commissionBadge", { pct: app.settings.commissionPct })}
               </Link>
+              <LanguageSwitcher compact />
               <RoleMenu compact />
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
             {children ?? <Outlet />}
           </main>
         </div>

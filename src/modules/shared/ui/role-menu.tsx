@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   canUseTestMode,
@@ -52,6 +53,7 @@ export function RoleMenu({
   className?: string;
 }) {
   const app = useApp();
+  const { t } = useI18n();
   const session = useAuthSession();
   const navigate = useNavigate();
   const user = currentUser(app);
@@ -112,20 +114,20 @@ export function RoleMenu({
   };
 
   const roleSubtitle = !session.uid
-    ? "Увійдіть, щоб бронювати житло"
+    ? t("auth.loginPrompt")
     : !session.emailVerified
-      ? `${session.email ?? ""} · очікує підтвердження`
+      ? `${session.email ?? ""}`
       : session.isAdmin
-        ? `${session.email ?? ""} · Адміністратор`
+        ? `${session.email ?? ""} · ${t("roleMenu.roleAdmin")}`
         : isHost
-          ? `${session.email ?? ""} · Власник житла`
+          ? `${session.email ?? ""} · ${t("roleMenu.roleHost")}`
           : session.email ?? "";
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         data-testid="profile-menu-trigger"
-        aria-label="Меню профілю"
+        aria-label={t("roleMenu.account")}
         className={cn(
           "glass-soft relative flex min-h-[40px] min-w-[44px] items-center gap-2 rounded-full pl-2.5 pr-1.5 text-sm font-medium text-neutral-900 outline-hidden transition-all hover:bg-white/85 focus-visible:ring-2 focus-visible:ring-[#0F4C45]/40",
           className,
@@ -134,7 +136,7 @@ export function RoleMenu({
         <Menu className="size-4 text-neutral-700" aria-hidden="true" />
         {!compact && (
           <span className="hidden max-w-28 truncate text-xs font-semibold sm:block">
-            {user ? user.name.split(/\s+/)[0] : "Увійти"}
+            {user ? user.name.split(/\s+/)[0] : t("nav.login")}
           </span>
         )}
         <span className="relative">
@@ -202,7 +204,7 @@ export function RoleMenu({
               >
                 <Home className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">
-                  Стати власником / Здавати житло
+                  {t("roleMenu.becomeHostFull")}
                   <span className="block text-[11px] text-neutral-600">
                     Опублікуйте своє житло на ROVVELA
                   </span>
@@ -238,7 +240,7 @@ export function RoleMenu({
             <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
               <Link to="/account/bookings" onClick={() => setOpen(false)}>
                 <CalendarCheck className="size-4 text-[#0F4C45]" />
-                <span className="flex-1 font-medium">Мої бронювання</span>
+                <span className="flex-1 font-medium">{t("roleMenu.myBookings")}</span>
                 {activeBookingsCount > 0 && (
                   <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
                     {activeBookingsCount}
@@ -250,14 +252,14 @@ export function RoleMenu({
             <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
               <Link to="/account/profile" onClick={() => setOpen(false)}>
                 <UserRound className="size-4 text-[#0F4C45]" />
-                <span className="flex-1 font-medium">Мій профіль</span>
+                <span className="flex-1 font-medium">{t("roleMenu.profile")}</span>
               </Link>
             </DropdownMenuItem>
 
             <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
               <Link to="/account/messages" onClick={() => setOpen(false)}>
                 <MessageSquare className="size-4 text-[#0F4C45]" />
-                <span className="flex-1">Повідомлення</span>
+                <span className="flex-1">{t("roleMenu.messages")}</span>
                 {unreadMessagesCount > 0 && (
                   <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
                     {unreadMessagesCount}
@@ -269,7 +271,7 @@ export function RoleMenu({
             <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
               <Link to="/account/favorites" onClick={() => setOpen(false)}>
                 <Heart className="size-4 text-[#0F4C45]" />
-                <span className="flex-1">Обране</span>
+                <span className="flex-1">{t("roleMenu.favorites")}</span>
                 {app.favorites.length > 0 && (
                   <span className="tabular-nums text-xs text-neutral-500">
                     {app.favorites.length}
@@ -281,7 +283,7 @@ export function RoleMenu({
             <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
               <Link to="/account/notifications" onClick={() => setOpen(false)}>
                 <Bell className="size-4 text-[#0F4C45]" />
-                <span className="flex-1">Сповіщення</span>
+                <span className="flex-1">{t("roleMenu.notifications")}</span>
                 {unreadNotifsCount > 0 && (
                   <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
                     {unreadNotifsCount}
@@ -304,9 +306,9 @@ export function RoleMenu({
                 >
                   <KeyRound className="size-4 text-[#0F4C45]" />
                   <span className="flex-1 font-medium">
-                    Кабінет власника
+                    {t("roleMenu.hostTitle")}
                     <span className="block text-[11px] font-normal text-neutral-600">
-                      Об&apos;єкти, календар, бронювання та фінанси
+                      {t("roleMenu.hostSettlements")}
                     </span>
                   </span>
                 </Link>
@@ -315,12 +317,7 @@ export function RoleMenu({
               <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
                 <Link to="/host" onClick={() => setOpen(false)}>
                   <Home className="size-4 text-[#0F4C45]" />
-                  <span className="flex-1 font-medium">
-                    Стати власником / Здавати житло
-                    <span className="block text-[11px] font-normal text-neutral-600">
-                      Підключіть житло без нового акаунта
-                    </span>
-                  </span>
+                  <span className="flex-1 font-medium">{t("roleMenu.becomeHostFull")}</span>
                 </Link>
               </DropdownMenuItem>
             )}
@@ -336,9 +333,9 @@ export function RoleMenu({
                 >
                   <ShieldCheck className="size-4 text-slate-900" />
                   <span className="flex-1 font-medium">
-                    Адмін-панель
+                    {t("roleMenu.adminTitle")}
                     <span className="block text-[11px] font-normal text-neutral-600">
-                      ROVVELA CONTROL
+                      ROVVELAA CONTROL
                     </span>
                   </span>
                 </Link>
@@ -352,7 +349,7 @@ export function RoleMenu({
               onSelect={handleSignOut}
             >
               <LogOut className="size-4" />
-              Вийти
+              {t("nav.logout")}
             </DropdownMenuItem>
           </>
         )}
