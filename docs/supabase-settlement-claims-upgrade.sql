@@ -94,7 +94,7 @@ CREATE POLICY settlement_claims_insert_host_own
           SELECT 1
           FROM public.commission_entries ce
           WHERE ce.id = commission_entry_id
-            AND (ce.host_uid = auth.uid() OR ce.host_id = public.current_profile_id())
+            AND (ce.host_auth_uid = auth.uid() OR ce.host_id = public.current_profile_id())
         )
       )
     )
@@ -127,6 +127,9 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.commission_settlement_claims;
   END IF;
 END $$;
+
+-- Refresh PostgREST schema cache immediately
+NOTIFY pgrst, 'reload schema';
 
 -- Verification check
 SELECT
