@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { fmtRange, ListingStatusLabel } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { money } from "@/modules/shared/format";
 import {
@@ -43,6 +44,7 @@ export function HostHomePage() {
   const app = useApp();
   const session = useAuthSession();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const me = currentUser(app);
 
   const myListings = useMemo(
@@ -125,14 +127,19 @@ export function HostHomePage() {
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-[#0F4C45]">Кабінет власника</p>
+          <p className="text-sm font-medium text-[#0F4C45]">{t("nav.hostCabinet")}</p>
           <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
-            Вітаємо, {firstName}
+            {t("host.home.welcome", { name: firstName })}
           </h1>
           <p className="mt-1 text-sm text-neutral-600 tabular-nums">
-            Ваша ставка комісії: {hostBaseRate}%
-            {typeof me?.commissionOverridePct === "number" ? " (індивідуальна)" : " (базова)"} ·
-            Активних об&apos;єктів: {myListings.filter((l) => l.status === "published").length}
+            {t("host.home.summary", {
+              rate: hostBaseRate,
+              kind:
+                typeof me?.commissionOverridePct === "number"
+                  ? t("host.home.rateCustom")
+                  : t("host.home.rateBase"),
+              count: myListings.filter((l) => l.status === "published").length,
+            })}
           </p>
         </div>
         <Button
@@ -140,7 +147,7 @@ export function HostHomePage() {
           onClick={handleAdd}
           className="h-11 rounded-xl bg-[#0F4C45] px-5 font-semibold text-white hover:bg-[#0B3B35]"
         >
-          <Plus className="size-4" /> Додати об&apos;єкт
+          <Plus className="size-4" /> {t("host.home.addListing")}
         </Button>
       </div>
 
@@ -166,7 +173,7 @@ export function HostHomePage() {
             size="sm"
             className="h-9 shrink-0 rounded-xl bg-red-700 text-white hover:bg-red-800"
           >
-            <Link to="/host/commissions">Перейти до комісій</Link>
+            <Link to="/host/commissions">{t("host.home.goToSettlements")}</Link>
           </Button>
         </div>
       )}
@@ -175,13 +182,13 @@ export function HostHomePage() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
-            label: "Завершений оборот",
+            label: t("host.home.kpiTurnover"),
             value: money(summary.completedStayTurnover),
             sub: `Завершених поїздок: ${summary.completedCount}`,
             tone: "text-neutral-950",
           },
           {
-            label: "Найближчі заїзди",
+            label: t("host.home.kpiUpcoming"),
             value: String(summary.upcomingCount + summary.activeStaysCount),
             sub:
               summary.awaitingConfirmationCount > 0
@@ -190,13 +197,13 @@ export function HostHomePage() {
             tone: "text-neutral-950",
           },
           {
-            label: "Очікують відповіді",
+            label: t("host.home.kpiPending"),
             value: String(pendingRequests.length),
             sub: `Усього бронювань: ${myBookings.length}`,
             tone: pendingRequests.length > 0 ? "text-amber-700" : "text-neutral-950",
           },
           {
-            label: "Комісія до сплати",
+            label: t("host.home.kpiCommissionDue"),
             value: money(summary.currentDebt),
             sub:
               summary.overdueDebt > 0

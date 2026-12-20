@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { money, toISODate } from "@/modules/shared/format";
 import {
@@ -59,6 +60,7 @@ function downloadCsvFile(filename: string, csvContent: string) {
 
 export function AdminAnalyticsPage() {
   const app = useApp();
+  const { t } = useI18n();
   const [runningAuto, setRunningAuto] = useState(false);
 
   const liveListings = useMemo(
@@ -217,14 +219,17 @@ export function AdminAnalyticsPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-            ROVVELA CONTROL · Операційний огляд
+            {t("admin.home.eyebrow")}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-            Аналітика платформи
+            {t("admin.home.title")}
           </h1>
           <p className="mt-1 text-sm text-slate-600 tabular-nums">
-            Глобальна комісія: {app.settings.commissionPct}% · Термін сплати:{" "}
-            {app.settings.commissionDueDays ?? 14} дн. · Користувачів: {app.users.length}
+            {t("admin.home.summary", {
+              rate: app.settings.commissionPct,
+              days: app.settings.commissionDueDays ?? 14,
+              users: app.users.length,
+            })}
           </p>
         </div>
 
@@ -237,7 +242,7 @@ export function AdminAnalyticsPage() {
             className="h-10 rounded-xl bg-white"
           >
             <RefreshCw className={cn("size-4", runningAuto && "animate-spin")} />
-            Перевірити прострочення
+            {t("admin.home.checkOverdue")}
           </Button>
           <Button
             type="button"
@@ -245,11 +250,11 @@ export function AdminAnalyticsPage() {
             onClick={handleExportCsv}
             className="h-10 rounded-xl bg-white"
           >
-            <Download className="size-4" /> Експорт CSV
+            <Download className="size-4" /> {t("common.exportCsv")}
           </Button>
           <Button asChild className="h-10 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800">
             <Link to="/control/commissions">
-              Комісії та борги <ArrowRight className="size-4" />
+              {t("admin.home.commissionsAndDebts")} <ArrowRight className="size-4" />
             </Link>
           </Button>
         </div>

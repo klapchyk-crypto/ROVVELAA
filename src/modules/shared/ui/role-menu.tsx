@@ -163,7 +163,7 @@ export function RoleMenu({
       >
         <DropdownMenuLabel className="px-2.5 py-2 font-normal">
           <div className="truncate text-sm font-semibold text-neutral-950">
-            {user ? user.name : "Гість ROVVELA"}
+            {user ? user.name : t("roleMenu.guestTitle")}
           </div>
           <div className="truncate text-xs text-neutral-600">{roleSubtitle}</div>
         </DropdownMenuLabel>
@@ -175,9 +175,9 @@ export function RoleMenu({
               <Link to="/login" onClick={() => setOpen(false)}>
                 <UserRound className="size-4 text-[#0F4C45]" />
                 <span className="flex-1 font-medium">
-                  Увійти або зареєструватися
+                  {t("roleMenu.loginOrRegister")}
                   <span className="block text-[11px] font-normal text-neutral-600">
-                    Google або Email
+                    {t("roleMenu.loginSubtitle")}
                   </span>
                 </span>
               </Link>
@@ -189,9 +189,9 @@ export function RoleMenu({
             >
               <LogIn className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
-                Продовжити з Google
+                {t("roleMenu.continueGoogle")}
                 <span className="block text-[11px] text-neutral-600">
-                  Швидкий вхід в один клік
+                  {t("roleMenu.continueGoogleSub")}
                 </span>
               </span>
             </DropdownMenuItem>
@@ -206,7 +206,7 @@ export function RoleMenu({
                 <span className="flex-1">
                   {t("roleMenu.becomeHostFull")}
                   <span className="block text-[11px] text-neutral-600">
-                    Опублікуйте своє житло на ROVVELA
+                    {t("roleMenu.becomeHostSub")}
                   </span>
                 </span>
               </Link>
@@ -218,9 +218,9 @@ export function RoleMenu({
               <Link to="/login" onClick={() => setOpen(false)}>
                 <MailCheck className="size-4 text-ember" />
                 <span className="flex-1">
-                  Підтвердити електронну пошту
+                  {t("roleMenu.verifyEmail")}
                   <span className="block text-[11px] text-neutral-600">
-                    Потрібно для бронювань і профілю
+                    {t("roleMenu.verifyEmailSub")}
                   </span>
                 </span>
               </Link>
@@ -231,7 +231,7 @@ export function RoleMenu({
               onSelect={handleSignOut}
             >
               <LogOut className="size-4" />
-              Вийти
+              {t("nav.logout")}
             </DropdownMenuItem>
           </>
         ) : (

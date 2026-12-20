@@ -79,6 +79,7 @@ import {
   persistListing,
   persistMarkCheckedIn,
   persistNewReview,
+  persistNewSettlementClaim,
   persistNewTicket,
   persistNotificationsRead,
   persistOpenBookingDispute,
@@ -88,6 +89,8 @@ import {
   persistRecordCommissionPayment,
   persistResolveBookingDispute,
   persistReviewPatch,
+  persistSettlementClaimDecision,
+  isDedicatedSettlementClaimsTableAvailable,
   persistRunStayAndCommissionAutomation,
   persistSetHostBookingRestriction,
   persistSetHostCommissionOverride,
@@ -5729,20 +5732,28 @@ export function parseSettlementClaim(
   }
 }
 
-/** Returns all host commission payment claims sorted newest-first. */
+/** Returns all host commission payment claims (dedicated table + legacy channel), sorted newest-first. */
 export function getCommissionSettlementClaims(s: AppState): CommissionSettlementClaim[] {
-  const claims: CommissionSettlementClaim[] = [];
+  const byId = new Map<string, CommissionSettlementClaim>();
+  for (const cl of s.settlementClaims ?? []) {
+    byId.set(cl.id, cl);
+  }
   for (const t of s.tickets) {
     const parsed = parseSettlementClaim(t, s.users);
-    if (parsed) claims.push(parsed);
+    if (parsed && !byId.has(parsed.id)) {
+      byId.set(parsed.id, parsed);
+    }
   }
-  return claims.sort((a, b) => (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""));
+  return Array.from(byId.values()).sort((a, b) =>
+    (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""),
+  );
 }
 
 /**
  * Host submits a commission payment confirmation (bank transfer by IBAN or hosted payment link).
  * Strictly validates ownership, remaining balance, and protects against duplicate claims.
- * Persists to Supabase `support_requests` with RLS and notifies Admin for verification.
+ * Persists to Supabase `commission_settlement_claims` when provisioned, or seamlessly falls back
+ * to RLS-protected `support_requests`, and notifies Admin for verification.
  */
 export function submitHostCommissionPaymentClaim(
   entryId: string,
@@ -5768,9 +5779,12 @@ export function submitHostCommissionPaymentClaim(
     : toISODate(new Date());
   const cleanNote = (input.note ?? "").trim();
 
+  let createdClaim: CommissionSettlementClaim | null = null;
   let createdTicket: Ticket | null = null;
+  let createdAudit: AuditEntry | undefined;
   let targetEntry: CommissionEntry | undefined;
   let hostName = "";
+  const useDedicated = canWriteSupabase() && isDedicatedSettlementClaimsTableAvailable();
 
   setState((s) => {
     const me = currentUser(s);
@@ -5830,6 +5844,28 @@ export function submitHostCommissionPaymentClaim(
     targetEntry = entry;
     hostName = me.name;
     const ts = now();
+    const claimId = `SET-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+
+    const resolvedHostUid = me.uid ?? entry.hostUid;
+    const newClaim: CommissionSettlementClaim = {
+      id: claimId,
+      ticketId: claimId,
+      commissionEntryId: entry.id,
+      bookingId: entry.bookingId,
+      hostId: entry.hostId,
+      ...(resolvedHostUid ? { hostUid: resolvedHostUid } : {}),
+      hostName: me.name,
+      amount,
+      currency: entry.currency,
+      method: input.method,
+      paymentDate,
+      reference: cleanRef,
+      note: cleanNote,
+      status: "pending_review",
+      submittedAt: ts,
+    };
+    createdClaim = newClaim;
+
     const payload = {
       commissionEntryId: entry.id,
       bookingId: entry.bookingId,
@@ -5843,40 +5879,59 @@ export function submitHostCommissionPaymentClaim(
       note: cleanNote,
     };
 
-    createdTicket = {
-      id: `SET-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`,
-      userId: me.id,
-      userUid: me.uid ?? me.id,
-      from: "host",
-      subject: `${SETTLEMENT_CLAIM_PREFIX} ${entry.bookingId} · ${amount} ${entry.currency}`,
-      status: "open",
-      updatedAt: ts,
-      messages: [
-        {
-          from: "user",
-          text: `${SETTLEMENT_PAYLOAD_PREFIX}${JSON.stringify(payload)}`,
-          at: ts,
-        },
-      ],
-    };
+    if (!useDedicated) {
+      createdTicket = {
+        id: claimId,
+        userId: me.id,
+        userUid: me.uid ?? me.id,
+        from: "host",
+        subject: `${SETTLEMENT_CLAIM_PREFIX} ${entry.bookingId} · ${amount} ${entry.currency}`,
+        status: "open",
+        updatedAt: ts,
+        messages: [
+          {
+            from: "user",
+            text: `${SETTLEMENT_PAYLOAD_PREFIX}${JSON.stringify(payload)}`,
+            at: ts,
+          },
+        ],
+      };
+    }
 
     const nextState: AppState = {
       ...s,
-      tickets: [createdTicket, ...s.tickets],
+      settlementClaims: [newClaim, ...(s.settlementClaims ?? [])],
+      tickets: createdTicket ? [createdTicket, ...s.tickets] : s.tickets,
     };
     const auditRec = makeAuditEntry(
       nextState,
       `Власник надіслав підтвердження оплати комісії: ${amount} ${entry.currency}`,
       `${entry.bookingId} (ref: ${cleanRef})`,
     );
+    createdAudit = auditRec;
     return audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
   });
 
-  if (canWriteSupabase() && createdTicket) {
-    void persistNewTicket(createdTicket).catch((err) => {
-      reportAsyncError(err, "Не вдалося зберегти заявку на підтвердження оплати комісії");
-      void refreshFromSupabase();
-    });
+  if (canWriteSupabase() && createdClaim !== null) {
+    const claimSnap = createdClaim as CommissionSettlementClaim;
+    if (useDedicated) {
+      void persistNewSettlementClaim(claimSnap, createdAudit, authSession.uid ?? undefined)
+        .then((savedDedicated) => {
+          if (!savedDedicated && createdTicket) {
+            return persistNewTicket(createdTicket);
+          }
+          return undefined;
+        })
+        .catch((err) => {
+          reportAsyncError(err, "Не вдалося зберегти заявку на підтвердження оплати комісії");
+          void refreshFromSupabase();
+        });
+    } else if (createdTicket) {
+      void persistNewTicket(createdTicket).catch((err) => {
+        reportAsyncError(err, "Не вдалося зберегти заявку на підтвердження оплати комісії");
+        void refreshFromSupabase();
+      });
+    }
   }
 
   if (targetEntry) {
@@ -5897,21 +5952,19 @@ export function submitHostCommissionPaymentClaim(
     }
   }
 
-  return (createdTicket as Ticket | null)?.id ?? "";
+  return (createdClaim as CommissionSettlementClaim | null)?.id ?? "";
 }
 
 /**
  * Admin approves a host's pending commission payment claim:
  * atomically records the verified payment in commission_payments & updates commission_entries,
- * marks the claim resolved/approved, and notifies the host.
+ * marks the claim approved, and notifies the host.
  */
-export function approveCommissionSettlementClaim(claimTicketId: string, adminNote = ""): string {
+export function approveCommissionSettlementClaim(claimId: string, adminNote = ""): string {
   assertCommercialWriteAllowed({ adminOnly: true });
   const snap = getState();
-  const ticket = snap.tickets.find((t) => t.id === claimTicketId);
-  if (!ticket) throw new Error("Заявку на підтвердження оплати не знайдено.");
-  const claim = parseSettlementClaim(ticket, snap.users);
-  if (!claim) throw new Error("Некоректний формат заявки на оплату.");
+  const claim = getCommissionSettlementClaims(snap).find((c) => c.id === claimId);
+  if (!claim) throw new Error("Заявку на підтвердження оплати не знайдено.");
   if (claim.status !== "pending_review") {
     throw new Error("Цю заявку вже оброблено.");
   }
@@ -5924,14 +5977,19 @@ export function approveCommissionSettlementClaim(claimTicketId: string, adminNot
     note: combinedNote || (claim.method === "hosted_link" ? "Онлайн-оплата комісії" : "Банківський переказ IBAN"),
   });
 
+  const hasLegacyTicket = snap.tickets.some((t) => t.id === claimId);
   let nextPatch:
     | Partial<{ status: Ticket["status"]; messages: Ticket["messages"]; updatedAt: string }>
     | undefined;
   let auditEntry: AuditEntry | undefined;
+  let reviewedAt = "";
+  let reviewedBy = "Адміністратор";
 
   setState((s) => {
     const ts = now();
+    reviewedAt = ts;
     const actor = currentUser(s)?.name ?? "Адміністратор";
+    reviewedBy = actor;
     const reviewMsg = {
       from: "support" as const,
       text: `${SETTLEMENT_REVIEW_PREFIX}${JSON.stringify({
@@ -5942,13 +6000,18 @@ export function approveCommissionSettlementClaim(claimTicketId: string, adminNot
       })}`,
       at: ts,
     };
+    const nextClaims = (s.settlementClaims ?? []).map((cl) =>
+      cl.id === claimId
+        ? { ...cl, status: "approved" as const, paymentId, reviewedBy: actor, reviewedAt: ts }
+        : cl,
+    );
     const nextTickets = s.tickets.map((t) => {
-      if (t.id !== claimTicketId) return t;
+      if (t.id !== claimId) return t;
       const messages = [...t.messages, reviewMsg];
       nextPatch = { status: "resolved", messages, updatedAt: ts };
       return { ...t, status: "resolved" as const, messages, updatedAt: ts };
     });
-    const nextState: AppState = { ...s, tickets: nextTickets };
+    const nextState: AppState = { ...s, settlementClaims: nextClaims, tickets: nextTickets };
     auditEntry = makeAuditEntry(
       nextState,
       `Підтверджено заявку на оплату комісії ${claim.amount} ${claim.currency}`,
@@ -5957,16 +6020,30 @@ export function approveCommissionSettlementClaim(claimTicketId: string, adminNot
     return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
   });
 
-  if (canWriteSupabase() && nextPatch) {
-    void persistTicketPatch(
-      claimTicketId,
-      nextPatch,
-      auditEntry,
-      authSession.uid ?? undefined,
-    ).catch((err) => {
-      reportAsyncError(err, "Не вдалося оновити статус заявки");
-      void refreshFromSupabase();
-    });
+  if (canWriteSupabase()) {
+    const hasDedicatedRow = (snap.settlementClaims ?? []).some((c) => c.id === claimId);
+    if (hasDedicatedRow && isDedicatedSettlementClaimsTableAvailable()) {
+      void persistSettlementClaimDecision(
+        claimId,
+        { status: "approved", reviewedBy, reviewedAt, paymentId },
+        auditEntry,
+        authSession.uid ?? undefined,
+      ).catch((err) => {
+        reportAsyncError(err, "Не вдалося оновити статус заявки");
+        void refreshFromSupabase();
+      });
+    }
+    if (hasLegacyTicket && nextPatch) {
+      void persistTicketPatch(
+        claimId,
+        nextPatch,
+        hasDedicatedRow ? undefined : auditEntry,
+        authSession.uid ?? undefined,
+      ).catch((err) => {
+        reportAsyncError(err, "Не вдалося оновити статус заявки");
+        void refreshFromSupabase();
+      });
+    }
   }
 
   return paymentId;
@@ -5976,29 +6053,32 @@ export function approveCommissionSettlementClaim(claimTicketId: string, adminNot
  * Admin rejects a host's pending commission payment claim (e.g. funds not received or wrong reference)
  * and notifies the host with the reason so they can submit a corrected transfer.
  */
-export function rejectCommissionSettlementClaim(claimTicketId: string, reason: string): void {
+export function rejectCommissionSettlementClaim(claimId: string, reason: string): void {
   assertCommercialWriteAllowed({ adminOnly: true });
   const cleanReason = reason.trim();
   if (cleanReason.length < 3) {
     throw new Error("Вкажіть причину відхилення (мін. 3 символи).");
   }
   const snap = getState();
-  const ticket = snap.tickets.find((t) => t.id === claimTicketId);
-  if (!ticket) throw new Error("Заявку на підтвердження оплати не знайдено.");
-  const claim = parseSettlementClaim(ticket, snap.users);
-  if (!claim) throw new Error("Некоректний формат заявки на оплату.");
+  const claim = getCommissionSettlementClaims(snap).find((c) => c.id === claimId);
+  if (!claim) throw new Error("Заявку на підтвердження оплати не знайдено.");
   if (claim.status !== "pending_review") {
     throw new Error("Цю заявку вже оброблено.");
   }
 
+  const hasLegacyTicket = snap.tickets.some((t) => t.id === claimId);
   let nextPatch:
     | Partial<{ status: Ticket["status"]; messages: Ticket["messages"]; updatedAt: string }>
     | undefined;
   let auditEntry: AuditEntry | undefined;
+  let reviewedAt = "";
+  let reviewedBy = "Адміністратор";
 
   setState((s) => {
     const ts = now();
+    reviewedAt = ts;
     const actor = currentUser(s)?.name ?? "Адміністратор";
+    reviewedBy = actor;
     const reviewMsg = {
       from: "support" as const,
       text: `${SETTLEMENT_REVIEW_PREFIX}${JSON.stringify({
@@ -6009,13 +6089,24 @@ export function rejectCommissionSettlementClaim(claimTicketId: string, reason: s
       })}`,
       at: ts,
     };
+    const nextClaims = (s.settlementClaims ?? []).map((cl) =>
+      cl.id === claimId
+        ? {
+            ...cl,
+            status: "rejected" as const,
+            rejectionReason: cleanReason,
+            reviewedBy: actor,
+            reviewedAt: ts,
+          }
+        : cl,
+    );
     const nextTickets = s.tickets.map((t) => {
-      if (t.id !== claimTicketId) return t;
+      if (t.id !== claimId) return t;
       const messages = [...t.messages, reviewMsg];
       nextPatch = { status: "resolved", messages, updatedAt: ts };
       return { ...t, status: "resolved" as const, messages, updatedAt: ts };
     });
-    const nextState: AppState = { ...s, tickets: nextTickets };
+    const nextState: AppState = { ...s, settlementClaims: nextClaims, tickets: nextTickets };
     auditEntry = makeAuditEntry(
       nextState,
       `Відхилено заявку на оплату комісії (${claim.bookingId})`,
@@ -6024,16 +6115,30 @@ export function rejectCommissionSettlementClaim(claimTicketId: string, reason: s
     return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
   });
 
-  if (canWriteSupabase() && nextPatch) {
-    void persistTicketPatch(
-      claimTicketId,
-      nextPatch,
-      auditEntry,
-      authSession.uid ?? undefined,
-    ).catch((err) => {
-      reportAsyncError(err, "Не вдалося відхилити заявку");
-      void refreshFromSupabase();
-    });
+  if (canWriteSupabase()) {
+    const hasDedicatedRow = (snap.settlementClaims ?? []).some((c) => c.id === claimId);
+    if (hasDedicatedRow && isDedicatedSettlementClaimsTableAvailable()) {
+      void persistSettlementClaimDecision(
+        claimId,
+        { status: "rejected", reviewedBy, reviewedAt, rejectionReason: cleanReason },
+        auditEntry,
+        authSession.uid ?? undefined,
+      ).catch((err) => {
+        reportAsyncError(err, "Не вдалося відхилити заявку");
+        void refreshFromSupabase();
+      });
+    }
+    if (hasLegacyTicket && nextPatch) {
+      void persistTicketPatch(
+        claimId,
+        nextPatch,
+        hasDedicatedRow ? undefined : auditEntry,
+        authSession.uid ?? undefined,
+      ).catch((err) => {
+        reportAsyncError(err, "Не вдалося відхилити заявку");
+        void refreshFromSupabase();
+      });
+    }
   }
 
   const host = getState().users.find(

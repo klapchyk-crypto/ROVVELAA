@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { money } from "@/modules/shared/format";
 import { isListingDeleted } from "@/modules/shared/rules";
@@ -40,6 +41,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
   const app = useApp();
   const session = useAuthSession();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [tab, setTab] = useState<BookingFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -183,13 +185,15 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           {showGreeting && (
-            <p className="text-sm font-medium text-[#0F4C45]">Вітаємо, {firstName}</p>
+            <p className="text-sm font-medium text-[#0F4C45]">
+              {t("traveler.bookings.greeting", { name: firstName })}
+            </p>
           )}
           <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
-            Мої бронювання
+            {t("traveler.bookings.title")}
           </h1>
           <p className="mt-1 text-sm text-neutral-600 tabular-nums">
-            Усього бронювань: {myBookings.length} · Активних: {activeList.length}
+            {t("traveler.bookings.summary", { total: myBookings.length, active: activeList.length })}
           </p>
         </div>
 
@@ -198,7 +202,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           className="h-11 rounded-xl bg-[#0F4C45] px-5 font-semibold text-white hover:bg-[#0B3B35]"
         >
           <Link to="/" search={{}}>
-            <Compass className="size-4" /> Знайти житло
+            <Compass className="size-4" /> {t("traveler.bookings.findStay")}
           </Link>
         </Button>
       </div>
@@ -207,10 +211,10 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
       <div className="inline-flex flex-wrap rounded-xl border border-neutral-200/80 bg-white/70 p-1 backdrop-blur-sm">
         {(
           [
-            { id: "all", label: "Усі", count: myBookings.length },
-            { id: "active", label: "Активні", count: activeList.length },
-            { id: "completed", label: "Завершені", count: completedList.length },
-            { id: "cancelled", label: "Скасовані", count: cancelledList.length },
+            { id: "all", label: t("traveler.bookings.tabAll"), count: myBookings.length },
+            { id: "active", label: t("traveler.bookings.tabActive"), count: activeList.length },
+            { id: "completed", label: t("traveler.bookings.tabCompleted"), count: completedList.length },
+            { id: "cancelled", label: t("traveler.bookings.tabCancelled"), count: cancelledList.length },
           ] as const
         ).map((item) => (
           <button
@@ -238,21 +242,20 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           </div>
           <h2 className="mt-4 font-display text-lg font-semibold text-neutral-950">
             {tab === "all" || tab === "active"
-              ? "Поки немає запланованих поїздок"
+              ? t("traveler.bookings.emptyActive")
               : tab === "completed"
-                ? "Завершених поїздок ще немає"
-                : "Скасованих бронювань немає"}
+                ? t("traveler.bookings.emptyCompleted")
+                : t("traveler.bookings.emptyCancelled")}
           </h2>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-neutral-600">
-            Оберіть житло на інтерактивній карті України — ваші запити та підтверджені поїздки
-            з&apos;являться тут.
+            {t("traveler.bookings.emptyHint")}
           </p>
           <Button
             asChild
             className="mt-6 h-11 rounded-xl bg-[#0F4C45] px-6 text-white hover:bg-[#0B3B35]"
           >
             <Link to="/" search={{}}>
-              Відкрити карту житла
+              {t("traveler.bookings.openMap")}
             </Link>
           </Button>
         </div>

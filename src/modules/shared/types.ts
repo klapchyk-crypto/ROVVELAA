@@ -358,6 +358,7 @@ export interface CommissionSettlementClaim {
   reviewedAt?: string;
   reviewedBy?: string;
   rejectionReason?: string;
+  paymentId?: string;
 }
 
 export interface CommissionRateChange {
@@ -642,6 +643,7 @@ export interface AppState {
   commissionEntries?: CommissionEntry[];
   commissionPayments?: CommissionPayment[];
   commissionRateHistory?: CommissionRateChange[];
+  settlementClaims?: CommissionSettlementClaim[];
   reviews: Review[];
   tickets: Ticket[];
   threads: Thread[];

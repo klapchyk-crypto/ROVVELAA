@@ -21,7 +21,9 @@ import type {
   CommissionEntry,
   CommissionEntryStatus,
   CommissionPayment,
+  CommissionPaymentMethod,
   CommissionRateChange,
+  CommissionSettlementClaim,
   DirectPaymentMethod,
   Draft,
   HostNotice,
@@ -988,6 +990,7 @@ export async function loadAuthenticatedUserData(
     commissionEntriesRes,
     commissionPaymentsRes,
     commissionRateHistoryRes,
+    settlementClaimsRes,
   ] = await Promise.all([
     client.from("platform_settings").select("*").eq("id", "platform").maybeSingle(),
     client.from("listings").select("*").neq("status", "deleted"),
@@ -1041,6 +1044,21 @@ export async function loadAuthenticatedUserData(
           .limit(200)
           .then((r) => (r.error ? { data: [] as Record<string, unknown>[] } : r))
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    client
+      .from("commission_settlement_claims")
+      .select("*")
+      .order("submitted_at", { ascending: false })
+      .limit(500)
+      .then((r) => {
+        if (r.error) {
+          if (isMissingTableError(r.error)) {
+            dedicatedSettlementClaimsTableAvailable = false;
+          }
+          return { data: [] as Record<string, unknown>[] };
+        }
+        dedicatedSettlementClaimsTableAvailable = true;
+        return r;
+      }),
   ]);
 
   if (listingsRes.error) {
@@ -1129,6 +1147,9 @@ export async function loadAuthenticatedUserData(
   const commissionRateHistory = (
     (commissionRateHistoryRes.data ?? []) as Record<string, unknown>[]
   ).map(mapCommissionRateChangeRow);
+  const settlementClaims = ((settlementClaimsRes.data ?? []) as Record<string, unknown>[])
+    .map(mapSettlementClaimRow)
+    .filter((cl) => !demoUserIds.has(cl.hostId));
   const canSeeTestRecords = isAdmin || Boolean(currentUserRecord.isTester);
   const notifications = ((notifsRes.data ?? []) as Record<string, unknown>[])
     .map(mapNotificationRow)
@@ -1190,6 +1211,7 @@ export async function loadAuthenticatedUserData(
       commissionEntries,
       commissionPayments,
       commissionRateHistory,
+      settlementClaims,
       notifications,
       notices,
       threads,
@@ -2352,4 +2374,136 @@ export async function persistAdminDeleteUser(
     await persistAuditOnly(auditEntry, actorUid);
   }
 }
+
+// ---------- Dedicated commission_settlement_claims table support ----------
+
+let dedicatedSettlementClaimsTableAvailable = false;
+
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    /does not exist|schema cache|could not find the table/i.test(error.message ?? "")
+  );
+}
+
+export function isDedicatedSettlementClaimsTableAvailable(): boolean {
+  return dedicatedSettlementClaimsTableAvailable;
+}
+
+function mapSettlementClaimRow(row: Record<string, unknown>): CommissionSettlementClaim {
+  const rawMethod = String(row["method"] ?? "bank_transfer");
+  const method: CommissionPaymentMethod =
+    rawMethod === "hosted_link" ? "hosted_link" : "bank_transfer";
+  const rawStatus = String(row["status"] ?? "pending_review");
+  const status: CommissionSettlementClaim["status"] =
+    rawStatus === "approved" || rawStatus === "rejected" ? rawStatus : "pending_review";
+  const rawCur = String(row["currency"] ?? "UAH");
+  const currency = rawCur === "USD" || rawCur === "EUR" ? rawCur : "UAH";
+
+  return {
+    id: String(row["id"] ?? ""),
+    ticketId: String(row["id"] ?? ""),
+    commissionEntryId: String(row["commission_entry_id"] ?? ""),
+    bookingId: String(row["booking_id"] ?? ""),
+    hostId: String(row["host_id"] ?? ""),
+    ...(row["host_uid"] ? { hostUid: String(row["host_uid"]) } : {}),
+    hostName: String(row["host_name"] ?? ""),
+    amount: Math.round(Number(row["amount"] ?? 0)),
+    currency,
+    method,
+    paymentDate: String(row["payment_date"] ?? "").slice(0, 10),
+    reference: String(row["reference"] ?? ""),
+    note: String(row["note"] ?? ""),
+    status,
+    submittedAt: String(row["submitted_at"] ?? row["created_at"] ?? ""),
+    ...(row["reviewed_at"] ? { reviewedAt: String(row["reviewed_at"]) } : {}),
+    ...(row["reviewed_by"] ? { reviewedBy: String(row["reviewed_by"]) } : {}),
+    ...(row["rejection_reason"] ? { rejectionReason: String(row["rejection_reason"]) } : {}),
+    ...(row["payment_id"] ? { paymentId: String(row["payment_id"]) } : {}),
+  };
+}
+
+/**
+ * Attempts to persist a new host commission payment claim to the dedicated
+ * `commission_settlement_claims` table. Returns `false` if the table has not
+ * been created in Supabase yet so the caller can fall back seamlessly.
+ */
+export async function persistNewSettlementClaim(
+  claim: CommissionSettlementClaim,
+  auditEntry?: AuditEntry,
+  actorUid?: string,
+): Promise<boolean> {
+  if (!dedicatedSettlementClaimsTableAvailable) return false;
+  const client = getClient();
+  const { error } = await client.from("commission_settlement_claims").insert({
+    id: claim.id,
+    commission_entry_id: claim.commissionEntryId,
+    booking_id: claim.bookingId,
+    host_id: claim.hostId,
+    host_uid: claim.hostUid ?? null,
+    host_name: claim.hostName,
+    amount: claim.amount,
+    currency: claim.currency,
+    method: claim.method,
+    payment_date: claim.paymentDate,
+    reference: claim.reference,
+    note: claim.note,
+    status: "pending_review",
+    submitted_at: claim.submittedAt || new Date().toISOString(),
+  });
+  if (error) {
+    if (isMissingTableError(error)) {
+      dedicatedSettlementClaimsTableAvailable = false;
+      return false;
+    }
+    if (error.code === "23505") {
+      throw new Error(`Переказ із референсом «${claim.reference}» вже існує у базі даних.`);
+    }
+    throw new Error(`Не вдалося зберегти заявку на оплату комісії: ${error.message}`);
+  }
+  if (auditEntry) {
+    await persistAuditOnly(auditEntry, actorUid);
+  }
+  return true;
+}
+
+export async function persistSettlementClaimDecision(
+  claimId: string,
+  decision: {
+    status: "approved" | "rejected";
+    reviewedBy: string;
+    reviewedAt: string;
+    paymentId?: string;
+    rejectionReason?: string;
+  },
+  auditEntry?: AuditEntry,
+  actorUid?: string,
+): Promise<boolean> {
+  if (!dedicatedSettlementClaimsTableAvailable) return false;
+  const client = getClient();
+  const { error } = await client
+    .from("commission_settlement_claims")
+    .update({
+      status: decision.status,
+      reviewed_by: decision.reviewedBy,
+      reviewed_at: decision.reviewedAt,
+      payment_id: decision.paymentId ?? null,
+      rejection_reason: decision.rejectionReason ?? null,
+    })
+    .eq("id", claimId);
+  if (error) {
+    if (isMissingTableError(error)) {
+      dedicatedSettlementClaimsTableAvailable = false;
+      return false;
+    }
+    throw new Error(`Не вдалося оновити статус заявки на оплату комісії: ${error.message}`);
+  }
+  if (auditEntry) {
+    await persistAuditOnly(auditEntry, actorUid);
+  }
+  return true;
+}
+
 

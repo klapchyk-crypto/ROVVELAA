@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { useI18n } from "@/lib/i18n";
 import {
   AMENITY_LABELS,
   CANCELLATION,
@@ -65,6 +66,7 @@ import { TravelShell } from "../TravelShell";
 const route = getRouteApi("/listing/$id");
 
 function Gallery({ photos, title }: { photos: string[]; title: string }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState<number | null>(null);
   const shown = photos.slice(0, 5);
   const current = open ?? 0;
@@ -116,7 +118,7 @@ function Gallery({ photos, title }: { photos: string[]; title: string }) {
           className="absolute bottom-3 right-3 shadow-md"
           onClick={() => setOpen(0)}
         >
-          <Images /> Усі фото ({photos.length})
+          <Images /> {t("listing.allPhotos")} ({photos.length})
         </Button>
       </div>
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
@@ -192,6 +194,7 @@ function BookingCard({
 }) {
   const app = useApp();
   const session = useAuthSession();
+  const { t } = useI18n();
   useBookingLocks();
   const hydrated = useHydrated();
   const navigate = useNavigate();
@@ -300,7 +303,7 @@ function BookingCard({
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <label className="block">
-          <span className="mb-1 block text-xs font-medium text-muted-foreground">Заїзд</span>
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">{t("listing.checkin")}</span>
           <input
             type="date"
             aria-label="Дата заїзду"
@@ -315,7 +318,7 @@ function BookingCard({
           />
         </label>
         <label className="block">
-          <span className="mb-1 block text-xs font-medium text-muted-foreground">Виїзд</span>
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">{t("listing.checkout")}</span>
           <input
             type="date"
             aria-label="Дата виїзду"
@@ -327,12 +330,12 @@ function BookingCard({
         </label>
       </div>
       <div className="mt-2">
-        <Stepper label="Гості" value={guests} min={1} max={listing.guests} onChange={setGuests} />
+        <Stepper label={t("listing.guests")} value={guests} min={1} max={listing.guests} onChange={setGuests} />
       </div>
       <div className="mt-3">
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-muted-foreground">
-            Спосіб оплати власнику при заселенні
+            {t("listing.paymentMethodLabel")}
           </span>
           <select
             aria-label="Спосіб оплати власнику"
@@ -375,12 +378,12 @@ function BookingCard({
           </div>
           {price.extraGuests > 0 && (
             <div className="flex justify-between">
-              <dt className="text-muted-foreground">Додаткові гості</dt>
+              <dt className="text-muted-foreground">{t("listing.extraGuests")}</dt>
               <dd className="tabular">{money(price.extraGuests, listing.currency)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">
-            <dt>Разом (власнику)</dt>
+            <dt>{t("listing.totalToHost")}</dt>
             <dd className="tabular" data-testid="booking-total">
               {money(price.total, listing.currency)}
             </dd>
@@ -388,9 +391,9 @@ function BookingCard({
         </dl>
       )}
       <div className="mt-3 rounded-lg border bg-secondary/40 px-3 py-2 text-xs text-foreground/85">
-        <p className="font-medium">Оплата безпосередньо власнику при заселенні</p>
+        <p className="font-medium">{t("listing.directPaymentTitle")}</p>
         <p className="mt-0.5 text-muted-foreground">
-          ROVVELA не приймає онлайн-оплату за проживання. Умови скасування:{" "}
+          {t("listing.directPaymentNote")}{" "}
           {CANCELLATION[listing.cancellation].text}
         </p>
       </div>
@@ -424,22 +427,22 @@ function BookingCard({
         onClick={book}
       >
         {demoBlockedForVisitor
-          ? "Бронювання тимчасово недоступне"
+          ? t("listing.unavailableBtn")
           : hostRestricted
-            ? "Нові бронювання тимчасово недоступні"
+            ? t("listing.hostRestrictedBtn")
             : !session.uid
-              ? "Увійти для бронювання"
+              ? t("listing.loginToBook")
               : !session.emailVerified
-                ? "Підтвердіть email для бронювання"
+                ? t("listing.verifyToBook")
                 : effectiveIsTest
-                  ? "Забронювати (TEST)"
-                  : "Забронювати"}
+                  ? t("listing.reserveTestBtn")
+                  : t("listing.reserveBtn")}
       </Button>
       {!session.uid && !demoBlockedForVisitor && (
         <p className="mt-2 text-center text-xs text-muted-foreground">
-          Доступний вхід через Google або Email{" "}
+          {t("listing.loginHintPrefix")}{" "}
           <Link to="/login" className="font-medium text-primary hover:underline">
-            на сторінці входу
+            {t("listing.loginHintLink")}
           </Link>
         </p>
       )}

@@ -322,5 +322,22 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
       expect(css).toContain("@media (display-mode: standalone)");
       expect(css).not.toMatch(/\bzoom\s*:/);
     });
+
+    it("provides an idempotent RLS-hardened SQL upgrade script for commission_settlement_claims", () => {
+      const sqlPath = resolve(ROOT, "docs/supabase-settlement-claims-upgrade.sql");
+      expect(existsSync(sqlPath)).toBe(true);
+      const sql = readFileSync(sqlPath, "utf-8");
+      expect(sql).toContain("CREATE TABLE IF NOT EXISTS public.commission_settlement_claims");
+      expect(sql).toContain("ENABLE ROW LEVEL SECURITY");
+      expect(sql).toContain("uq_settlement_claims_entry_ref_active");
+      expect(sql).toContain("public.is_admin()");
+
+      // Verify expanded UK/RU/EN coverage for booking card & cabinets
+      expect(translate("uk", "listing.reserveBtn")).toBe("Забронювати");
+      expect(translate("ru", "listing.reserveBtn")).toBe("Забронировать");
+      expect(translate("en", "listing.reserveBtn")).toBe("Reserve");
+      expect(translate("en", "traveler.bookings.title")).toBe("My bookings");
+      expect(translate("ru", "admin.home.title")).toBe("Аналитика платформы");
+    });
   });
 });
