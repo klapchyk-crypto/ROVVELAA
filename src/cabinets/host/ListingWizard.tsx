@@ -43,6 +43,7 @@ import {
 } from "@/modules/shared/store";
 import type { Cancellation, CategoryId, Currency, DirectPaymentMethod, Draft, ListingForm } from "@/modules/shared/types";
 import { DateGrid } from "@/modules/shared/ui/date-grid";
+import { NumericInput } from "@/modules/shared/ui/numeric-input";
 import { SettlementPicker } from "@/modules/shared/ui/settlement-picker";
 import { LocationMap } from "@/modules/travel/maps";
 
@@ -294,42 +295,42 @@ export function ListingWizard() {
 
                 <div className="grid gap-4 sm:grid-cols-4">
                   <Field label="Макс. гостей">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Макс. гостей"
                       min={1}
                       max={50}
                       value={form.guests}
-                      onChange={(e) => patchForm({ guests: Math.max(1, Number(e.target.value) || 1) })}
+                      onChange={(guests) => patchForm({ guests })}
                       className={fieldInputClass}
                     />
                   </Field>
                   <Field label={catDef?.sleepsLabel ?? "Спальних місць"}>
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label={catDef?.sleepsLabel ?? "Спальних місць"}
                       min={1}
                       max={50}
                       value={form.sleeps}
-                      onChange={(e) => patchForm({ sleeps: Math.max(1, Number(e.target.value) || 1) })}
+                      onChange={(sleeps) => patchForm({ sleeps, beds: Math.max(1, sleeps) })}
                       className={fieldInputClass}
                     />
                   </Field>
                   <Field label="Спалень">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Спалень"
                       min={0}
                       max={30}
                       value={form.bedrooms}
-                      onChange={(e) => patchForm({ bedrooms: Math.max(0, Number(e.target.value) || 0) })}
+                      onChange={(bedrooms) => patchForm({ bedrooms })}
                       className={fieldInputClass}
                     />
                   </Field>
                   <Field label="Санвузлів">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Санвузлів"
                       min={0}
                       max={20}
                       value={form.bathrooms}
-                      onChange={(e) => patchForm({ bathrooms: Math.max(0, Number(e.target.value) || 0) })}
+                      onChange={(bathrooms) => patchForm({ bathrooms })}
                       className={fieldInputClass}
                     />
                   </Field>
@@ -587,14 +588,12 @@ export function ListingWizard() {
                     />
                   </Field>
                   <Field label="Мін. кількість ночей">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Мін. кількість ночей"
                       min={1}
                       max={30}
                       value={form.minNights}
-                      onChange={(e) =>
-                        patchForm({ minNights: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                      onChange={(minNights) => patchForm({ minNights })}
                       className={fieldInputClass}
                     />
                   </Field>
@@ -660,11 +659,14 @@ export function ListingWizard() {
               <div className="space-y-5">
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Field label="Базова ціна за ніч">
-                    <input
-                      type="number"
-                      min={1}
-                      value={form.price || ""}
-                      onChange={(e) => patchForm({ price: Math.max(0, Number(e.target.value) || 0) })}
+                    <NumericInput
+                      aria-label="Базова ціна за ніч"
+                      min={0}
+                      max={10_000_000}
+                      emptyValue={0}
+                      value={form.price}
+                      onChange={(price) => patchForm({ price })}
+                      placeholder="0"
                       className={fieldInputClass}
                     />
                   </Field>
@@ -680,11 +682,14 @@ export function ListingWizard() {
                     </select>
                   </Field>
                   <Field label="Застава (опційно)">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Застава (опційно)"
                       min={0}
-                      value={form.deposit || ""}
-                      onChange={(e) => patchForm({ deposit: Math.max(0, Number(e.target.value) || 0) })}
+                      max={10_000_000}
+                      emptyValue={0}
+                      value={form.deposit}
+                      onChange={(deposit) => patchForm({ deposit })}
+                      placeholder="0"
                       className={fieldInputClass}
                     />
                   </Field>
@@ -692,24 +697,24 @@ export function ListingWizard() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Включено гостей у базову ціну">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Включено гостей у базову ціну"
                       min={1}
+                      max={50}
                       value={form.includedGuests}
-                      onChange={(e) =>
-                        patchForm({ includedGuests: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                      onChange={(includedGuests) => patchForm({ includedGuests })}
                       className={fieldInputClass}
                     />
                   </Field>
                   <Field label="Доплата за додаткового гостя / ніч">
-                    <input
-                      type="number"
+                    <NumericInput
+                      aria-label="Доплата за додаткового гостя / ніч"
                       min={0}
-                      value={form.extraGuestFee || ""}
-                      onChange={(e) =>
-                        patchForm({ extraGuestFee: Math.max(0, Number(e.target.value) || 0) })
-                      }
+                      max={1_000_000}
+                      emptyValue={0}
+                      value={form.extraGuestFee}
+                      onChange={(extraGuestFee) => patchForm({ extraGuestFee })}
+                      placeholder="0"
                       className={fieldInputClass}
                     />
                   </Field>

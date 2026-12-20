@@ -8,7 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -58,10 +58,18 @@ const LEGACY_PATH_REDIRECTS: Record<string, string> = {
   "/admin/disputes": "/control/complaints",
 };
 
-function getRescuedNotFoundHref(
+function joinBasePath(basePrefix: string, internalPath: string): string {
+  const cleanInternal = internalPath.startsWith("/") ? internalPath : `/${internalPath}`;
+  if (!basePrefix) return cleanInternal;
+  if (cleanInternal === "/") return `${basePrefix}/`;
+  return `${basePrefix}${cleanInternal}`;
+}
+
+export function getRescuedNotFoundHref(
   routerPathname?: string,
   routerSearch?: string,
   routerHash?: string,
+  rawBase?: string,
 ): string | null {
   const rawPath =
     routerPathname || (typeof window !== "undefined" ? window.location.pathname : "");
@@ -71,50 +79,66 @@ function getRescuedNotFoundHref(
     routerHash ?? (typeof window !== "undefined" ? window.location.hash : "");
   if (!rawPath) return null;
 
-  const normalized = normalizeSpaInitialPath(rawPath, rawSearch, rawHash);
-  if (normalized) {
-    const basePrefix = getAppBasePath();
-    return basePrefix && normalized.startsWith(basePrefix)
-      ? normalized.slice(basePrefix.length) || "/"
-      : normalized;
+  const basePrefix = getAppBasePath(rawBase);
+  const currentUrl = `${rawPath}${rawSearch}${rawHash}`;
+
+  const normalized = normalizeSpaInitialPath(rawPath, rawSearch, rawHash, rawBase);
+  if (normalized && normalized !== currentUrl) {
+    return normalized;
   }
-  const basePrefix = getAppBasePath();
-  const relativePath =
-    basePrefix && rawPath.startsWith(basePrefix) ? rawPath.slice(basePrefix.length) || "/" : rawPath;
-  const trimmedPath = relativePath.replace(/\/+$/, "").toLowerCase();
+
+  const lowerRaw = rawPath.toLowerCase();
+  const lowerBase = basePrefix.toLowerCase();
+  const hasBasePrefix =
+    Boolean(basePrefix) &&
+    (lowerRaw === lowerBase || lowerRaw.startsWith(`${lowerBase}/`));
+  const relativePath = hasBasePrefix ? rawPath.slice(basePrefix.length) || "/" : rawPath;
+  const trimmedPath = relativePath.replace(/\/+$/, "").toLowerCase() || "/";
+
+  const buildPublicTarget = (internalPath: string, includeHash = false): string | null => {
+    const publicPath = joinBasePath(basePrefix, internalPath);
+    const candidate = `${publicPath}${rawSearch}${includeHash ? rawHash : ""}`;
+    // Prevent self-redirect infinite loops on both root and subpath deployments
+    const currentComparable = `${rawPath.replace(/\/+$/, "") || "/"}${rawSearch}${includeHash ? rawHash : ""}`;
+    const candidateComparable = `${publicPath.replace(/\/+$/, "") || "/"}${rawSearch}${includeHash ? rawHash : ""}`;
+    if (candidate === currentUrl || candidateComparable === currentComparable) {
+      return null;
+    }
+    return candidate;
+  };
 
   if (
     trimmedPath.endsWith("/auth/callback") ||
     hasAuthCallbackParams(rawSearch, rawHash)
   ) {
-    return `/auth/callback${rawSearch}${rawHash}`;
+    return buildPublicTarget("/auth/callback", true);
   }
 
   if (trimmedPath in LEGACY_PATH_REDIRECTS) {
-    return `${LEGACY_PATH_REDIRECTS[trimmedPath]}${rawSearch}`;
+    return buildPublicTarget(LEGACY_PATH_REDIRECTS[trimmedPath]!);
   }
   if (trimmedPath.startsWith("/admin/")) {
     const suffix = trimmedPath.slice("/admin".length);
     const mapped = `/control${suffix}`;
-    return `${LEGACY_PATH_REDIRECTS[mapped] ?? mapped}${rawSearch}`;
+    return buildPublicTarget(LEGACY_PATH_REDIRECTS[mapped] ?? mapped);
   }
   if (trimmedPath.startsWith("/owner/")) {
-    return `/host${trimmedPath.slice("/owner".length)}${rawSearch}`;
+    return buildPublicTarget(`/host${trimmedPath.slice("/owner".length)}`);
   }
   if (trimmedPath.startsWith("/traveler/")) {
-    return `/account${trimmedPath.slice("/traveler".length)}${rawSearch}`;
+    return buildPublicTarget(`/account${trimmedPath.slice("/traveler".length)}`);
   }
   if (trimmedPath.startsWith("/cabinet/")) {
-    return `/account${trimmedPath.slice("/cabinet".length)}${rawSearch}`;
+    return buildPublicTarget(`/account${trimmedPath.slice("/cabinet".length)}`);
   }
-  if (trimmedPath.startsWith("/account/")) {
-    return `/account/bookings${rawSearch}`;
+  if (trimmedPath.startsWith("/account/") && trimmedPath !== "/account/bookings") {
+    return buildPublicTarget("/account/bookings");
   }
   if (trimmedPath.startsWith("/host/")) {
-    return `/host${rawSearch}`;
+    return buildPublicTarget("/host");
   }
   if (trimmedPath.startsWith("/control/")) {
-    return `/control${rawSearch}`;
+    return buildPublicTarget("/control");
   }
 
   return null;
@@ -123,14 +147,41 @@ function getRescuedNotFoundHref(
 function NotFoundComponent() {
   const router = useRouter();
   const loc = router.state.location;
-  const rescuedHref = getRescuedNotFoundHref(loc.pathname, loc.searchStr, loc.hash);
+  const routerBase = router.basepath && router.basepath !== "/" ? router.basepath : undefined;
+  const rescuedHref = getRescuedNotFoundHref(
+    loc.pathname,
+    loc.searchStr,
+    loc.hash,
+    routerBase,
+  );
+  const [redirectFailed, setRedirectFailed] = useState(false);
+  const attemptedHrefRef = useRef<string | null>(null);
 
   useEffect(() => {
+    setRedirectFailed(false);
     if (!rescuedHref) return;
-    void router.navigate({ href: rescuedHref, replace: true });
+    if (attemptedHrefRef.current === rescuedHref) {
+      setRedirectFailed(true);
+      return;
+    }
+    attemptedHrefRef.current = rescuedHref;
+
+    let cancelled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) setRedirectFailed(true);
+    }, 1200);
+
+    void Promise.resolve(router.navigate({ href: rescuedHref, replace: true })).catch(() => {
+      if (!cancelled) setRedirectFailed(true);
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
   }, [router, rescuedHref]);
 
-  if (rescuedHref) {
+  if (rescuedHref && !redirectFailed) {
     return (
       <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
         <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
@@ -294,18 +345,15 @@ function RootComponent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!hasAuthCallbackParams(window.location.search, window.location.hash)) return;
+    const routerBase = router.basepath && router.basepath !== "/" ? router.basepath : undefined;
     const normalized = normalizeSpaInitialPath(
       window.location.pathname,
       window.location.search,
       window.location.hash,
+      routerBase,
     );
     if (!normalized) return;
-    const basePrefix = getAppBasePath();
-    const relativeHref =
-      basePrefix && normalized.startsWith(basePrefix)
-        ? normalized.slice(basePrefix.length) || "/"
-        : normalized;
-    void router.navigate({ href: relativeHref, replace: true });
+    void router.navigate({ href: normalized, replace: true });
   }, [router]);
 
   return (

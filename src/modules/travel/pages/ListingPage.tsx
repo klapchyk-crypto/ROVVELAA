@@ -274,7 +274,7 @@ function BookingCard({
             "Очікуйте підтвердження власника. Після підтвердження дати закріпляться в календарі, оплата — безпосередньо власнику.",
         },
       );
-      void navigate({ to: "/account/bookings" });
+      await navigate({ to: "/account/bookings" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося створити бронювання");
     } finally {

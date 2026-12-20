@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Bell,
   CalendarCheck,
@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
+  canUseTestMode,
   currentUser,
   isTravelerOfRecord,
   loginWithGoogle,
@@ -41,7 +42,7 @@ import { Avatar } from "./primitives";
  * - Regular user: Мої бронювання · Мій профіль · Повідомлення · Обране · Стати власником / Здавати житло · Вийти
  * - Host: Мої бронювання · Мій профіль · Повідомлення · Обране · Кабінет власника · Вийти
  * - Admin: same + Адмін-панель
- * Never displays an artificial "Кабінет мандрівника" switcher and never mutates the user's primary role when opening personal pages.
+ * Uses real <Link> elements via DropdownMenuItem asChild so desktop & mobile touch navigation always resolves cleanly.
  */
 export function RoleMenu({
   compact = false,
@@ -54,16 +55,18 @@ export function RoleMenu({
   const session = useAuthSession();
   const navigate = useNavigate();
   const user = currentUser(app);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const isHost = Boolean(
     session.canHost || session.accountRole === "host" || user?.canHost || user?.role === "host",
   );
+  const includeTest = canUseTestMode(app, session);
 
   const activeBookingsCount = user
     ? app.bookings.filter(
         (b) =>
-          !b.isTest &&
+          (includeTest || !b.isTest) &&
           isTravelerOfRecord(b, user) &&
           ["pending", "awaiting_payment", "confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
             b.status,
@@ -90,6 +93,7 @@ export function RoleMenu({
   const hasUnreadBadge = unreadMessagesCount + unreadNotifsCount > 0;
 
   const handleGoogleSignIn = async () => {
+    setOpen(false);
     setBusy(true);
     try {
       await loginWithGoogle();
@@ -100,6 +104,7 @@ export function RoleMenu({
   };
 
   const handleSignOut = () => {
+    setOpen(false);
     void logoutAccount().then(() => {
       toast.success("Ви вийшли з облікового запису");
       void navigate({ to: "/", search: {} });
@@ -117,7 +122,7 @@ export function RoleMenu({
           : session.email ?? "";
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         data-testid="profile-menu-trigger"
         aria-label="Меню профілю"
@@ -164,20 +169,19 @@ export function RoleMenu({
 
         {!session.uid ? (
           <>
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/login" })}
-            >
-              <UserRound className="size-4 text-[#0F4C45]" />
-              <span className="flex-1 font-medium">
-                Увійти або зареєструватися
-                <span className="block text-[11px] font-normal text-neutral-600">
-                  Google або Email
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/login" onClick={() => setOpen(false)}>
+                <UserRound className="size-4 text-[#0F4C45]" />
+                <span className="flex-1 font-medium">
+                  Увійти або зареєструватися
+                  <span className="block text-[11px] font-normal text-neutral-600">
+                    Google або Email
+                  </span>
                 </span>
-              </span>
+              </Link>
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
+              className="min-h-[44px] cursor-pointer rounded-xl px-2.5"
               disabled={busy}
               onSelect={() => void handleGoogleSignIn()}
             >
@@ -190,41 +194,38 @@ export function RoleMenu({
               </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() =>
-                void navigate({
-                  to: "/login",
-                  search: { mode: "register", role: "host" } as never,
-                })
-              }
-            >
-              <Home className="size-4 text-[#0F4C45]" />
-              <span className="flex-1">
-                Стати власником / Здавати житло
-                <span className="block text-[11px] text-neutral-600">
-                  Опублікуйте своє житло на ROVVELA
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link
+                to="/login"
+                search={{ mode: "register", role: "host" } as never}
+                onClick={() => setOpen(false)}
+              >
+                <Home className="size-4 text-[#0F4C45]" />
+                <span className="flex-1">
+                  Стати власником / Здавати житло
+                  <span className="block text-[11px] text-neutral-600">
+                    Опублікуйте своє житло на ROVVELA
+                  </span>
                 </span>
-              </span>
+              </Link>
             </DropdownMenuItem>
           </>
         ) : !session.emailVerified ? (
           <>
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/login" })}
-            >
-              <MailCheck className="size-4 text-ember" />
-              <span className="flex-1">
-                Підтвердити електронну пошту
-                <span className="block text-[11px] text-neutral-600">
-                  Потрібно для бронювань і профілю
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/login" onClick={() => setOpen(false)}>
+                <MailCheck className="size-4 text-ember" />
+                <span className="flex-1">
+                  Підтвердити електронну пошту
+                  <span className="block text-[11px] text-neutral-600">
+                    Потрібно для бронювань і профілю
+                  </span>
                 </span>
-              </span>
+              </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5 text-destructive focus:text-destructive"
+              className="min-h-[44px] cursor-pointer rounded-xl px-2.5 text-destructive focus:text-destructive"
               onSelect={handleSignOut}
             >
               <LogOut className="size-4" />
@@ -234,122 +235,120 @@ export function RoleMenu({
         ) : (
           <>
             {/* Personal user items — identical for travelers, hosts, and admins */}
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/account/bookings" })}
-            >
-              <CalendarCheck className="size-4 text-[#0F4C45]" />
-              <span className="flex-1 font-medium">Мої бронювання</span>
-              {activeBookingsCount > 0 && (
-                <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
-                  {activeBookingsCount}
-                </span>
-              )}
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/account/bookings" onClick={() => setOpen(false)}>
+                <CalendarCheck className="size-4 text-[#0F4C45]" />
+                <span className="flex-1 font-medium">Мої бронювання</span>
+                {activeBookingsCount > 0 && (
+                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                    {activeBookingsCount}
+                  </span>
+                )}
+              </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/account/profile" })}
-            >
-              <UserRound className="size-4 text-[#0F4C45]" />
-              <span className="flex-1 font-medium">Мій профіль</span>
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/account/profile" onClick={() => setOpen(false)}>
+                <UserRound className="size-4 text-[#0F4C45]" />
+                <span className="flex-1 font-medium">Мій профіль</span>
+              </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/account/messages" })}
-            >
-              <MessageSquare className="size-4 text-[#0F4C45]" />
-              <span className="flex-1">Повідомлення</span>
-              {unreadMessagesCount > 0 && (
-                <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
-                  {unreadMessagesCount}
-                </span>
-              )}
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/account/messages" onClick={() => setOpen(false)}>
+                <MessageSquare className="size-4 text-[#0F4C45]" />
+                <span className="flex-1">Повідомлення</span>
+                {unreadMessagesCount > 0 && (
+                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                    {unreadMessagesCount}
+                  </span>
+                )}
+              </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/account/favorites" })}
-            >
-              <Heart className="size-4 text-[#0F4C45]" />
-              <span className="flex-1">Обране</span>
-              {app.favorites.length > 0 && (
-                <span className="tabular-nums text-xs text-neutral-500">
-                  {app.favorites.length}
-                </span>
-              )}
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/account/favorites" onClick={() => setOpen(false)}>
+                <Heart className="size-4 text-[#0F4C45]" />
+                <span className="flex-1">Обране</span>
+                {app.favorites.length > 0 && (
+                  <span className="tabular-nums text-xs text-neutral-500">
+                    {app.favorites.length}
+                  </span>
+                )}
+              </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5"
-              onSelect={() => void navigate({ to: "/account/notifications" })}
-            >
-              <Bell className="size-4 text-[#0F4C45]" />
-              <span className="flex-1">Сповіщення</span>
-              {unreadNotifsCount > 0 && (
-                <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
-                  {unreadNotifsCount}
-                </span>
-              )}
+            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <Link to="/account/notifications" onClick={() => setOpen(false)}>
+                <Bell className="size-4 text-[#0F4C45]" />
+                <span className="flex-1">Сповіщення</span>
+                {unreadNotifsCount > 0 && (
+                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                    {unreadNotifsCount}
+                  </span>
+                )}
+              </Link>
             </DropdownMenuItem>
 
             <DropdownMenuSeparator />
 
             {/* Hosting section: either Become a Host (same account) or open Host Cabinet */}
             {isHost || session.isAdmin ? (
-              <DropdownMenuItem
-                className="min-h-[44px] rounded-xl px-2.5"
-                onSelect={() => {
-                  if (!session.isAdmin) setRole("host");
-                  void navigate({ to: "/host" });
-                }}
-              >
-                <KeyRound className="size-4 text-[#0F4C45]" />
-                <span className="flex-1 font-medium">
-                  Кабінет власника
-                  <span className="block text-[11px] font-normal text-neutral-600">
-                    Об&apos;єкти, календар, бронювання та фінанси
+              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+                <Link
+                  to="/host"
+                  onClick={() => {
+                    if (!session.isAdmin) setRole("host");
+                    setOpen(false);
+                  }}
+                >
+                  <KeyRound className="size-4 text-[#0F4C45]" />
+                  <span className="flex-1 font-medium">
+                    Кабінет власника
+                    <span className="block text-[11px] font-normal text-neutral-600">
+                      Об&apos;єкти, календар, бронювання та фінанси
+                    </span>
                   </span>
-                </span>
+                </Link>
               </DropdownMenuItem>
             ) : (
-              <DropdownMenuItem
-                className="min-h-[44px] rounded-xl px-2.5"
-                onSelect={() => void navigate({ to: "/host" })}
-              >
-                <Home className="size-4 text-[#0F4C45]" />
-                <span className="flex-1 font-medium">
-                  Стати власником / Здавати житло
-                  <span className="block text-[11px] font-normal text-neutral-600">
-                    Підключіть житло без нового акаунта
+              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+                <Link to="/host" onClick={() => setOpen(false)}>
+                  <Home className="size-4 text-[#0F4C45]" />
+                  <span className="flex-1 font-medium">
+                    Стати власником / Здавати житло
+                    <span className="block text-[11px] font-normal text-neutral-600">
+                      Підключіть житло без нового акаунта
+                    </span>
                   </span>
-                </span>
+                </Link>
               </DropdownMenuItem>
             )}
 
             {session.isAdmin && (
-              <DropdownMenuItem
-                className="min-h-[44px] rounded-xl px-2.5"
-                onSelect={() => {
-                  setRole("admin");
-                  void navigate({ to: "/control" });
-                }}
-              >
-                <ShieldCheck className="size-4 text-slate-900" />
-                <span className="flex-1 font-medium">
-                  Адмін-панель
-                  <span className="block text-[11px] font-normal text-neutral-600">
-                    ROVVELA CONTROL
+              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+                <Link
+                  to="/control"
+                  onClick={() => {
+                    setRole("admin");
+                    setOpen(false);
+                  }}
+                >
+                  <ShieldCheck className="size-4 text-slate-900" />
+                  <span className="flex-1 font-medium">
+                    Адмін-панель
+                    <span className="block text-[11px] font-normal text-neutral-600">
+                      ROVVELA CONTROL
+                    </span>
                   </span>
-                </span>
+                </Link>
               </DropdownMenuItem>
             )}
 
             <DropdownMenuSeparator />
 
             <DropdownMenuItem
-              className="min-h-[44px] rounded-xl px-2.5 text-destructive focus:text-destructive"
+              className="min-h-[44px] cursor-pointer rounded-xl px-2.5 text-destructive focus:text-destructive"
               onSelect={handleSignOut}
             >
               <LogOut className="size-4" />

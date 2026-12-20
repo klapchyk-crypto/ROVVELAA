@@ -18,8 +18,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { money } from "@/modules/shared/format";
+import { isListingDeleted } from "@/modules/shared/rules";
 import {
   addReview,
+  canUseTestMode,
   cancelBookingWithPolicyRefund,
   currentUser,
   isTravelerOfRecord,
@@ -50,14 +52,15 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
   const [disputeReason, setDisputeReason] = useState<string>("");
 
   const me = currentUser(app);
+  const includeTest = canUseTestMode(app, session);
   const firstName = (me?.name ?? session.displayName ?? "").trim().split(/\s+/)[0] || "Мандрівнику";
 
   const myBookings = useMemo(() => {
     if (!me) return [];
     return app.bookings
-      .filter((b) => !b.isTest && isTravelerOfRecord(b, me))
+      .filter((b) => (includeTest || !b.isTest) && isTravelerOfRecord(b, me))
       .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-  }, [app.bookings, me]);
+  }, [app.bookings, includeTest, me]);
 
   const activeList = useMemo(
     () =>
@@ -295,6 +298,11 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
                         <BookingStatusLabel status={b.status} />
+                        {b.isTest && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            TEST
+                          </span>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{b.id}</span>
                         {listing?.city && (
@@ -549,7 +557,10 @@ export function TravelerFavoritesPage() {
   const app = useApp();
 
   const savedListings = useMemo(
-    () => app.listings.filter((l) => app.favorites.includes(l.id) && l.status === "published"),
+    () =>
+      app.listings.filter(
+        (l) => app.favorites.includes(l.id) && !isListingDeleted(l) && l.status === "published",
+      ),
     [app.listings, app.favorites],
   );
 

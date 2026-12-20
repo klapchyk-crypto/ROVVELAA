@@ -236,6 +236,14 @@ export function normalizeSpaInitialPath(
     if (legacyPrefixMatch) {
       targetPath = legacyPrefixMatch[1] || "/";
     }
+  } else {
+    const lowerTarget = targetPath.toLowerCase();
+    const lowerBase = basePrefix.toLowerCase();
+    if (lowerTarget === lowerBase) {
+      targetPath = basePrefix;
+    } else if (lowerTarget.startsWith(`${lowerBase}/`) && !targetPath.startsWith(`${basePrefix}/`)) {
+      targetPath = `${basePrefix}${targetPath.slice(basePrefix.length)}`;
+    }
   }
 
   if (targetPath.length > 1 && targetPath !== `${basePrefix}/` && targetPath.endsWith("/")) {

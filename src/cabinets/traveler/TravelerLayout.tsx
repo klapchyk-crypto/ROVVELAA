@@ -8,7 +8,13 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { currentUser, isTravelerOfRecord, useApp } from "@/modules/shared/store";
+import {
+  canUseTestMode,
+  currentUser,
+  isTravelerOfRecord,
+  useApp,
+  useAuthSession,
+} from "@/modules/shared/store";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { AuthRoleGate } from "../shared/AuthRoleGate";
 
@@ -40,13 +46,15 @@ function isMatch(pathname: string, item: NavItem): boolean {
  */
 export function TravelerLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
+  const session = useAuthSession();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const me = currentUser(app);
+  const includeTest = canUseTestMode(app, session);
   const activeCount = me
     ? app.bookings.filter(
         (b) =>
-          !b.isTest &&
+          (includeTest || !b.isTest) &&
           isTravelerOfRecord(b, me) &&
           ["pending", "awaiting_payment", "confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
             b.status,

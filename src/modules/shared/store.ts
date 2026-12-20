@@ -473,7 +473,7 @@ export function isVerifiedCommercialReady(session: AuthSession = authSession): b
 
 export function assertVerifiedSession(opts?: { adminOnly?: boolean }): void {
   if (isTestEnvironment()) {
-    if (opts?.adminOnly && authSession.uid && !authSession.isAdmin && state.role !== "admin") {
+    if (opts?.adminOnly && authSession.uid && !authSession.isAdmin && getState().role !== "admin") {
       throw new Error("Ця дія доступна лише адміністратору ROVVELA CONTROL.");
     }
     return;
@@ -1245,7 +1245,8 @@ export function createBooking(
   setState((s) => {
     const l = s.listings.find((x) => x.id === listingId);
     const me = currentUser(s);
-    if (!l || !me || !s.role || me.status === "blocked") {
+    const effectiveRole = s.role ?? (authSession.uid ? (authSession.accountRole ?? me?.role ?? "traveler") : null);
+    if (!l || !me || !effectiveRole || me.status === "blocked") {
       throw new Error("Бронювання недоступне");
     }
     const hostUser = s.users.find((u) => u.id === l.hostId || (l.hostUid && u.uid === l.hostUid));
