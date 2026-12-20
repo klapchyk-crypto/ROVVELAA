@@ -183,10 +183,11 @@ describe("ROVELA NEXT — Supabase + Netlify Production Migration Verification",
     expect(accountPages).not.toContain("Supabase профіль");
     expect(accountPages).not.toContain("<DemoTag>Supabase Auth</DemoTag>");
 
-    // Verify GitHub Pages redirect URLs are registered in supabase/config.toml
+    // Verify canonical Vercel Production redirect URLs are registered in supabase/config.toml
     const supabaseConfig = readFileSync(path.join(ROOT, "supabase", "config.toml"), "utf8");
-    expect(supabaseConfig).toContain("https://klapchyk-crypto.github.io/rovvela-aistudio/**");
-    expect(supabaseConfig).toContain("https://klapchyk-crypto.github.io/rovvela-aistudio/auth/callback");
+    expect(supabaseConfig).toContain('site_url = "https://rovvelaa.vercel.app"');
+    expect(supabaseConfig).toContain("https://rovvelaa.vercel.app/**");
+    expect(supabaseConfig).toContain("https://rovvelaa.vercel.app/auth/callback");
 
     // Verify rovela-demo:// URLs resolve to real Vite asset URLs and HTTPS URLs pass through unchanged
     const resolvedDemo = resolveListingPhotoUrl("rovela-demo://villa1");

@@ -1,4 +1,4 @@
-# ROVVELA NEXT — Supabase CLI configuration
+# ROVVELAA — Supabase CLI configuration
 # Replace project_id or link your own Supabase project via:
 #   npx supabase link --project-ref <YOUR_PROJECT_REF>
 project_id = "rovela-next"
@@ -12,20 +12,11 @@ max_rows = 1000
 
 [auth]
 enabled = true
-site_url = "https://rovvela-aistudio.netlify.app"
+site_url = "https://rovvelaa.vercel.app"
 additional_redirect_urls = [
-  "https://*.vercel.app/**",
-  "https://*.vercel.app/auth/callback",
-  "https://*.vercel.app/login",
-  "https://klapchyk-crypto.github.io/rovvela-aistudio/**",
-  "https://klapchyk-crypto.github.io/rovvela-aistudio/auth/callback",
-  "https://klapchyk-crypto.github.io/rovvela-aistudio/login",
-  "https://rovvela-aistudio.netlify.app/**",
-  "https://rovvela-aistudio.netlify.app/auth/callback",
-  "https://rovvela-aistudio.netlify.app/login",
-  "https://rovvela.com/**",
-  "https://rovvela.com/auth/callback",
-  "https://rovvela.com/login",
+  "https://rovvelaa.vercel.app/**",
+  "https://rovvelaa.vercel.app/auth/callback",
+  "https://rovvelaa.vercel.app/login",
   "http://localhost:3000/**",
   "http://localhost:3000/auth/callback",
 ]

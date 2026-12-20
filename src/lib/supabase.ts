@@ -4,7 +4,12 @@ import {
   type SupabaseClient,
   type User as SupaUser,
 } from "@supabase/supabase-js";
-import { getAuthRedirectUrl, hasAuthCallbackParams } from "./site-config";
+import {
+  getAuthRedirectUrl,
+  getCanonicalProductionRedirectUrl,
+  hasAuthCallbackParams,
+  SITE_PRODUCTION_AUTH_ORIGIN,
+} from "./site-config";
 
 export type SelfRegistrableRole = "traveler" | "host";
 
@@ -799,6 +804,9 @@ export function formatAuthError(err: unknown): string {
   if (lower.includes("otp_expired") || lower.includes("invalid or has expired")) {
     return "Посилання для підтвердження недійсне або його термін дії минув. Надішліть лист повторно.";
   }
+  if (lower.includes("code verifier") || lower.includes("pkce")) {
+    return `Сесію авторизації розпочато на іншому домені або у застарілій вкладці. Повторіть вхід на ${SITE_PRODUCTION_AUTH_ORIGIN}.`;
+  }
 
   const classified = classifySupabaseError(err);
   if (
@@ -1221,6 +1229,14 @@ export async function signInWithOAuthProvider(
   provider: OAuthProviderId,
   options?: { requestedRole?: SelfRegistrableRole },
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    const canonicalHref = getCanonicalProductionRedirectUrl(window.location);
+    if (canonicalHref) {
+      window.location.replace(canonicalHref);
+      return;
+    }
+  }
+
   const client = await requireClient();
   // Always perform a fresh live check against Supabase /auth/v1/settings (no stale cache)
   // so enabling a provider in Supabase works immediately without reloading the page.

@@ -1,5 +1,5 @@
 /* ROVVELAA Production Service Worker — Offline Shell, Asset Caching, Instant Update & Web Push */
-const CACHE_VERSION = "rovvelaa-v2";
+const CACHE_VERSION = "rovvelaa-v3";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const FONT_CACHE = `${CACHE_VERSION}-fonts`;
@@ -49,9 +49,10 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // Never intercept Supabase auth/API or internal /api requests — always go straight to network
+  // Never intercept Supabase auth/API, /auth/ callbacks, or internal /api requests — always go straight to network
   if (
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/auth/") ||
     url.hostname.endsWith(".supabase.co") ||
     url.hostname.endsWith(".supabase.in")
   ) {

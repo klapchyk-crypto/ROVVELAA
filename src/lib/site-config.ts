@@ -1,15 +1,15 @@
 /**
  * Centralized public brand, canonical domain, auth redirect, and email configuration
- * for ROVVELA NEXT.
+ * for ROVVELAA.
  *
+ * Canonical Production Domain: https://rovvelaa.vercel.app
  * Technical compatibility keys (storage keys, API headers, Realtime channels, SQL schema)
  * intentionally remain separate and unchanged.
  */
 
 export const SITE_BRAND = "ROVVELA";
-export const SITE_CANONICAL_ORIGIN = "https://rovvela.com";
-export const SITE_PRODUCTION_AUTH_ORIGIN = "https://rovvela-aistudio.netlify.app";
-export const SITE_WWW_HOST = "www.rovvela.com";
+export const SITE_CANONICAL_ORIGIN = "https://rovvelaa.vercel.app";
+export const SITE_PRODUCTION_AUTH_ORIGIN = "https://rovvelaa.vercel.app";
 
 export const SITE_EMAILS = {
   info: "info@rovvela.com",
@@ -17,6 +17,14 @@ export const SITE_EMAILS = {
   noreply: "noreply@rovvela.com",
   defaultFrom: "ROVVELA <noreply@rovvela.com>",
 } as const;
+
+const DEPRECATED_OR_INVALID_HOSTS = new Set([
+  "rovella.vercel.app",
+  "www.rovella.vercel.app",
+  "rovvela-aistudio.netlify.app",
+  "rovvela.com",
+  "www.rovvela.com",
+]);
 
 function normalizeOrigin(raw: string | undefined): string {
   if (!raw) return "";
@@ -41,11 +49,54 @@ export function isLocalOrigin(origin: string): boolean {
   }
 }
 
+export function isDeprecatedOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    return DEPRECATED_OR_INVALID_HOSTS.has(hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isEphemeralPreviewOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    const lower = hostname.toLowerCase();
+    return lower.endsWith(".run.app") && /^(?:ais-dev-|ais-pre-)/.test(lower);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Resolves the canonical public origin for SEO metadata (canonical link, og:url).
- * Prefers explicitly configured VITE_APP_URL / APP_URL and defaults to https://rovvela.com.
+ * Returns true when the given origin is a transient Vercel Preview/Deployment URL
+ * (e.g. https://rovvelaa-3fhihttrx-rovvela.vercel.app) rather than the single
+ * canonical Production Domain (https://rovvelaa.vercel.app).
  */
-export function getCanonicalOrigin(): string {
+export function isVercelPreviewOrigin(
+  origin: string,
+  canonicalOrigin = SITE_PRODUCTION_AUTH_ORIGIN,
+): boolean {
+  try {
+    const parsed = new URL(origin);
+    const canonical = new URL(canonicalOrigin);
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith(".vercel.app")) {
+      return false;
+    }
+    if (parsed.origin.toLowerCase() === SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase()) {
+      return false;
+    }
+    return parsed.origin.toLowerCase() !== canonical.origin.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function readConfiguredOrigin(explicit?: string): string {
+  if (explicit !== undefined) {
+    return normalizeOrigin(explicit);
+  }
   const viteOrigin =
     typeof import.meta !== "undefined" && import.meta.env
       ? normalizeOrigin(import.meta.env.VITE_APP_URL)
@@ -53,11 +104,37 @@ export function getCanonicalOrigin(): string {
   if (viteOrigin) return viteOrigin;
 
   if (typeof process !== "undefined" && process.env) {
-    const serverOrigin = normalizeOrigin(process.env["APP_URL"] || process.env["VITE_APP_URL"]);
-    if (serverOrigin) return serverOrigin;
+    return normalizeOrigin(process.env["APP_URL"] || process.env["VITE_APP_URL"]);
   }
 
-  return SITE_CANONICAL_ORIGIN;
+  return "";
+}
+
+/**
+ * Resolves the single trusted Production Domain for ROVVELAA.
+ * Rejects localhost, transient Vercel preview hosts, ephemeral AI Studio preview hosts,
+ * and deprecated/typo domains (such as rovella.vercel.app, rovvela-aistudio.netlify.app, or rovvela.com).
+ */
+export function getProductionOrigin(configuredOrigin?: string): string {
+  const candidate = readConfiguredOrigin(configuredOrigin);
+  if (
+    candidate &&
+    !isLocalOrigin(candidate) &&
+    !isDeprecatedOrigin(candidate) &&
+    !isEphemeralPreviewOrigin(candidate) &&
+    !isVercelPreviewOrigin(candidate, SITE_PRODUCTION_AUTH_ORIGIN)
+  ) {
+    return candidate;
+  }
+  return SITE_PRODUCTION_AUTH_ORIGIN;
+}
+
+/**
+ * Resolves the canonical public origin for SEO metadata (canonical link, og:url).
+ * Defaults to https://rovvelaa.vercel.app.
+ */
+export function getCanonicalOrigin(): string {
+  return getProductionOrigin();
 }
 
 /**
@@ -75,14 +152,110 @@ export interface ResolveAuthOriginOptions {
   isProd?: boolean;
 }
 
+export interface CanonicalRedirectLocation {
+  origin?: string;
+  pathname?: string;
+  search?: string;
+  hash?: string;
+}
+
+/**
+ * When a production build is opened on a transient Vercel Preview URL
+ * (e.g. https://rovvelaa-3fhihttrx-rovvela.vercel.app) or a deprecated alias,
+ * returns the exact equivalent URL on the single canonical Production Domain
+ * (https://rovvelaa.vercel.app) so authentication and PKCE always start and finish
+ * on the same origin without losing `code_verifier`.
+ *
+ * Localhost development, test environments, AI Studio Preview (*.run.app), and
+ * requests already on the canonical Production Domain return null.
+ */
+export function getCanonicalProductionRedirectUrl(
+  locationLike?: CanonicalRedirectLocation,
+  options?: { configuredOrigin?: string; isProd?: boolean },
+): string | null {
+  const isProd =
+    options?.isProd ??
+    Boolean(
+      typeof import.meta !== "undefined" &&
+      import.meta.env?.PROD &&
+      import.meta.env?.MODE !== "test",
+    );
+
+  if (!isProd) {
+    return null;
+  }
+
+  const browserOrigin = normalizeOrigin(
+    locationLike?.origin !== undefined
+      ? locationLike.origin
+      : typeof window !== "undefined"
+        ? window.location?.origin
+        : undefined,
+  );
+  if (!browserOrigin || isLocalOrigin(browserOrigin)) {
+    return null;
+  }
+
+  const targetOrigin = getProductionOrigin(options?.configuredOrigin);
+  if (browserOrigin.toLowerCase() === targetOrigin.toLowerCase()) {
+    return null;
+  }
+
+  const shouldConsolidate =
+    isVercelPreviewOrigin(browserOrigin, targetOrigin) || isDeprecatedOrigin(browserOrigin);
+  if (!shouldConsolidate) {
+    return null;
+  }
+
+  const rawPathname =
+    locationLike?.pathname !== undefined
+      ? locationLike.pathname
+      : typeof window !== "undefined"
+        ? window.location?.pathname
+        : "/";
+  const rawSearch =
+    locationLike?.search !== undefined
+      ? locationLike.search
+      : typeof window !== "undefined"
+        ? window.location?.search
+        : "";
+  const rawHash =
+    locationLike?.hash !== undefined
+      ? locationLike.hash
+      : typeof window !== "undefined"
+        ? window.location?.hash
+        : "";
+
+  // Never bounce an in-flight PKCE ?code= callback away from the origin that holds its verifier
+  const cleanSearch = rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch;
+  if (new URLSearchParams(cleanSearch).has("code")) {
+    return null;
+  }
+
+  const safePath =
+    rawPathname &&
+    rawPathname.startsWith("/") &&
+    !rawPathname.startsWith("//") &&
+    !rawPathname.includes("\\")
+      ? rawPathname.replace(/\/{2,}/g, "/")
+      : "/";
+
+  const normalizedRelative =
+    normalizeSpaInitialPath(safePath, rawSearch, rawHash, "/") ??
+    `${safePath}${rawSearch}${rawHash}`;
+
+  return `${targetOrigin}${normalizedRelative}`;
+}
+
 /**
  * Resolves the origin for Supabase Auth callbacks (email verification, OAuth, password recovery).
  *
- * - On any live HTTPS deployment (e.g. https://rovvela-aistudio.netlify.app or https://rovvela.com),
- *   uses the active browser origin.
+ * - On the canonical Production Domain (https://rovvelaa.vercel.app), uses that exact origin.
+ * - On transient Vercel Preview URLs or deprecated origins, resolves to the single canonical
+ *   Production Domain (paired with pre-auth canonical redirect so PKCE verifier stays same-origin).
  * - During local development (non-production builds on localhost / 127.0.0.1), preserves localhost.
- * - In production builds, strictly forbids localhost/127.0.0.1 and falls back to a configured
- *   non-local origin or https://rovvela-aistudio.netlify.app.
+ * - In production builds, strictly forbids localhost/127.0.0.1 and falls back to
+ *   https://rovvelaa.vercel.app.
  */
 export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
   const isProd =
@@ -93,6 +266,8 @@ export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
       import.meta.env?.MODE !== "test",
     );
 
+  const targetProdOrigin = getProductionOrigin(options?.configuredOrigin);
+
   const browserOrigin = normalizeOrigin(
     options?.browserOrigin !== undefined
       ? options.browserOrigin
@@ -102,39 +277,25 @@ export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
   );
 
   if (browserOrigin) {
-    if (!isLocalOrigin(browserOrigin)) {
-      return browserOrigin;
+    if (isLocalOrigin(browserOrigin)) {
+      return isProd ? targetProdOrigin : browserOrigin;
     }
-    if (!isProd) {
-      return browserOrigin;
+    if (
+      isVercelPreviewOrigin(browserOrigin, targetProdOrigin) ||
+      isDeprecatedOrigin(browserOrigin)
+    ) {
+      return targetProdOrigin;
     }
+    return browserOrigin;
   }
 
-  const configuredOrigin =
-    options?.configuredOrigin !== undefined
-      ? normalizeOrigin(options.configuredOrigin)
-      : normalizeOrigin(
-          typeof import.meta !== "undefined" && import.meta.env
-            ? import.meta.env.VITE_APP_URL
-            : undefined,
-        ) ||
-        normalizeOrigin(
-          typeof process !== "undefined" && process.env
-            ? process.env["APP_URL"] || process.env["VITE_APP_URL"]
-            : undefined,
-        );
-
-  if (configuredOrigin && !isLocalOrigin(configuredOrigin)) {
-    return configuredOrigin;
-  }
-
-  return SITE_PRODUCTION_AUTH_ORIGIN;
+  return targetProdOrigin;
 }
 
 /**
  * Returns the normalized Vite base path prefix without a trailing slash:
  * - "" for root deployments ("/")
- * - "/repo-name" for subpath deployments (e.g. GitHub Pages "/repo-name/")
+ * - "/repo-name" for subpath deployments
  */
 export function getAppBasePath(rawBase?: string): string {
   const source =
@@ -151,7 +312,7 @@ export function getAppBasePath(rawBase?: string): string {
 
 /**
  * Resolves a public/ static asset path relative to the active Vite base path
- * (e.g. "data/ua-settlements.json" -> "/data/ua-settlements.json" or "/repo/data/ua-settlements.json").
+ * (e.g. "data/ua-settlements.json" -> "/data/ua-settlements.json").
  */
 export function resolvePublicAssetUrl(assetPath: string, rawBase?: string): string {
   const cleanAsset = assetPath.replace(/^\/+/, "");
@@ -161,12 +322,15 @@ export function resolvePublicAssetUrl(assetPath: string, rawBase?: string): stri
 
 /**
  * Resolves the safe runtime redirect URL for Supabase Auth callbacks
- * (OAuth login, email confirmation, password recovery), preserving subpath base if deployed on GitHub Pages.
+ * (OAuth login, email confirmation, password recovery) on the single canonical domain.
  */
-export function getAuthRedirectUrl(pathname = "/login"): string {
+export function getAuthRedirectUrl(
+  pathname = "/login",
+  options?: ResolveAuthOriginOptions,
+): string {
   const basePrefix = getAppBasePath();
   const normalizedPath = pathname.startsWith("/") ? pathname : `/${pathname}`;
-  return `${resolveAuthOrigin()}${basePrefix}${normalizedPath}`;
+  return `${resolveAuthOrigin(options)}${basePrefix}${normalizedPath}`;
 }
 
 /**
@@ -228,7 +392,7 @@ export function normalizeSpaInitialPath(
 
   let targetPath = pathname.replace(/\/{2,}/g, "/");
 
-  // On root deployments (Vercel, Netlify, AI Studio, rovvela.com), strip stale GitHub Pages repo prefixes
+  // On root deployments (Vercel, AI Studio), strip stale subpath repo prefixes
   if (!basePrefix) {
     const legacyPrefixMatch = targetPath.match(
       /^\/(?:rovvela-aistudio|rovvelaa|rovvela-next)(\/.*)?$/i,
