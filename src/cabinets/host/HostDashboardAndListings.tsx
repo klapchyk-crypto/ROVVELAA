@@ -37,8 +37,9 @@ import {
   startNewDraft,
   useApp,
   useAuthSession,
+  useCatalogSync,
 } from "@/modules/shared/store";
-import { HostAddListingPage } from "./ListingWizard";
+import { ListingWizard } from "./ListingWizard";
 
 export function HostHomePage() {
   const app = useApp();
@@ -426,8 +427,14 @@ export function HostHomePage() {
                         size="sm"
                         variant="outline"
                         onClick={() => {
-                          editListingAsDraft(l.id);
-                          void navigate({ to: "/host/listings/$id/edit", params: { id: l.id } });
+                          try {
+                            editListingAsDraft(l.id);
+                            void navigate({ to: "/host/listings/$id/edit", params: { id: l.id } });
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error ? err.message : "Не вдалося відкрити редагування",
+                            );
+                          }
                         }}
                         className="h-9 flex-1 rounded-xl bg-white"
                       >
@@ -620,8 +627,14 @@ export function HostListingsPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      editListingAsDraft(l.id);
-                      void navigate({ to: "/host/listings/$id/edit", params: { id: l.id } });
+                      try {
+                        editListingAsDraft(l.id);
+                        void navigate({ to: "/host/listings/$id/edit", params: { id: l.id } });
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "Не вдалося відкрити редагування",
+                        );
+                      }
                     }}
                     className="h-10 rounded-xl bg-white"
                   >
@@ -702,20 +715,63 @@ export function HostListingsPage() {
 
 export function HostEditListingPage({ listingId }: { listingId: string }) {
   const app = useApp();
-  const exists = app.listings.some((l) => l.id === listingId && !isListingDeleted(l));
+  const session = useAuthSession();
+  const catalogSync = useCatalogSync();
+  const me = currentUser(app);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const listing = useMemo(
+    () => app.listings.find((l) => l.id === listingId && !isListingDeleted(l)),
+    [app.listings, listingId],
+  );
+
+  const isAdminActor = Boolean(
+    session.isAdmin || (import.meta.env.MODE === "test" && app.role === "admin"),
+  );
+  const canManage = Boolean(listing && (isAdminActor || isOwnerOfListing(listing, me)));
+  const isBlockedForHost = Boolean(listing && listing.status === "blocked" && !isAdminActor);
+  const isSyncPending = Boolean(
+    session.syncing || catalogSync.status === "loading" || catalogSync.refreshing,
+  );
 
   useEffect(() => {
-    if (exists && app.draft?.listingId !== listingId) {
-      editListingAsDraft(listingId);
-    }
-  }, [exists, listingId, app.draft?.listingId]);
+    setLoadError(null);
+  }, [listingId]);
 
-  if (!exists) {
+  useEffect(() => {
+    if (!listing || !canManage || isBlockedForHost) return;
+    if (app.draft?.listingId === listingId) return;
+    try {
+      editListingAsDraft(listingId);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Не вдалося підготувати дані об'єкта до редагування",
+      );
+    }
+  }, [listing, canManage, isBlockedForHost, listingId, app.draft?.listingId]);
+
+  if (!listing && isSyncPending) {
+    return (
+      <div
+        className="flex min-h-[40vh] w-full flex-col items-center justify-center gap-3 p-6"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#085C5E]/20 border-t-[#085C5E]" />
+        <p className="text-sm text-neutral-600">Завантаження даних об&apos;єкта…</p>
+      </div>
+    );
+  }
+
+  if (!listing) {
     return (
       <div className="glass-sheet rounded-3xl p-8 text-center">
         <h2 className="font-display text-lg font-semibold text-neutral-950">
           Об&apos;єкт не знайдено
         </h2>
+        <p className="mt-2 text-sm text-neutral-600">
+          Можливо, оголошення було видалено або посилання застаріло.
+        </p>
         <Button asChild className="mt-4 h-10 rounded-xl bg-[#0F4C45] text-white">
           <Link to="/host/listings">Повернутися до моїх об&apos;єктів</Link>
         </Button>
@@ -723,5 +779,81 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
     );
   }
 
-  return <HostAddListingPage />;
+  if (!canManage) {
+    return (
+      <div className="glass-sheet rounded-3xl p-8 text-center">
+        <h2 className="font-display text-lg font-semibold text-neutral-950">
+          Доступ до редагування обмежено
+        </h2>
+        <p className="mt-2 text-sm text-neutral-600">
+          Ви можете редагувати лише власні об&apos;єкти розміщення.
+        </p>
+        <Button asChild className="mt-4 h-10 rounded-xl bg-[#0F4C45] text-white">
+          <Link to="/host/listings">Повернутися до моїх об&apos;єктів</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  if (isBlockedForHost) {
+    return (
+      <div className="glass-sheet rounded-3xl p-8 text-center">
+        <h2 className="font-display text-lg font-semibold text-neutral-950">
+          Об&apos;єкт заблоковано адміністратором
+        </h2>
+        <p className="mt-2 text-sm text-neutral-600">
+          {listing.moderationNote ||
+            "Заблоковане оголошення може змінити або відновити лише адміністратор ROVVELA CONTROL."}
+        </p>
+        <Button asChild className="mt-4 h-10 rounded-xl bg-[#0F4C45] text-white">
+          <Link to="/host/listings">Повернутися до моїх об&apos;єктів</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="glass-sheet rounded-3xl p-8 text-center">
+        <h2 className="font-display text-lg font-semibold text-neutral-950">
+          Не вдалося відкрити редагування
+        </h2>
+        <p className="mt-2 text-sm text-neutral-600">{loadError}</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+          <Button
+            type="button"
+            className="h-10 rounded-xl bg-[#0F4C45] text-white"
+            onClick={() => {
+              setLoadError(null);
+              try {
+                editListingAsDraft(listingId);
+              } catch (err) {
+                setLoadError(err instanceof Error ? err.message : "Помилка завантаження");
+              }
+            }}
+          >
+            Спробувати ще раз
+          </Button>
+          <Button asChild variant="outline" className="h-10 rounded-xl bg-white">
+            <Link to="/host/listings">До моїх об&apos;єктів</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (app.draft?.listingId !== listingId) {
+    return (
+      <div
+        className="flex min-h-[40vh] w-full flex-col items-center justify-center gap-3 p-6"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#085C5E]/20 border-t-[#085C5E]" />
+        <p className="text-sm text-neutral-600">Підготовка форми редагування…</p>
+      </div>
+    );
+  }
+
+  return <ListingWizard key={`edit-${listingId}`} />;
 }

@@ -629,7 +629,13 @@ export async function refreshFromSupabase() {
           notices: loadedData.state.notices ?? [],
           audit: loadedData.state.audit ?? [],
           favorites: cleanFavorites,
-          draft: loadedData.draft ?? prev.draft,
+          draft:
+            loadedData.draft && loadedData.draft.form
+              ? {
+                  ...loadedData.draft,
+                  form: normalizeListingForm(loadedData.draft.form),
+                }
+              : prev.draft,
         };
       });
 
@@ -1948,6 +1954,68 @@ export function emptyForm(): ListingForm {
   };
 }
 
+export function normalizeListingForm(raw?: Partial<ListingForm> | null): ListingForm {
+  const base = emptyForm();
+  if (!raw || typeof raw !== "object") return base;
+
+  const num = (val: unknown, fallback: number): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const str = (val: unknown, fallback: string): string =>
+    typeof val === "string" ? val : fallback;
+
+  return {
+    ...base,
+    category: raw.category ?? base.category,
+    title: str(raw.title, base.title),
+    description: str(raw.description, base.description),
+    guests: Math.max(1, num(raw.guests, base.guests)),
+    sleeps: Math.max(1, num(raw.sleeps, base.sleeps)),
+    bedrooms: Math.max(0, num(raw.bedrooms, base.bedrooms)),
+    beds: Math.max(0, num(raw.beds, base.beds)),
+    bathrooms: Math.max(0, num(raw.bathrooms, base.bathrooms)),
+    features: Array.isArray(raw.features) ? raw.features.filter((x): x is string => typeof x === "string") : [],
+    country: str(raw.country, base.country) || base.country,
+    region: str(raw.region, base.region),
+    city: str(raw.city, base.city),
+    address: str(raw.address, base.address),
+    lat: num(raw.lat, base.lat),
+    lng: num(raw.lng, base.lng),
+    photos: Array.isArray(raw.photos) ? raw.photos.filter((x): x is string => typeof x === "string") : [],
+    amenities: Array.isArray(raw.amenities) ? raw.amenities.filter((x): x is string => typeof x === "string") : [],
+    price: Math.max(0, num(raw.price, base.price)),
+    currency:
+      raw.currency === "EUR" || raw.currency === "USD" || raw.currency === "UAH"
+        ? raw.currency
+        : base.currency,
+    includedGuests: Math.max(1, num(raw.includedGuests, base.includedGuests)),
+    extraGuestFee: Math.max(0, num(raw.extraGuestFee, base.extraGuestFee)),
+    minNights: Math.max(1, num(raw.minNights, base.minNights)),
+    deposit: Math.max(0, num(raw.deposit, base.deposit)),
+    cancellation:
+      raw.cancellation === "flexible" ||
+      raw.cancellation === "moderate" ||
+      raw.cancellation === "strict"
+        ? raw.cancellation
+        : base.cancellation,
+    checkIn: str(raw.checkIn, base.checkIn) || base.checkIn,
+    checkOut: str(raw.checkOut, base.checkOut) || base.checkOut,
+    acceptedPaymentMethods:
+      Array.isArray(raw.acceptedPaymentMethods) && raw.acceptedPaymentMethods.length > 0
+        ? raw.acceptedPaymentMethods
+        : (base.acceptedPaymentMethods ?? ["cash", "card_to_owner"]),
+    paymentInstructions: str(raw.paymentInstructions, base.paymentInstructions ?? ""),
+    blockedDates: Array.isArray(raw.blockedDates)
+      ? raw.blockedDates.filter((x): x is string => typeof x === "string")
+      : [],
+    ...(raw.blockedReasons && typeof raw.blockedReasons === "object"
+      ? { blockedReasons: raw.blockedReasons }
+      : {}),
+    seasonal: Array.isArray(raw.seasonal) ? raw.seasonal : [],
+  };
+}
+
 let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const saveDraft = (draft: Draft) => {
@@ -2008,6 +2076,7 @@ export function editListingAsDraft(id: string, initialStep = 1) {
       id: _i,
       status: _s,
       isDemo: _d,
+      isTest: _t,
       hostId: _h,
       hostUid: _hu,
       pausedBy: _p,
@@ -2018,11 +2087,18 @@ export function editListingAsDraft(id: string, initialStep = 1) {
       createdAt: _ca,
       updatedAt: _u,
       history: _hi,
+      commissionOverridePct: _co,
       deletedAt: _del,
       ...form
     } = l;
     const clampedStep = Math.max(1, Math.min(9, Math.round(initialStep)));
-    nextDraft = { listingId: id, step: clampedStep, agreed: false, savedAt: now(), form };
+    nextDraft = {
+      listingId: id,
+      step: clampedStep,
+      agreed: false,
+      savedAt: now(),
+      form: normalizeListingForm(form),
+    };
     return { ...s, draft: nextDraft };
   });
   if (nextDraft && canWriteSupabase(false) && authSession.uid) {
@@ -2050,16 +2126,31 @@ export function hasAcceptedCurrentHostAgreement(
   return Boolean(user.hostTermsVersion && user.hostTermsVersion === activeVersion);
 }
 
-export function submitDraft(): string {
+function executeSubmitDraft(): {
+  listingId: string;
+  savedListing: Listing | null;
+  isNew: boolean;
+  createdNotice: HostNotice | null;
+  previousState: { listing?: Listing; draft: Draft | null } | null;
+} {
   assertCommercialWriteAllowed();
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
   let listingId = "";
   let savedListing: Listing | null = null;
   let isNew = false;
   let createdNotice: HostNotice | null = null;
+  let previousState: { listing?: Listing; draft: Draft | null } | null = null;
 
   setState((s) => {
     const d = s.draft;
-    if (!d || !d.form.category || !d.agreed || validateForm(d.form, s.settings).length) {
+    if (!d) {
+      throw new Error("Заповніть обов’язкові поля та погодьтеся з правилами");
+    }
+    const form = normalizeListingForm(d.form);
+    if (!form.category || !d.agreed || validateForm(form, s.settings).length) {
       throw new Error("Заповніть обов’язкові поля та погодьтеся з правилами");
     }
     const me = currentUser(s);
@@ -2084,7 +2175,7 @@ export function submitDraft(): string {
       }
     }
 
-    const safety = evaluateListingSafety(d.form, s.settings, {
+    const safety = evaluateListingSafety(form, s.settings, {
       existingListings: s.listings,
       ...(d.listingId ? { editingListingId: d.listingId } : {}),
     });
@@ -2123,6 +2214,11 @@ export function submitDraft(): string {
       note: moderationNote,
     };
 
+    previousState = {
+      ...(existing ? { listing: existing } : {}),
+      draft: d,
+    };
+
     let listings: Listing[];
     if (d.listingId && existing) {
       listingId = d.listingId;
@@ -2131,13 +2227,13 @@ export function submitDraft(): string {
         if (l.id !== d.listingId) return l;
         savedListing = {
           ...l,
-          ...d.form,
-          category: d.form.category as CategoryId,
+          ...form,
+          category: form.category as CategoryId,
           status,
           pausedBy: "",
           moderationNote,
           updatedAt: now(),
-          history: [...l.history, entry],
+          history: [...(Array.isArray(l.history) ? l.history : []), entry],
         };
         return savedListing;
       });
@@ -2145,8 +2241,8 @@ export function submitDraft(): string {
       listingId = uid("l");
       isNew = true;
       savedListing = {
-        ...d.form,
-        category: d.form.category,
+        ...form,
+        category: form.category as CategoryId,
         id: listingId,
         status,
         hostId,
@@ -2165,12 +2261,17 @@ export function submitDraft(): string {
 
     const noticeText =
       status === "published"
-        ? `«${d.form.title}» автоматично опубліковано та доступне в каталозі`
-        : `«${d.form.title}» направлено на перевірку безпеки${safety.reasons[0] ? `: ${safety.reasons[0]}` : ""}`;
+        ? `«${form.title}» автоматично опубліковано та доступне в каталозі`
+        : `«${form.title}» направлено на перевірку безпеки${safety.reasons[0] ? `: ${safety.reasons[0]}` : ""}`;
     createdNotice = createNoticeRecord(hostId, hostUid, noticeText);
     return notify({ ...s, listings, draft: null }, hostId, createdNotice.text, createdNotice);
   });
 
+  return { listingId, savedListing, isNew, createdNotice, previousState };
+}
+
+export function submitDraft(): string {
+  const { listingId, savedListing, isNew, createdNotice } = executeSubmitDraft();
   if (canWriteSupabase() && savedListing && createdNotice) {
     void persistListing(savedListing, isNew, createdNotice).catch((err) => {
       reportAsyncError(err, "Не вдалося зберегти об'єкт у Supabase");
@@ -2178,6 +2279,41 @@ export function submitDraft(): string {
     });
     if (authSession.uid) {
       void persistDraft(authSession.uid, null).catch(() => {});
+    }
+  }
+  return listingId;
+}
+
+/**
+ * Validates, applies, and awaits Supabase persistence when active so the wizard
+ * confirms changes only after PostgreSQL commit (preserving edits if save fails).
+ */
+export async function submitDraftAsync(): Promise<string> {
+  const { listingId, savedListing, isNew, createdNotice, previousState } = executeSubmitDraft();
+  if (canWriteSupabase() && savedListing && createdNotice) {
+    try {
+      await persistListing(savedListing, isNew, createdNotice);
+      if (authSession.uid) {
+        await persistDraft(authSession.uid, null).catch(() => {});
+      }
+    } catch (err) {
+      // Restore draft so the host does not lose unsaved edits on persistence failure
+      if (previousState) {
+        setState((s) => ({
+          ...s,
+          draft: previousState.draft,
+          listings: isNew
+            ? s.listings.filter((l) => l.id !== listingId)
+            : previousState.listing
+              ? s.listings.map((l) => (l.id === listingId ? previousState.listing! : l))
+              : s.listings,
+        }));
+      }
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Не вдалося зберегти об'єкт у Supabase";
+      throw new Error(message);
     }
   }
   return listingId;

@@ -31,14 +31,15 @@ import {
   CATEGORY_MAP,
   DIRECT_PAYMENT_METHODS,
 } from "@/modules/shared/catalog";
-import { money } from "@/modules/shared/format";
+import { addDays, money } from "@/modules/shared/format";
 import { validateForm } from "@/modules/shared/rules";
 import {
   clearDraft,
   emptyForm,
+  normalizeListingForm,
   saveDraft,
   saveDraftNow,
-  submitDraft,
+  submitDraftAsync,
   useApp,
 } from "@/modules/shared/store";
 import type { Cancellation, CategoryId, Currency, DirectPaymentMethod, Draft, ListingForm } from "@/modules/shared/types";
@@ -60,7 +61,18 @@ export const WIZARD_STEPS = [
 ] as const;
 
 function makeInitialDraft(existing: Draft | null): Draft {
-  if (existing) return existing;
+  if (existing && typeof existing === "object") {
+    const rawStep = Number(existing.step);
+    return {
+      listingId: typeof existing.listingId === "string" ? existing.listingId : "",
+      step: Number.isFinite(rawStep)
+        ? Math.min(WIZARD_STEPS.length, Math.max(1, Math.round(rawStep)))
+        : 1,
+      agreed: Boolean(existing.agreed),
+      savedAt: typeof existing.savedAt === "string" ? existing.savedAt : "",
+      form: normalizeListingForm(existing.form),
+    };
+  }
   return {
     listingId: "",
     step: 1,
@@ -74,14 +86,19 @@ export function ListingWizard() {
   const app = useApp();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(() => makeInitialDraft(app.draft));
+  const draftRef = useRef<Draft>(draft);
+  draftRef.current = draft;
   const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [photoUrlInput, setPhotoUrlInput] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (app.draft && app.draft.listingId !== draft.listingId) {
-      setDraft(app.draft);
+      const next = makeInitialDraft(app.draft);
+      draftRef.current = next;
+      setDraft(next);
     }
   }, [app.draft, draft.listingId]);
 
@@ -89,6 +106,21 @@ export function ListingWizard() {
   const form = draft.form;
   const catDef = form.category ? CATEGORY_MAP[form.category] : null;
   const issues = useMemo(() => validateForm(form, app.settings), [form, app.settings]);
+  const bookedDatesForListing = useMemo(() => {
+    if (!draft.listingId) return [];
+    const targetListing = app.listings.find((l) => l.id === draft.listingId);
+    const activeStatuses = new Set(["confirmed", "checked_in", "awaiting_stay_confirmation"]);
+    const dates = new Set<string>();
+    for (const b of app.bookings) {
+      if (b.listingId !== draft.listingId) continue;
+      if (!targetListing?.isTest && b.isTest) continue;
+      if (!activeStatuses.has(b.status)) continue;
+      for (let i = 0; i < b.nights; i += 1) {
+        dates.add(addDays(b.from, i));
+      }
+    }
+    return Array.from(dates).sort();
+  }, [draft.listingId, app.listings, app.bookings]);
   const issuesByStep = useMemo(() => {
     const map = new Map<number, string[]>();
     for (const issue of issues) {
@@ -100,11 +132,10 @@ export function ListingWizard() {
   }, [issues]);
 
   const patchDraft = (updater: (prev: Draft) => Draft) => {
-    setDraft((prev) => {
-      const next = updater(prev);
-      saveDraft(next);
-      return next;
-    });
+    const next = updater(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+    saveDraft(next);
   };
 
   const patchForm = (patch: Partial<ListingForm>) => {
@@ -123,7 +154,11 @@ export function ListingWizard() {
     setSaving(true);
     try {
       const res = await saveDraftNow(draft);
-      setDraft((prev) => ({ ...prev, savedAt: res.savedAt }));
+      setDraft((prev) => {
+        const next = { ...prev, savedAt: res.savedAt };
+        draftRef.current = next;
+        return next;
+      });
       toast.success(res.synced === "cloud" ? "Чернетку збережено в хмарі" : "Чернетку збережено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося зберегти чернетку");
@@ -156,7 +191,8 @@ export function ListingWizard() {
     void deleteListingPhoto(url);
   };
 
-  const handlePublish = () => {
+  const handlePublish = async () => {
+    if (submitting) return;
     const firstIssue = issues[0];
     if (firstIssue) {
       setStep(firstIssue.step);
@@ -167,15 +203,18 @@ export function ListingWizard() {
       toast.error("Підтвердьте актуальність даних та умови ROVVELA");
       return;
     }
+    setSubmitting(true);
     try {
       saveDraft(draft);
-      submitDraft();
+      await submitDraftAsync();
       toast.success(
         draft.listingId ? "Зміни об'єкта збережено" : "Об'єкт успішно створено",
       );
       void navigate({ to: "/host/listings" });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося опублікувати об'єкт");
+      toast.error(err instanceof Error ? err.message : "Не вдалося зберегти об'єкт");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -189,8 +228,8 @@ export function ListingWizard() {
         title={draft.listingId ? "Редагування об'єкта" : "Новий об'єкт розміщення"}
         subtitle={`Крок ${step} із ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step - 1]}`}
         actions={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void handleSaveNow()} disabled={saving}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void handleSaveNow()} disabled={saving || submitting}>
               {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
               Зберегти чернетку
             </Button>
@@ -432,16 +471,17 @@ export function ListingWizard() {
                   </div>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     value={photoUrlInput}
                     onChange={(e) => setPhotoUrlInput(e.target.value)}
                     placeholder="Або додайте URL фотографії (https://…)"
-                    className={fieldInputClass}
+                    className={cn(fieldInputClass, "min-w-0 flex-1")}
                   />
                   <Button
                     type="button"
                     variant="outline"
+                    className="shrink-0"
                     onClick={() => {
                       const clean = photoUrlInput.trim();
                       if (!clean.startsWith("http")) {
@@ -737,8 +777,10 @@ export function ListingWizard() {
                 <DateGrid
                   mode="owner"
                   blocked={form.blockedDates}
+                  occupied={bookedDatesForListing}
                   currency={form.currency}
                   onToggle={(date) => {
+                    if (bookedDatesForListing.includes(date)) return;
                     const exists = form.blockedDates.includes(date);
                     patchForm({
                       blockedDates: exists
@@ -817,11 +859,11 @@ export function ListingWizard() {
               </div>
             )}
 
-            <div className="mt-6 flex items-center justify-between border-t border-neutral-100 pt-5">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 pt-5">
               <Button
                 type="button"
                 variant="outline"
-                disabled={step === 1}
+                disabled={step === 1 || submitting}
                 onClick={() => setStep(step - 1)}
               >
                 <ArrowLeft className="size-4" /> Назад
@@ -837,10 +879,15 @@ export function ListingWizard() {
               ) : (
                 <Button
                   type="button"
+                  disabled={submitting}
                   className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
-                  onClick={handlePublish}
+                  onClick={() => void handlePublish()}
                 >
-                  <CheckCircle2 className="size-4" />
+                  {submitting ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="size-4" />
+                  )}
                   {draft.listingId ? "Зберегти зміни" : "Опублікувати об'єкт"}
                 </Button>
               )}
@@ -861,5 +908,13 @@ export function HostAddListingPage() {
     }
   }, [app.draft]);
 
-  return <ListingWizard key={app.draft?.listingId ? "reset-new" : "new-listing"} />;
+  if (app.draft?.listingId) {
+    return (
+      <div className="flex min-h-[30vh] items-center justify-center p-6">
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#085C5E]/20 border-t-[#085C5E]" />
+      </div>
+    );
+  }
+
+  return <ListingWizard key="new-listing" />;
 }

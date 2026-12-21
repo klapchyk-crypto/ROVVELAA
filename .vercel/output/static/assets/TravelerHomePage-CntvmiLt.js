@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-lyXjfMfH.js";import{TravelerBookingsPage as t}from"./TravelerBookingsPage-B23C1aQm.js";var n=e();function r(){return(0,n.jsx)(t,{showGreeting:!0})}export{r as TravelerHomePage};

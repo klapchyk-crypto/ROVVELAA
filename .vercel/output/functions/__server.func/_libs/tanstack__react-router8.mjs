@@ -1,5 +1,5 @@
 import { t as useRouter } from "./tanstack__react-router3.mjs";
-import "./@tanstack/react-router~AdminLayout-DEKpEbbR~HostLayout-6viS7ikU~LegalPages-DSZdheeX~P~jw5obqm3+[...].mjs";
+import "./@tanstack/react-router~AdminLayout-CXyr_eA2~HostLayout-CITMh8V1~LegalPages-BjGMzXRn~P~ga88y0jf+[...].mjs";
 import "./tanstack__react-router4.mjs";
 //#region node_modules/@tanstack/react-router/dist/esm/useRouterState.js
 /**

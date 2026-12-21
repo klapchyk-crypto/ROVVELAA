@@ -969,9 +969,14 @@ export async function loadAuthenticatedUserData(
       };
 
   const isAdmin = currentUserRecord.role === "admin" && currentUserRecord.status === "active";
+  const rawDraft = profileRow ? (profileRow as Record<string, unknown>)["draft"] : null;
   const draft =
-    profileRow && typeof (profileRow as Record<string, unknown>)["draft"] === "object"
-      ? ((profileRow as Record<string, unknown>)["draft"] as Draft | null)
+    rawDraft &&
+    typeof rawDraft === "object" &&
+    !Array.isArray(rawDraft) &&
+    typeof (rawDraft as Record<string, unknown>)["form"] === "object" &&
+    (rawDraft as Record<string, unknown>)["form"] !== null
+      ? (rawDraft as Draft)
       : null;
 
   const [
@@ -1445,16 +1450,13 @@ export async function persistDraft(userId: string, draft: Draft | null): Promise
 
 export async function persistListing(
   listing: Listing,
-  _isNew: boolean,
+  isNew: boolean,
   notice?: HostNotice,
   auditEntry?: AuditEntry,
   actorUid?: string,
 ): Promise<void> {
   const client = getClient();
-  const row = {
-    id: listing.id,
-    host_id: listing.hostId,
-    host_auth_uid: listing.hostUid ?? null,
+  const mutableFields = {
     category: listing.category,
     status: listing.status,
     is_demo: Boolean(listing.isDemo),
@@ -1496,15 +1498,49 @@ export async function persistListing(
     history: listing.history,
   };
 
-  let { error } = await client.from("listings").upsert(row, { onConflict: "id" });
-  if (error && /accepted_payment_methods|payment_instructions|schema cache|column/i.test(error.message)) {
-    const legacyRow = { ...row } as Record<string, unknown>;
-    delete legacyRow["accepted_payment_methods"];
-    delete legacyRow["payment_instructions"];
-    const retry = await client.from("listings").upsert(legacyRow, { onConflict: "id" });
-    error = retry.error;
+  const insertRow = {
+    id: listing.id,
+    host_id: listing.hostId,
+    host_auth_uid: listing.hostUid ?? null,
+    ...mutableFields,
+  };
+
+  if (isNew) {
+    let { error } = await client.from("listings").insert(insertRow);
+    if (error && /accepted_payment_methods|payment_instructions|schema cache|column/i.test(error.message)) {
+      const legacyInsert = { ...insertRow } as Record<string, unknown>;
+      delete legacyInsert["accepted_payment_methods"];
+      delete legacyInsert["payment_instructions"];
+      const retry = await client.from("listings").insert(legacyInsert);
+      error = retry.error;
+    }
+    if (error) throw new Error(error.message);
+  } else {
+    let res = await client
+      .from("listings")
+      .update(mutableFields)
+      .eq("id", listing.id)
+      .select("id");
+    if (
+      res.error &&
+      /accepted_payment_methods|payment_instructions|schema cache|column/i.test(res.error.message)
+    ) {
+      const legacyUpdate = { ...mutableFields } as Record<string, unknown>;
+      delete legacyUpdate["accepted_payment_methods"];
+      delete legacyUpdate["payment_instructions"];
+      res = await client
+        .from("listings")
+        .update(legacyUpdate)
+        .eq("id", listing.id)
+        .select("id");
+    }
+    if (res.error) throw new Error(res.error.message);
+    if (!res.data || res.data.length === 0) {
+      throw new Error(
+        "Не вдалося оновити об'єкт: запис не знайдено або недостатньо прав доступу (RLS) у Supabase.",
+      );
+    }
   }
-  if (error) throw new Error(error.message);
 
   // Sync listing_photos
   const { error: delPhotosErr } = await client
