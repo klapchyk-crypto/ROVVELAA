@@ -202,7 +202,8 @@ function areObjectsEqual(a, b, state) {
 	let property;
 	while (index-- > 0) {
 		property = properties[index];
-		if (property !== propertiesB[index] && !(isScannable ? propertiesB.includes(property) : propertyIsEnumerable.call(b, property)) || !isReactProperty(a, b, property) && !state.equals(a[property], b[property], property, property, a, b, state)) return false;
+		if (isReactProperty(a, b, property)) continue;
+		if (property !== propertiesB[index] && !(isScannable ? propertiesB.includes(property) : propertyIsEnumerable.call(b, property)) || !state.equals(a[property], b[property], property, property, a, b, state)) return false;
 	}
 	return true;
 }
@@ -337,7 +338,6 @@ var OBJECT_TAG = "[object Object]";
 var REG_EXP_TAG = "[object RegExp]";
 var SET_TAG = "[object Set]";
 var STRING_TAG = "[object String]";
-var SYMBOL_TAG = "[object Symbol]";
 var TYPED_ARRAY_TAGS = {
 	"[object Int8Array]": true,
 	"[object Uint8Array]": true,
@@ -392,7 +392,7 @@ function createEqualityComparator({ areArrayBuffersEqual, areArraysEqual, areDat
 		if (TYPED_ARRAY_TAGS[tag]) return areTypedArraysEqual(a, b, state);
 		if (tag === ARRAY_BUFFER_TAG) return areArrayBuffersEqual(a, b, state);
 		if (tag === DATA_VIEW_TAG) return areDataViewsEqual(a, b, state);
-		if (tag === BOOLEAN_TAG || tag === NUMBER_TAG || tag === STRING_TAG || tag === SYMBOL_TAG) return arePrimitiveWrappersEqual(a, b, state);
+		if (tag === BOOLEAN_TAG || tag === NUMBER_TAG || tag === STRING_TAG) return arePrimitiveWrappersEqual(a, b, state);
 		if (unknownTagComparators) {
 			let unknownTagComparator = unknownTagComparators[tag];
 			if (!unknownTagComparator) {

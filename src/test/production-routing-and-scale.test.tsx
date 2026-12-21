@@ -342,7 +342,7 @@ describe("Production Vercel SPA Routing & Desktop Scale Regression Guard", () =>
     expect(css).not.toMatch(/body\s*\{[^}]*zoom\s*:/i);
 
     const sw = readFileSync(path.join(ROOT, "public/sw.js"), "utf8");
-    expect(sw).toContain('CACHE_VERSION = "rovvelaa-v4"');
+    expect(sw).toContain('CACHE_VERSION = "rovvelaa-v5"');
     expect(sw).toContain("self.skipWaiting()");
   });
 

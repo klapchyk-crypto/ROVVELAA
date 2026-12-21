@@ -1,7 +1,7 @@
 import { g as STATUS_LABELS } from "./ssr.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { g as cn } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~l3sk7m0e+[...].mjs";
 import { n as Minus, t as Plus } from "../_libs/lucide-react48.mjs";
 //#region node_modules/.nitro/vite/services/ssr/assets/primitives-CvpDsuj-.js
 var import_jsx_runtime = require_jsx_runtime();

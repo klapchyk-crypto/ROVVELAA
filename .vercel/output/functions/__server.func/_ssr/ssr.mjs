@@ -4357,7 +4357,7 @@ async function handleCommercialApi(request) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-CvU_TK7k.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-BEQRYk5X.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {

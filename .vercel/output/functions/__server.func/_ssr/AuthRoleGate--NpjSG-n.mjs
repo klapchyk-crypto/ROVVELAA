@@ -4,7 +4,7 @@ import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { n as toast } from "../_libs/sonner.mjs";
 import { A as getCurrentHostAgreementVersion, L as hasAcceptedCurrentHostAgreement, Vt as setRole, i as activateHostCapability, n as acceptHostLegalAgreement, on as useApp, sn as useAuthSession, t as Button, un as verifyServerAdminAccess, x as currentUser } from "./store-Cla9U4rO.mjs";
 import { n as useI18n } from "./i18n-DdBwk13G.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~l3sk7m0e+[...].mjs";
 import { n as useHydrated } from "../_libs/tanstack__react-router2.mjs";
 import { t as useNavigate } from "../_libs/tanstack__react-router6.mjs";
 import { t as CircleCheck } from "../_libs/lucide-react22.mjs";

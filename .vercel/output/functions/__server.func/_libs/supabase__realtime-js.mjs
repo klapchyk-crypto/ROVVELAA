@@ -94,7 +94,7 @@ var WebSocketFactory = class {
 };
 //#endregion
 //#region node_modules/@supabase/realtime-js/dist/module/lib/constants.js
-var DEFAULT_VERSION = `realtime-js/2.120.1`;
+var DEFAULT_VERSION = `realtime-js/2.120.0`;
 var VSN_1_0_0 = "1.0.0";
 var VSN_2_0_0 = "2.0.0";
 var DEFAULT_VSN = VSN_2_0_0;
@@ -1381,9 +1381,9 @@ var RealtimeChannel = class RealtimeChannel {
 				else return "error";
 			}
 		} else return new Promise((resolve) => {
-			var _a, _b, _c, _d;
-			const push = this.channelAdapter.push(args.type, args, (_a = opts.timeout) !== null && _a !== void 0 ? _a : this.timeout);
-			if (args.type === "broadcast" && !((_d = (_c = (_b = this.params) === null || _b === void 0 ? void 0 : _b.config) === null || _c === void 0 ? void 0 : _c.broadcast) === null || _d === void 0 ? void 0 : _d.ack)) resolve("ok");
+			var _a, _b, _c;
+			const push = this.channelAdapter.push(args.type, args, opts.timeout || this.timeout);
+			if (args.type === "broadcast" && !((_c = (_b = (_a = this.params) === null || _a === void 0 ? void 0 : _a.config) === null || _b === void 0 ? void 0 : _b.broadcast) === null || _c === void 0 ? void 0 : _c.ack)) resolve("ok");
 			push.receive("ok", () => resolve("ok"));
 			push.receive("error", (response) => resolve(args.persist && typeof (response === null || response === void 0 ? void 0 : response.error) === "string" ? response.error : "error"));
 			push.receive("timeout", () => resolve("timed out"));

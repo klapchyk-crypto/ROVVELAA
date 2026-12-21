@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-21T09:14:19.423Z",
+  "date": "2026-12-21T09:34:53.615Z",
   "preset": "vercel",
   "framework": {
     "name": "nitro",
@@ -15,6 +15,10 @@
     "deploy": "npx vercel deploy --prebuilt"
   },
   "config": {
+    "cloudflare": {
+      "deployConfig": true,
+      "nodeCompat": true
+    },
     "vercel": {
       "skewProtection": false,
       "cronHandlerRoute": "/_vercel/cron",
