@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-21T08:35:23.670Z",
+  "preset": "vercel",
+  "framework": {
+    "name": "nitro",
+    "version": "3.0.260603-beta"
+  },
+  "versions": {
+    "nitro": "3.0.260603-beta"
+  },
+  "serverEntry": "functions/__server.func/index.mjs",
+  "publicDir": "static",
+  "commands": {
+    "preview": "npx srvx --static ../../static ./functions/__server.func/index.mjs",
+    "deploy": "npx vercel deploy --prebuilt"
+  },
+  "config": {
+    "vercel": {
+      "skewProtection": false,
+      "cronHandlerRoute": "/_vercel/cron",
+      "config": {
+        "routes": [
+          {
+            "src": "/(.*)",
+            "headers": {
+              "X-Content-Type-Options": "nosniff",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "X-Frame-Options": "SAMEORIGIN",
+              "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)"
+            },
+            "continue": true
+          },
+          {
+            "src": "/sw.js",
+            "headers": {
+              "Cache-Control": "no-cache, no-store, must-revalidate",
+              "Service-Worker-Allowed": "/"
+            },
+            "continue": true
+          },
+          {
+            "src": "/manifest.webmanifest",
+            "headers": {
+              "Content-Type": "application/manifest+json; charset=utf-8",
+              "Cache-Control": "no-cache"
+            },
+            "continue": true
+          },
+          {
+            "src": "/manifest.json",
+            "headers": {
+              "Content-Type": "application/manifest+json; charset=utf-8",
+              "Cache-Control": "no-cache"
+            },
+            "continue": true
+          }
+        ]
+      },
+      "functions": {
+        "runtime": "nodejs22.x"
+      }
+    }
+  }
+}

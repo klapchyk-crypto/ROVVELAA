@@ -118,8 +118,9 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
     expect(staticGuards.length).toBeGreaterThanOrEqual(exportedAsyncFns.length);
   });
 
-  it("configures Vercel static SPA build into dist with npm ci and SPA route rewrites", () => {
+  it("configures Vercel full-server Nitro Build Output API v3 build without static SPA overrides", () => {
     const vercelConfig = JSON.parse(readFileSync(path.join(ROOT, "vercel.json"), "utf8")) as {
+      framework?: string;
       installCommand?: string;
       buildCommand?: string;
       outputDirectory?: string;
@@ -127,19 +128,23 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
     };
     expect(vercelConfig.installCommand).toBe("npm ci --no-audit --no-fund");
     expect(vercelConfig.buildCommand).toBe("npm run build:vercel");
-    expect(vercelConfig.outputDirectory).toBe("dist");
-    expect(
-      vercelConfig.rewrites?.some((rule) => rule.destination === "/index.html"),
-    ).toBe(true);
+    expect(vercelConfig.framework).toBeUndefined();
+    expect(vercelConfig.outputDirectory).toBeUndefined();
+    expect(vercelConfig.rewrites).toBeUndefined();
 
     const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
       engines?: { node?: string };
       scripts?: Record<string, string>;
     };
     expect(pkg.engines?.node).toBe("22.x");
-    expect(pkg.scripts?.["build:vercel"]).toContain("vite.pages.config.ts");
+    expect(pkg.scripts?.["build:vercel"]).toBe(
+      "NODE_ENV=production NITRO_PRESET=vercel vite build --mode production",
+    );
+    expect(pkg.scripts?.["build:pages"]).toContain("vite.pages.config.ts");
 
-    const pagesConfig = readFileSync(path.join(ROOT, "vite.pages.config.ts"), "utf8");
-    expect(pagesConfig).toContain('process.env["VERCEL"]');
+    const viteConfig = readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain('process.env["VERCEL"]');
+    expect(viteConfig).toContain('"vercel"');
+    expect(viteConfig).toContain("continue: true");
   });
 });

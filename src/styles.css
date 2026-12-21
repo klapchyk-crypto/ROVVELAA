@@ -144,18 +144,30 @@
     text-size-adjust: 100%;
   }
 
-  /* Restore comfortable, proportional desktop reading scale on laptops & large monitors
-     while keeping mobile (<768px) and tablet (768–1023px) layouts intact.
-     Uses pure root rem scaling (zero zoom/transform distortion on maps or popups). */
+  /* Restore full, comfortable desktop scale on laptops & large monitors (1024px–1920px+)
+     so Production matches the proportions of AI Studio Preview while keeping mobile (<768px) intact.
+     Uses pure root rem scaling — zero zoom or transform distortion on Leaflet maps or popups. */
+  @media (min-width: 768px) {
+    html {
+      font-size: 16.5px;
+    }
+  }
+
   @media (min-width: 1024px) {
     html {
-      font-size: 17px;
+      font-size: 18px;
     }
   }
 
   @media (min-width: 1440px) {
     html {
-      font-size: 18px;
+      font-size: 19px;
+    }
+  }
+
+  @media (min-width: 1920px) {
+    html {
+      font-size: 20px;
     }
   }
 
@@ -307,7 +319,13 @@
 @media (min-width: 1024px) {
   .rv-pin {
     padding: 6px 11px;
-    font-size: 13.5px;
+    font-size: 14px;
+  }
+}
+@media (min-width: 1440px) {
+  .rv-pin {
+    padding: 7px 12px;
+    font-size: 15px;
   }
 }
 .rv-pin:hover {

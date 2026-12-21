@@ -68,7 +68,7 @@ export function ListingCard({ listing, eager = false }: { listing: Listing; eage
       </div>
       <div className="flex flex-1 flex-col gap-1.5 p-3.5">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-          <h3 className="truncate font-sans text-[15px] font-semibold tracking-normal">
+          <h3 className="truncate font-sans text-base font-semibold tracking-normal">
             {listing.title}
           </h3>
           {displayRating > 0 && (

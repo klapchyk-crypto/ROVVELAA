@@ -1,4 +1,12 @@
-import { type ComponentType, lazy, type ReactElement, type ReactNode, Suspense } from "react";
+import {
+  Component,
+  type ComponentType,
+  type ErrorInfo,
+  lazy,
+  type ReactElement,
+  type ReactNode,
+  Suspense,
+} from "react";
 
 const CHUNK_RELOAD_KEY = "rovvela:chunk-reload-attempted";
 
@@ -22,8 +30,66 @@ function RouteChunkFallback() {
   );
 }
 
+interface LazyBoundaryState {
+  hasError: boolean;
+}
+
+class LazyRouteErrorBoundary extends Component<
+  { children: ReactNode; routeLabel: string },
+  LazyBoundaryState
+> {
+  override state: LazyBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): LazyBoundaryState {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error(`[ROVVELAA] Lazy route "${this.props.routeLabel}" failed:`, error, info);
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="flex min-h-[40vh] w-full items-center justify-center p-6"
+        >
+          <div className="glass-sheet w-full max-w-md rounded-3xl p-6 text-center">
+            <h2 className="font-display text-lg font-semibold text-neutral-950">
+              Не вдалося завантажити розділ
+            </h2>
+            <p className="mt-2 text-sm text-neutral-600">
+              Спробуйте повторити завантаження або оновити сторінку.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false })}
+                className="inline-flex h-10 items-center justify-center rounded-xl bg-[#0F4C45] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0B3B35]"
+              >
+                Спробувати ще раз
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined") window.location.reload();
+                }}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white/80 px-4 text-sm font-medium text-neutral-800 transition-colors hover:bg-white"
+              >
+                Оновити сторінку
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 /**
- * Wraps a dynamically imported named React component in React.lazy + Suspense
+ * Wraps a dynamically imported named React component in React.lazy + Suspense + ErrorBoundary
  * with automatic recovery when a stale deployment chunk hash is requested after a Vercel redeploy.
  */
 export function lazyRoute<
@@ -37,6 +103,10 @@ export function lazyRoute<
   const LazyComponent = lazy(async () => {
     try {
       const mod = await loader();
+      const target = mod[exportName];
+      if (typeof target !== "function") {
+        throw new Error(`Route export "${String(exportName)}" was not found in loaded module`);
+      }
       if (typeof window !== "undefined") {
         try {
           window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
@@ -44,12 +114,13 @@ export function lazyRoute<
           // ignore storage errors
         }
       }
-      return { default: mod[exportName] as ComponentType<Record<string, unknown>> };
+      return { default: target as ComponentType<Record<string, unknown>> };
     } catch (err) {
       if (typeof window !== "undefined" && isDynamicImportError(err)) {
         let alreadyReloaded = false;
         try {
-          alreadyReloaded = window.sessionStorage.getItem(CHUNK_RELOAD_KEY) === window.location.pathname;
+          alreadyReloaded =
+            window.sessionStorage.getItem(CHUNK_RELOAD_KEY) === window.location.pathname;
         } catch {
           alreadyReloaded = false;
         }
@@ -69,9 +140,11 @@ export function lazyRoute<
 
   function LazyRouteWrapper(wrapperProps?: { children?: ReactNode }): ReactElement {
     return (
-      <Suspense fallback={<RouteChunkFallback />}>
-        <LazyComponent {...(props ?? {})}>{wrapperProps?.children}</LazyComponent>
-      </Suspense>
+      <LazyRouteErrorBoundary routeLabel={String(exportName)}>
+        <Suspense fallback={<RouteChunkFallback />}>
+          <LazyComponent {...(props ?? {})}>{wrapperProps?.children}</LazyComponent>
+        </Suspense>
+      </LazyRouteErrorBoundary>
     );
   }
 

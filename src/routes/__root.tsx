@@ -15,6 +15,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import {
   getAppBasePath,
+  getCanonicalProductionRedirectUrl,
   hasAuthCallbackParams,
   normalizeSpaInitialPath,
   resolvePublicAssetUrl,
@@ -159,16 +160,20 @@ function NotFoundComponent() {
     routerBase,
   );
   const [redirectFailed, setRedirectFailed] = useState(false);
-  const attemptedHrefRef = useRef<string | null>(null);
+  const attemptedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setRedirectFailed(false);
-    if (!rescuedHref) return;
-    if (attemptedHrefRef.current === rescuedHref) {
+    if (!rescuedHref) {
+      attemptedKeyRef.current = null;
+      return;
+    }
+    const attemptKey = `${loc.pathname}=>${rescuedHref}`;
+    if (attemptedKeyRef.current === attemptKey) {
       setRedirectFailed(true);
       return;
     }
-    attemptedHrefRef.current = rescuedHref;
+    attemptedKeyRef.current = attemptKey;
 
     let cancelled = false;
     const timeoutId = window.setTimeout(() => {
@@ -183,7 +188,7 @@ function NotFoundComponent() {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [router, rescuedHref]);
+  }, [router, loc.pathname, rescuedHref]);
 
   if (rescuedHref && !redirectFailed) {
     return (
@@ -361,6 +366,11 @@ function RootComponent() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const canonicalHref = getCanonicalProductionRedirectUrl(window.location);
+    if (canonicalHref) {
+      window.location.replace(canonicalHref);
+      return;
+    }
     if (!hasAuthCallbackParams(window.location.search, window.location.hash)) return;
     const routerBase = router.basepath && router.basepath !== "/" ? router.basepath : undefined;
     const normalized = normalizeSpaInitialPath(

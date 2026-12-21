@@ -728,7 +728,7 @@ export function HomePage() {
   const { t } = useI18n();
   const enabledCategories = CATEGORIES.filter((c) => !app.disabledCategories.includes(c.id));
   const chip =
-    "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors";
+    "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors sm:text-sm lg:h-9 lg:px-3.5";
 
   const territoryLabel = activeLocation
     ? activeLocation.kind === "settlement"
@@ -763,10 +763,10 @@ export function HomePage() {
         )}
       >
         <div className="relative z-30 grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-3 md:grid-cols-[auto_minmax(0,1fr)_auto_auto] [&>*]:pointer-events-auto">
-          <div className="glass flex h-11 items-center rounded-full pl-1.5 pr-4">
+          <div className="glass flex h-11 items-center rounded-full pl-1.5 pr-4 lg:h-12">
             <Logo sub="TRAVEL" />
           </div>
-          <div className="order-last col-span-3 min-w-0 md:order-none md:col-span-1 md:mx-auto md:w-full md:max-w-xl">
+          <div className="order-last col-span-3 min-w-0 md:order-none md:col-span-1 md:mx-auto md:w-full md:max-w-xl lg:max-w-2xl">
             <SearchBar
               value={value}
               onSubmit={onSearch}
@@ -777,11 +777,11 @@ export function HomePage() {
           <Link
             to="/about"
             data-testid="nav-about-link"
-            className="glass col-start-2 row-start-1 flex h-11 shrink-0 items-center justify-self-center whitespace-nowrap rounded-full px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-card sm:px-4 sm:text-sm md:col-start-3 md:row-start-1"
+            className="glass col-start-2 row-start-1 flex h-11 shrink-0 items-center justify-self-center whitespace-nowrap rounded-full px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-card sm:px-4 sm:text-sm md:col-start-3 md:row-start-1 lg:h-12 lg:px-5"
           >
             Про нас
           </Link>
-          <div className="glass col-start-3 row-start-1 flex h-11 items-center gap-1 justify-self-end rounded-full px-1 md:col-start-4">
+          <div className="glass col-start-3 row-start-1 flex h-11 items-center gap-1 justify-self-end rounded-full px-1 md:col-start-4 lg:h-12 lg:px-1.5">
             <span className="hidden items-center gap-0.5 lg:flex">
               <TravelNavLinks />
             </span>
@@ -836,7 +836,7 @@ export function HomePage() {
                 type="button"
                 data-testid="filters-popover-trigger"
                 className={cn(
-                  "glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-all hover:bg-white/75",
+                  "glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-all hover:bg-white/75 sm:text-sm lg:h-11 lg:px-4",
                   activeFilterCount > 0 && "border-ember ring-1 ring-ember/40",
                 )}
               >
@@ -944,7 +944,7 @@ export function HomePage() {
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
-          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-900">
+          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-neutral-900">
             <MapPin className="size-3 shrink-0 text-[#0F4C45]" />
             <span>
               {territoryLabel} ·{" "}

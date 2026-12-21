@@ -197,7 +197,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
             <p className="truncate text-xs font-semibold text-white">
               {me?.name ?? session.displayName ?? "Власник"}
             </p>
-            <p className="truncate text-[11px] text-white/60">{me?.email ?? session.email}</p>
+            <p className="truncate text-xs text-white/65">{me?.email ?? session.email}</p>
           </div>
         </div>
         <div className="grid gap-1 text-xs">
@@ -245,7 +245,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
   return (
     <AuthRoleGate requiredRole="host" productLabel="ROVVELA HOST">
       <div className="rovvela-canvas flex min-h-screen text-neutral-950">
-        <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 lg:block">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block xl:w-72">
           {sidebarContent}
         </aside>
 

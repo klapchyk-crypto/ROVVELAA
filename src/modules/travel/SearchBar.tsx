@@ -502,7 +502,7 @@ export function SearchBar({
 
   return (
     <div ref={containerRef} className="relative w-full min-w-0">
-      <div className="glass flex h-11 w-full min-w-0 items-stretch overflow-hidden rounded-full">
+      <div className="glass flex h-11 w-full min-w-0 items-stretch overflow-hidden rounded-full lg:h-12">
         <div className="flex min-w-0 flex-1 items-stretch divide-x divide-foreground/10">
           {/* FIELD 1: Destination ("Куди їдемо?") */}
           <button

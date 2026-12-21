@@ -527,7 +527,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
 
   if (path === "/api/geo/stats" && method === "GET") {
     try {
-      const geo = await loadUkraineGeoCatalog();
+      const geo = await loadUkraineGeoCatalog(url.origin);
       return json({ ok: true, sources: geo.sources, stats: geo.stats });
     } catch (err) {
       return json(
@@ -539,7 +539,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
 
   if (path === "/api/geo/search" && method === "GET") {
     try {
-      const geo = await loadUkraineGeoCatalog();
+      const geo = await loadUkraineGeoCatalog(url.origin);
       const q = url.searchParams.get("q") ?? "";
       const regionId = url.searchParams.get("region") ?? undefined;
       const limit = Number(url.searchParams.get("limit") ?? 10);
@@ -565,7 +565,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
 
   if (path === "/api/geo/nearby" && method === "GET") {
     try {
-      const geo = await loadUkraineGeoCatalog();
+      const geo = await loadUkraineGeoCatalog(url.origin);
       const lat = Number(url.searchParams.get("lat"));
       const lng = Number(url.searchParams.get("lng"));
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {

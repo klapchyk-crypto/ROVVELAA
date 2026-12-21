@@ -1,4 +1,4 @@
-import { resolvePublicAssetUrl } from "@/lib/site-config";
+import { getCanonicalOrigin, resolvePublicAssetUrl } from "@/lib/site-config";
 
 export type SettlementType = "місто" | "селище" | "село" | "курорт";
 
@@ -370,14 +370,14 @@ export function getLoadedUkraineGeo(): UkraineGeoIndex | null {
   return cachedIndex;
 }
 
-export async function loadUkraineGeoCatalog(): Promise<UkraineGeoIndex> {
+export async function loadUkraineGeoCatalog(requestOrigin?: string): Promise<UkraineGeoIndex> {
   if (cachedIndex) return cachedIndex;
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
     let payload: GeoCatalogPayload;
     if (import.meta.env.SSR || import.meta.env.MODE === "test" || typeof window === "undefined") {
-      // Server / Vitest / SSR: load directly from public/data/ua-settlements.json without HTTP
+      // Server / Vitest / SSR: try local disk first, then fall back to static CDN asset on Vercel Functions
       const [{ readFile }, pathMod] = await Promise.all([
         import(/* @vite-ignore */ "node:fs/promises"),
         import(/* @vite-ignore */ "node:path"),
@@ -385,6 +385,7 @@ export async function loadUkraineGeoCatalog(): Promise<UkraineGeoIndex> {
       const candidates = [
         pathMod.resolve(process.cwd(), "public/data/ua-settlements.json"),
         pathMod.resolve(process.cwd(), ".output/public/data/ua-settlements.json"),
+        pathMod.resolve(process.cwd(), ".vercel/output/static/data/ua-settlements.json"),
       ];
       let raw: string | null = null;
       for (const p of candidates) {
@@ -395,10 +396,31 @@ export async function loadUkraineGeoCatalog(): Promise<UkraineGeoIndex> {
           // try next path
         }
       }
-      if (!raw) {
-        throw new Error("Не вдалося завантажити базу населених пунктів України (ua-settlements.json)");
+      if (raw) {
+        payload = JSON.parse(raw) as GeoCatalogPayload;
+      } else {
+        const assetPath = resolvePublicAssetUrl("data/ua-settlements.json", "/");
+        const fetchOrigins = [requestOrigin, getCanonicalOrigin()].filter(
+          (origin): origin is string => Boolean(origin && /^https?:\/\//i.test(origin)),
+        );
+        const uniqueOrigins = Array.from(new Set(fetchOrigins.map((o) => o.replace(/\/+$/, ""))));
+        let fetchedPayload: GeoCatalogPayload | null = null;
+        for (const origin of uniqueOrigins) {
+          try {
+            const res = await fetch(`${origin}${assetPath}`);
+            if (res.ok) {
+              fetchedPayload = (await res.json()) as GeoCatalogPayload;
+              break;
+            }
+          } catch {
+            // try next origin
+          }
+        }
+        if (!fetchedPayload) {
+          throw new Error("Не вдалося завантажити базу населених пунктів України (ua-settlements.json)");
+        }
+        payload = fetchedPayload;
       }
-      payload = JSON.parse(raw) as GeoCatalogPayload;
     } else {
       const res = await fetch(resolvePublicAssetUrl("data/ua-settlements.json"), {
         cache: "force-cache",

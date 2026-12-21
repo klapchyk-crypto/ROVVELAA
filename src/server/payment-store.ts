@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { Currency } from "../modules/shared/types";
 import { getSupabaseAdmin, isSupabaseServerConfigured } from "./supabase-admin";
@@ -318,11 +319,19 @@ function selectPrimaryOrderForBooking(
   return matching[0] ?? null;
 }
 
+export function resolveDefaultPaymentStorePath(): string {
+  const configured = process.env["ROVELA_PAYMENT_STORE_PATH"]?.trim();
+  if (configured) return configured;
+  const isReadOnlyServerless =
+    process.env["VERCEL"] === "1" ||
+    process.env["VERCEL"] === "true" ||
+    Boolean(process.env["AWS_LAMBDA_FUNCTION_NAME"]);
+  const baseDir = isReadOnlyServerless ? os.tmpdir() : process.cwd();
+  return path.resolve(baseDir, ".rovela-data", "payment-store.json");
+}
+
 export function createPaymentStore(customFilePath?: string): PaymentStore {
-  const filePath =
-    customFilePath ||
-    process.env["ROVELA_PAYMENT_STORE_PATH"]?.trim() ||
-    path.resolve(process.cwd(), ".rovela-data", "payment-store.json");
+  const filePath = customFilePath || resolveDefaultPaymentStorePath();
   const backupPath = `${filePath}.bak`;
 
   // Single-process async mutex queue guarantees atomic read-modify-write across concurrent HTTP requests.
@@ -1333,9 +1342,7 @@ export function getPaymentStore(): PaymentStore {
     return activeStore;
   }
 
-  const configuredPath =
-    process.env["ROVELA_PAYMENT_STORE_PATH"]?.trim() ||
-    path.resolve(process.cwd(), ".rovela-data", "payment-store.json");
+  const configuredPath = resolveDefaultPaymentStorePath();
   if (!activeStore || activeStoreKey !== configuredPath) {
     activeStore = createPaymentStore(configuredPath);
     activeStoreKey = configuredPath;

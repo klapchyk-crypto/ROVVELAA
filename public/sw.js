@@ -1,5 +1,5 @@
 /* ROVVELAA Production Service Worker — Offline Shell, Asset Caching, Instant Update & Web Push */
-const CACHE_VERSION = "rovvelaa-v3";
+const CACHE_VERSION = "rovvelaa-v4";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const FONT_CACHE = `${CACHE_VERSION}-fonts`;
@@ -18,7 +18,8 @@ self.addEventListener("install", (event) => {
     caches
       .open(SHELL_CACHE)
       .then((cache) => cache.addAll(PRECACHE_URLS))
-      .catch(() => undefined),
+      .catch(() => undefined)
+      .then(() => self.skipWaiting()),
   );
 });
 

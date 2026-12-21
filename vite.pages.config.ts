@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
@@ -93,6 +94,12 @@ export default defineConfig({
   base: basePath,
   plugins: [
     tsconfigPaths(),
+    tanstackRouter({
+      target: "react",
+      autoCodeSplitting: false,
+      routesDirectory: "./src/routes",
+      generatedRouteTree: "./src/routeTree.gen.ts",
+    }),
     tailwindcss(),
     viteReact(),
     githubPagesSpaPlugin(basePath, "dist"),

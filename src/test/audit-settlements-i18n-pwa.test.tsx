@@ -292,18 +292,24 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
     });
   });
 
-  describe("4. Vercel SPA Routing & Desktop Proportional Scaling", () => {
-    it("hardens vercel.json SPA rewrites, excludes static/SW files, and sets SW/manifest headers", () => {
+  describe("4. Vercel Full-Server Routing & Desktop Proportional Scaling", () => {
+    it("configures vercel.json for Nitro Build Output API v3 and sets SW/manifest/security headers in vite.config.ts", () => {
       const vercel = JSON.parse(readFileSync(resolve(ROOT, "vercel.json"), "utf-8")) as {
-        trailingSlash: boolean;
-        rewrites: { source: string; destination: string }[];
-        headers: { source: string; headers: { key: string; value: string }[] }[];
+        framework?: string;
+        buildCommand?: string;
+        outputDirectory?: string;
+        rewrites?: { source: string; destination: string }[];
       };
-      expect(vercel.trailingSlash).toBe(false);
-      expect(vercel.rewrites.some((r) => r.destination === "/index.html")).toBe(true);
-      expect(vercel.rewrites[0]?.source).toContain("sw\\.js");
-      expect(vercel.rewrites[0]?.source).toContain("manifest\\.webmanifest");
-      expect(vercel.headers.some((h) => h.source === "/sw.js")).toBe(true);
+      expect(vercel.buildCommand).toBe("npm run build:vercel");
+      expect(vercel.framework).toBeUndefined();
+      expect(vercel.outputDirectory).toBeUndefined();
+      expect(vercel.rewrites).toBeUndefined();
+
+      const viteCfg = readFileSync(resolve(ROOT, "vite.config.ts"), "utf-8");
+      expect(viteCfg).toContain("renderer: false");
+      expect(viteCfg).toContain('src: "/sw.js"');
+      expect(viteCfg).toContain('src: "/manifest.webmanifest"');
+      expect(viteCfg).toContain("continue: true");
     });
 
     it("prioritizes VERCEL over legacy VITE_BASE_PATH in vite.pages.config.ts", () => {

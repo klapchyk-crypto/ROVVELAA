@@ -120,7 +120,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
       <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
         {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Language + Profile Menu */}
         <header className="glass-nav sticky top-0 z-30 border-b">
-          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8 2xl:max-w-7xl">
             <Link
               to="/"
               search={{}}
@@ -169,7 +169,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6 lg:px-8 md:pb-14">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6 lg:px-8 md:pb-14 2xl:max-w-7xl">
           {children ?? <Outlet />}
         </main>
 

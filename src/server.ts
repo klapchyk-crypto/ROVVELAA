@@ -2,7 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
-import { normalizeSpaInitialPath } from "./lib/site-config";
+import { getCanonicalProductionRedirectUrl, normalizeSpaInitialPath } from "./lib/site-config";
 import { handleCommercialApi } from "./server/commercial-api";
 import { getPublicSupabaseRuntimeConfig } from "./server/supabase-admin";
 
@@ -28,6 +28,41 @@ function escapeJsonForHtmlScript(value: unknown): string {
     .replace(/&/g, "\\u0026")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
+}
+
+function resolveRequestOrigin(request: Request, fallbackUrl: URL): string {
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host")?.trim();
+  if (!host || /[\s/\\]/.test(host)) {
+    return fallbackUrl.origin;
+  }
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const proto =
+    forwardedProto === "http" || forwardedProto === "https"
+      ? forwardedProto
+      : fallbackUrl.protocol.replace(/:$/, "");
+  return `${proto}://${host}`;
+}
+
+function withSecurityHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  if (!headers.has("x-content-type-options")) {
+    headers.set("x-content-type-options", "nosniff");
+  }
+  if (!headers.has("referrer-policy")) {
+    headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  }
+  if (!headers.has("x-frame-options")) {
+    headers.set("x-frame-options", "SAMEORIGIN");
+  }
+  if (!headers.has("permissions-policy")) {
+    headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(self)");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 async function injectPublicRuntimeConfig(response: Response): Promise<Response> {
@@ -88,24 +123,44 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname;
       if (pathname.startsWith("/api/")) {
-        return await handleCommercialApi(request);
+        return withSecurityHeaders(await handleCommercialApi(request));
       }
       if (request.method === "GET" || request.method === "HEAD") {
+        const isProdRuntime =
+          process.env["NODE_ENV"] === "production" ||
+          process.env["VERCEL"] === "1" ||
+          process.env["VERCEL"] === "true";
+        const effectiveOrigin = resolveRequestOrigin(request, url);
+        const canonicalRedirect = getCanonicalProductionRedirectUrl(
+          {
+            origin: effectiveOrigin,
+            pathname,
+            search: url.search,
+            hash: "",
+          },
+          { isProd: isProdRuntime },
+        );
+        if (canonicalRedirect) {
+          return Response.redirect(canonicalRedirect, 302);
+        }
+
         const normalizedPath = normalizeSpaInitialPath(pathname, url.search, "", "/");
         if (normalizedPath) {
-          return Response.redirect(new URL(normalizedPath, url.origin), 302);
+          return Response.redirect(new URL(normalizedPath, effectiveOrigin), 302);
         }
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       const normalized = await normalizeCatastrophicSsrResponse(response);
-      return await injectPublicRuntimeConfig(normalized);
+      return withSecurityHeaders(await injectPublicRuntimeConfig(normalized));
     } catch (error) {
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return withSecurityHeaders(
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      );
     }
   },
 };

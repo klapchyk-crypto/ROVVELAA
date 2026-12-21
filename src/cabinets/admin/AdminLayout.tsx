@@ -186,7 +186,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             <p className="truncate text-xs font-semibold text-white">
               {me?.name ?? session.displayName ?? "Адміністратор"}
             </p>
-            <p className="truncate text-[11px] text-slate-400">{me?.email ?? session.email}</p>
+            <p className="truncate text-xs text-slate-400">{me?.email ?? session.email}</p>
           </div>
         </div>
         <div className="grid gap-1 text-xs">
@@ -229,7 +229,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
   return (
     <AuthRoleGate requiredRole="admin" productLabel="ROVVELA CONTROL">
       <div className="rovvela-canvas flex min-h-screen text-neutral-950">
-        <aside className="sticky top-0 hidden h-screen w-[264px] shrink-0 lg:block">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block xl:w-72">
           {sidebarContent}
         </aside>
 

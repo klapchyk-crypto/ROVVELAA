@@ -11,13 +11,59 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 const nitroPreset =
   process.env["NITRO_PRESET"] ||
-  (process.env["NETLIFY"] === "true" || process.env["NETLIFY"] === "1"
-    ? "netlify"
-    : "node-server");
+  (process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true"
+    ? "vercel"
+    : process.env["NETLIFY"] === "true" || process.env["NETLIFY"] === "1"
+      ? "netlify"
+      : "node-server");
 
 export default defineConfig({
   nitro: {
     preset: nitroPreset,
+    // Root index.html is only for GitHub Pages static SPA (vite.pages.config.ts).
+    // Disabling Nitro's auto-detected HTML template ensures Nitro wires TanStack Start's
+    // SSR service (src/server.ts) for all SSR pages and all /api/* routes.
+    renderer: false,
+    vercel: {
+      config: {
+        routes: [
+          {
+            src: "/(.*)",
+            headers: {
+              "X-Content-Type-Options": "nosniff",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "X-Frame-Options": "SAMEORIGIN",
+              "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)",
+            },
+            continue: true,
+          },
+          {
+            src: "/sw.js",
+            headers: {
+              "Cache-Control": "no-cache, no-store, must-revalidate",
+              "Service-Worker-Allowed": "/",
+            },
+            continue: true,
+          },
+          {
+            src: "/manifest.webmanifest",
+            headers: {
+              "Content-Type": "application/manifest+json; charset=utf-8",
+              "Cache-Control": "no-cache",
+            },
+            continue: true,
+          },
+          {
+            src: "/manifest.json",
+            headers: {
+              "Content-Type": "application/manifest+json; charset=utf-8",
+              "Cache-Control": "no-cache",
+            },
+            continue: true,
+          },
+        ],
+      },
+    },
   },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
