@@ -335,7 +335,7 @@ export function RoleMenu({
                   <span className="flex-1 font-medium">
                     {t("roleMenu.adminTitle")}
                     <span className="block text-[11px] font-normal text-neutral-600">
-                      ROVVELAA CONTROL
+                      ROVVELA CONTROL
                     </span>
                   </span>
                 </Link>

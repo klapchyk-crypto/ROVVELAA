@@ -1,8 +1,8 @@
 -- ============================================================================
--- ROVVELAA — Dedicated Host-Platform Commission Settlement Claims Table (v1)
+-- ROVVELA — Dedicated Host-Platform Commission Settlement Claims Table (v1)
 -- ============================================================================
 -- Run this idempotent script once in Supabase Dashboard -> SQL Editor.
--- Once applied, ROVVELAA automatically switches from the fallback channel to
+-- Once applied, ROVVELA automatically switches from the fallback channel to
 -- this dedicated table with zero downtime, strict RLS, and DB-level duplicate
 -- payment protection.
 -- ============================================================================

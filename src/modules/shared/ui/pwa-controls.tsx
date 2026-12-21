@@ -188,7 +188,7 @@ export function PushNotificationsCard() {
       setPermission(res.permission);
       if (res.permission === "granted") {
         toast.success(t("pwa.pushEnabled"));
-        await showBrowserNotification("ROVVELAA", t("pwa.pushEnabled"));
+        await showBrowserNotification("ROVVELA", t("pwa.pushEnabled"));
       } else if (res.permission === "denied") {
         toast.error(t("pwa.pushDenied"));
       }
@@ -199,7 +199,7 @@ export function PushNotificationsCard() {
 
   const handleTest = async () => {
     const ok = await showBrowserNotification(
-      "ROVVELAA",
+      "ROVVELA",
       "Сповіщення працюють коректно / Notifications active",
     );
     if (ok) {

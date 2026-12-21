@@ -38,7 +38,6 @@ import {
   useAuthSession,
 } from "@/modules/shared/store";
 import { EmailVerificationCard } from "@/modules/shared/ui/email-verification-card";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { fieldInputClass } from "@/cabinets/shared/primitives";
 import { useI18n } from "@/lib/i18n";
 
@@ -267,7 +266,7 @@ export function LoginPage() {
   return (
     <div className="rovvela-canvas relative flex min-h-screen flex-col">
       {/* Top translucent bar */}
-      <header className="glass-nav sticky top-0 z-20 border-b">
+      <header className="glass-nav pt-safe sticky top-0 z-20 border-b">
         <div className="mx-auto flex h-15 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link
             to="/"
@@ -283,12 +282,10 @@ export function LoginPage() {
             search={{}}
             className="font-display text-lg font-bold tracking-tight text-neutral-950"
           >
-            ROVVELAA
+            ROVVELA
           </Link>
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
-          </div>
+          <div className="w-16" aria-hidden="true" />
         </div>
       </header>
 

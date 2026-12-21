@@ -162,7 +162,7 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
       main?: string;
       assets?: unknown;
     };
-    expect(wranglerConfig.name).toBe("rovvelaa");
+    expect(wranglerConfig.name).toBe("rovvela");
     expect(wranglerConfig.compatibility_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(wranglerConfig.compatibility_flags).toContain("nodejs_compat");
     // main and assets are emitted by Nitro into .output/server/wrangler.json + .wrangler/deploy/config.json

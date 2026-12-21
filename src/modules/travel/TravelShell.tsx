@@ -12,7 +12,6 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { PWAInstallButton } from "@/modules/shared/ui/pwa-controls";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
@@ -103,7 +102,7 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
 
   return (
     <div className="rovvela-canvas min-h-screen">
-      <header className="glass-nav sticky top-0 z-30 border-b">
+      <header className="glass-nav pt-safe sticky top-0 z-30 border-b">
         <div className="mx-auto flex h-15 max-w-7xl items-center gap-1.5 px-2.5 sm:gap-2 sm:px-5">
           <Logo sub="TRAVEL" />
           <Link
@@ -167,7 +166,6 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
             </Popover>
           )}
           <PWAInstallButton compact className="hidden lg:inline-flex" />
-          <LanguageSwitcher compact />
           <RoleMenu compact />
         </div>
       </header>

@@ -204,7 +204,7 @@ function NotFoundComponent() {
   return (
     <div className="rovvela-canvas flex min-h-screen items-center justify-center px-4">
       <div className="glass-sheet w-full max-w-md rounded-3xl p-8 text-center">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0F4C45]">ROVVELAA</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0F4C45]">ROVVELA</p>
         <h1 className="mt-2 font-display text-6xl font-bold text-neutral-950">404</h1>
         <h2 className="mt-3 text-xl font-semibold text-neutral-950">
           {t("error.notFoundTitle")}
@@ -284,22 +284,22 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "theme-color", content: "#0F4C45" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
-      { name: "apple-mobile-web-app-title", content: "ROVVELAA" },
-      { title: "ROVVELAA — житло, глемпінги та кемпінги на карті України" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
+      { name: "apple-mobile-web-app-title", content: "ROVVELA" },
+      { title: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
       {
         name: "description",
         content:
-          "ROVVELAA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
+          "ROVVELA — туристична платформа: квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на інтерактивній карті України.",
       },
       { name: "author", content: SITE_BRAND },
       { property: "og:site_name", content: SITE_BRAND },
       { property: "og:locale", content: "uk_UA" },
-      { property: "og:title", content: "ROVVELAA — житло, глемпінги та кемпінги на карті України" },
+      { property: "og:title", content: "ROVVELA — житло, глемпінги та кемпінги на карті України" },
       {
         property: "og:description",
         content:
-          "Туристична платформа ROVVELAA: житло та місця на природі на інтерактивній карті України.",
+          "Туристична платформа ROVVELA: житло та місця на природі на інтерактивній карті України.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

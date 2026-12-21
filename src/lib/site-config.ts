@@ -1,6 +1,6 @@
 /**
  * Centralized public brand, canonical domain, auth redirect, and email configuration
- * for ROVVELAA.
+ * for ROVVELA.
  *
  * Canonical Production Domain: https://rovvelaa.vercel.app
  * Technical compatibility keys (storage keys, API headers, Realtime channels, SQL schema)
@@ -111,7 +111,7 @@ function readConfiguredOrigin(explicit?: string): string {
 }
 
 /**
- * Resolves the single trusted Production Domain for ROVVELAA.
+ * Resolves the single trusted Production Domain for ROVVELA.
  * Rejects localhost, transient Vercel preview hosts, ephemeral AI Studio preview hosts,
  * and deprecated/typo domains (such as rovella.vercel.app, rovvela-aistudio.netlify.app, or rovvela.com).
  */

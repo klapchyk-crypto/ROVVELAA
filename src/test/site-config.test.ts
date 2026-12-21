@@ -20,7 +20,7 @@ import { buildSeed } from "@/modules/shared/seed";
 
 const ROOT = process.cwd();
 
-describe("ROVVELAA Canonical Domain (https://rovvelaa.vercel.app), Auth & PKCE Configuration", () => {
+describe("ROVVELA Canonical Domain (https://rovvelaa.vercel.app), Auth & PKCE Configuration", () => {
   it("exports canonical brand, single Vercel Production Domain, and support email addresses", () => {
     expect(SITE_BRAND).toBe("ROVVELA");
     expect(SITE_CANONICAL_ORIGIN).toBe("https://rovvelaa.vercel.app");

@@ -322,7 +322,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
       createTicket("host", supportSubject.trim(), supportText.trim());
       setSupportSubject("");
       setSupportText("");
-      toast.success("Звернення надіслано підтримці ROVVELAA");
+      toast.success("Звернення надіслано підтримці ROVVELA");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося надіслати звернення");
     }
@@ -331,7 +331,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   const formattedPurpose = (bookingId?: string) => {
     const tpl =
       app.settings.operatorPaymentPurposeTemplate?.trim() ||
-      "Оплата комісії ROVVELAA за бронюванням {bookingId}";
+      "Оплата комісії ROVVELA за бронюванням {bookingId}";
     return tpl.replaceAll("{bookingId}", bookingId || "ID_БРОНЮВАННЯ");
   };
 
@@ -553,7 +553,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                       {t("settlements.host.recipient")}
                     </span>
                     <p className="mt-1 text-sm font-semibold text-neutral-950">
-                      {app.settings.operatorLegalName || "ROVVELAA"}
+                      {app.settings.operatorLegalName || "ROVVELA"}
                     </p>
                     {app.settings.operatorEdrpou && (
                       <p className="mt-0.5 font-mono text-xs text-neutral-600">
@@ -988,7 +988,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 params={{ slug: "host-terms" }}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0F4C45] hover:underline"
               >
-                <FileText className="size-4" /> Умови співпраці власника з ROVVELAA
+                <FileText className="size-4" /> Умови співпраці власника з ROVVELA
               </Link>
             </div>
           </form>

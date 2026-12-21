@@ -45,7 +45,7 @@ class LazyRouteErrorBoundary extends Component<
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error(`[ROVVELAA] Lazy route "${this.props.routeLabel}" failed:`, error, info);
+    console.error(`[ROVVELA] Lazy route "${this.props.routeLabel}" failed:`, error, info);
   }
 
   override render() {

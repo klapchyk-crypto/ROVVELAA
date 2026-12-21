@@ -25,7 +25,6 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface AdminNavItem {
@@ -244,30 +243,31 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="glass-nav sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
-                aria-label={t("common.openMenu")}
-              >
-                <Menu className="size-4" />
-              </button>
-              <p className="truncate font-display text-base font-semibold text-slate-950">
-                {activeItem?.label ?? t("admin.nav.overview")}
-              </p>
-            </div>
+          <header className="glass-nav pt-safe sticky top-0 z-30 border-b">
+            <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="grid size-10 place-items-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden"
+                  aria-label={t("common.openMenu")}
+                >
+                  <Menu className="size-4" />
+                </button>
+                <p className="truncate font-display text-base font-semibold text-slate-950">
+                  {activeItem?.label ?? t("admin.nav.overview")}
+                </p>
+              </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              <Link
-                to="/control/commissions"
-                className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
-              >
-                {t("admin.commissionBadge", { pct: app.settings.commissionPct })}
-              </Link>
-              <LanguageSwitcher compact />
-              <RoleMenu compact />
+              <div className="flex shrink-0 items-center gap-2">
+                <Link
+                  to="/control/commissions"
+                  className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
+                >
+                  {t("admin.commissionBadge", { pct: app.settings.commissionPct })}
+                </Link>
+                <RoleMenu compact />
+              </div>
             </div>
           </header>
 

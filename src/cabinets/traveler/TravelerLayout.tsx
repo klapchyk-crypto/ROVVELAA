@@ -16,7 +16,6 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 import { AuthRoleGate } from "../shared/AuthRoleGate";
 
@@ -118,8 +117,8 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
   return (
     <AuthRoleGate requiredRole="traveler" productLabel="ROVVELA">
       <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
-        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Language + Profile Menu */}
-        <header className="glass-nav sticky top-0 z-30 border-b">
+        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Profile Menu */}
+        <header className="glass-nav pt-safe sticky top-0 z-30 border-b">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8 2xl:max-w-7xl">
             <Link
               to="/"
@@ -163,7 +162,6 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
             </nav>
 
             <div className="flex shrink-0 items-center gap-2">
-              <LanguageSwitcher compact />
               <RoleMenu compact />
             </div>
           </div>

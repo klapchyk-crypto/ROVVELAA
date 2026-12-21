@@ -136,7 +136,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [opMfo, setOpMfo] = useState(app.settings.operatorMfo ?? "");
   const [opPurposeTpl, setOpPurposeTpl] = useState(
     app.settings.operatorPaymentPurposeTemplate ??
-      "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+      "Оплата комісії ROVVELA за бронюванням {bookingId}",
   );
   const [opPaymentUrl, setOpPaymentUrl] = useState(app.settings.operatorCommissionPaymentUrl ?? "");
   const [channelBank, setChannelBank] = useState(
@@ -180,7 +180,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     setOpMfo(app.settings.operatorMfo ?? "");
     setOpPurposeTpl(
       app.settings.operatorPaymentPurposeTemplate ??
-        "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+        "Оплата комісії ROVVELA за бронюванням {bookingId}",
     );
     setOpPaymentUrl(app.settings.operatorCommissionPaymentUrl ?? "");
     setChannelBank(app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true);
@@ -547,12 +547,12 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
           operatorBankName: opBankName.trim(),
           operatorMfo: opMfo.trim(),
           operatorPaymentPurposeTemplate:
-            opPurposeTpl.trim() || "Оплата комісії ROVVELAA за бронюванням {bookingId}",
+            opPurposeTpl.trim() || "Оплата комісії ROVVELA за бронюванням {bookingId}",
           operatorPaymentChannels: channels,
           operatorCommissionPaymentUrl: cleanUrl,
           hostCommissionOnlinePayEnabled: Boolean(channelHosted && cleanUrl),
         },
-        "Оновлено банківські реквізити та способи отримання комісії ROVVELAA",
+        "Оновлено банківські реквізити та способи отримання комісії ROVVELA",
       );
       toast.success("Реквізити для отримання комісії збережено в базі");
     } catch (err) {
@@ -873,7 +873,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 <Input
                   value={opName}
                   onChange={(e) => setOpName(e.target.value)}
-                  placeholder="ФОП / ТОВ РОВВЕЛАА"
+                  placeholder="ФОП / ТОВ РОВВЕЛА"
                   data-testid="admin-legal-name-input"
                   className="h-10 rounded-xl bg-white"
                 />
@@ -903,7 +903,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 <Input
                   value={opPurposeTpl}
                   onChange={(e) => setOpPurposeTpl(e.target.value)}
-                  placeholder="Оплата комісії ROVVELAA за бронюванням {bookingId}"
+                  placeholder="Оплата комісії ROVVELA за бронюванням {bookingId}"
                   className="h-10 rounded-xl bg-white"
                 />
               </label>

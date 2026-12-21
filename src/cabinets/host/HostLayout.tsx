@@ -28,7 +28,6 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
 interface NavItem {
@@ -260,32 +259,33 @@ export function HostLayout({ children }: { children?: ReactNode }) {
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="glass-nav sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="glass-soft grid size-10 place-items-center rounded-xl text-neutral-800 hover:bg-white/85 lg:hidden"
-                aria-label={t("common.openMenu")}
-              >
-                <Menu className="size-4" />
-              </button>
-              <p className="truncate font-display text-base font-semibold text-neutral-950">
-                {activeItem?.label ?? t("host.nav.overview")}
-              </p>
-            </div>
+          <header className="glass-nav pt-safe sticky top-0 z-30 border-b">
+            <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="glass-soft grid size-10 place-items-center rounded-xl text-neutral-800 hover:bg-white/85 lg:hidden"
+                  aria-label={t("common.openMenu")}
+                >
+                  <Menu className="size-4" />
+                </button>
+                <p className="truncate font-display text-base font-semibold text-neutral-950">
+                  {activeItem?.label ?? t("host.nav.overview")}
+                </p>
+              </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleAddProperty}
-                className="hidden h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35] sm:inline-flex"
-              >
-                <Plus className="size-4" /> {t("host.addListing")}
-              </Button>
-              <LanguageSwitcher compact />
-              <RoleMenu compact />
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleAddProperty}
+                  className="hidden h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35] sm:inline-flex"
+                >
+                  <Plus className="size-4" /> {t("host.addListing")}
+                </Button>
+                <RoleMenu compact />
+              </div>
             </div>
           </header>
 

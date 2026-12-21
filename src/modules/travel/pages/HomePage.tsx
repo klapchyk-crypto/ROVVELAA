@@ -51,7 +51,6 @@ import {
   type GeoSettlement,
 } from "@/modules/shared/ukraine-geo";
 import { CategoryIcon } from "@/modules/shared/ui/category-icon";
-import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
 import { Empty, Logo } from "@/modules/shared/ui/primitives";
 import { PWAInstallButton } from "@/modules/shared/ui/pwa-controls";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
@@ -758,7 +757,7 @@ export function HomePage() {
       <header
         ref={headerRef}
         className={cn(
-          "pointer-events-none inset-x-0 top-0 z-40 px-3 pt-3 sm:px-5",
+          "pointer-events-none inset-x-0 top-0 z-40 px-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:px-5",
           isList ? "sticky border-b bg-background/85 pb-3 backdrop-blur-xl" : "absolute",
         )}
       >
@@ -786,7 +785,6 @@ export function HomePage() {
               <TravelNavLinks />
             </span>
             <PWAInstallButton compact className="hidden h-9 rounded-full border-0 bg-transparent px-2.5 hover:bg-white/60 xl:inline-flex" />
-            <LanguageSwitcher compact className="[&>button]:h-9 [&>button]:rounded-full [&>button]:border-0 [&>button]:bg-transparent [&>button]:shadow-none [&>button]:hover:bg-white/60" />
             <RoleMenu compact className="h-9 border-0 bg-transparent shadow-none" />
           </div>
         </div>

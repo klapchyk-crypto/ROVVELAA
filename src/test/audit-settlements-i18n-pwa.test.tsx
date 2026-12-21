@@ -63,7 +63,7 @@ function createCompletedBookingWithCommission() {
   return { bookingId, entry };
 }
 
-describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Vercel Routing", () => {
+describe("ROVVELA Technical Audit: Settlements, 3-Language i18n, Full PWA & Vercel Routing", () => {
   beforeEach(() => {
     resetDemo();
     setLocale("uk");
@@ -78,14 +78,14 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
     it("persists admin platform IBAN, bank details, and HTTPS payment link while rejecting unsafe URLs", () => {
       setRole("admin");
       updateSettings({
-        operatorLegalName: "ТОВ РОВВЕЛАА Україна",
+        operatorLegalName: "ТОВ РОВВЕЛА Україна",
         operatorEdrpou: "44556677",
         operatorIban: "UA213223130000026007233566001",
         operatorBankName: "АТ КБ ПриватБанк",
         operatorMfo: "305299",
-        operatorPaymentPurposeTemplate: "Комісія ROVVELAA за {bookingId}",
+        operatorPaymentPurposeTemplate: "Комісія ROVVELA за {bookingId}",
         operatorPaymentChannels: ["bank_transfer", "hosted_link"],
-        operatorCommissionPaymentUrl: "https://pay.example.ua/rovvelaa",
+        operatorCommissionPaymentUrl: "https://pay.example.ua/rovvela",
       });
 
       const settings = getState().settings;
@@ -93,7 +93,7 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
       expect(settings.operatorBankName).toBe("АТ КБ ПриватБанк");
       expect(settings.operatorMfo).toBe("305299");
       expect(settings.operatorPaymentChannels).toEqual(["bank_transfer", "hosted_link"]);
-      expect(settings.operatorCommissionPaymentUrl).toBe("https://pay.example.ua/rovvelaa");
+      expect(settings.operatorCommissionPaymentUrl).toBe("https://pay.example.ua/rovvela");
     });
 
     it("supports full host payment claim -> duplicate protection -> admin approval -> immutable payment record", () => {
@@ -243,8 +243,8 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
           theme_color: string;
           icons: { src: string; sizes: string; purpose: string }[];
         };
-        expect(manifest.name).toBe("ROVVELAA");
-        expect(manifest.short_name).toBe("ROVVELAA");
+        expect(manifest.name).toBe("ROVVELA");
+        expect(manifest.short_name).toBe("ROVVELA");
         expect(manifest.display).toBe("standalone");
         expect(manifest.start_url).toBe("/");
         expect(manifest.icons.some((i) => i.sizes === "192x192" && i.purpose === "any")).toBe(true);
@@ -287,7 +287,7 @@ describe("ROVVELAA Technical Audit: Settlements, 3-Language i18n, Full PWA & Ver
       expect(html).toContain("manifest.webmanifest");
       expect(html).toContain("apple-touch-icon.png");
       expect(html).toContain('name="apple-mobile-web-app-capable"');
-      expect(html).toContain('name="apple-mobile-web-app-title" content="ROVVELAA"');
+      expect(html).toContain('name="apple-mobile-web-app-title" content="ROVVELA"');
       expect(html).toContain('id="rovvela-splash"');
     });
   });

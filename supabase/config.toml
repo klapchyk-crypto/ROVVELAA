@@ -1,4 +1,4 @@
-# ROVVELAA — Supabase CLI configuration
+# ROVVELA — Supabase CLI configuration
 # Replace project_id or link your own Supabase project via:
 #   npx supabase link --project-ref <YOUR_PROJECT_REF>
 project_id = "rovela-next"

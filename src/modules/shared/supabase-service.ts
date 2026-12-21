@@ -2105,7 +2105,7 @@ export async function persistPlatformSettings(
       operatorMfo: settings.operatorMfo ?? "",
       operatorPaymentPurposeTemplate:
         settings.operatorPaymentPurposeTemplate ??
-        "Оплата комісії ROVVELAA за бронювання {bookingId}",
+        "Оплата комісії ROVVELA за бронювання {bookingId}",
       operatorPaymentChannels:
         settings.operatorPaymentChannels && settings.operatorPaymentChannels.length > 0
           ? settings.operatorPaymentChannels
