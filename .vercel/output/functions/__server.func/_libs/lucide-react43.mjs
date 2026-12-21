@@ -5,19 +5,19 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var LogOut = createLucideIcon("log-out", [
+var MailCheck = createLucideIcon("mail-check", [
 	["path", {
-		d: "m16 17 5-5-5-5",
-		key: "1bji2h"
+		d: "M22 13V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h8",
+		key: "12jkf8"
 	}],
 	["path", {
-		d: "M21 12H9",
-		key: "dn1m92"
+		d: "m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7",
+		key: "1ocrg3"
 	}],
 	["path", {
-		d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
-		key: "1uf3rs"
+		d: "m16 19 2 2 4-4",
+		key: "1b14m6"
 	}]
 ]);
 //#endregion
-export { LogOut as t };
+export { MailCheck as t };

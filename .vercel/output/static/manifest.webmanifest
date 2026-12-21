@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "ROVVELAA",
-  "short_name": "ROVVELAA",
-  "description": "ROVVELAA — пряме бронювання приватного житла, котеджів та глемпінгів по всій Україні.",
+  "name": "ROVVELA",
+  "short_name": "ROVVELA",
+  "description": "ROVVELA — пряме бронювання приватного житла, котеджів та глемпінгів по всій Україні.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

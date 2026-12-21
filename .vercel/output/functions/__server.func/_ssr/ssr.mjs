@@ -163,7 +163,7 @@ function renderErrorPage() {
 }
 /**
 * Centralized public brand, canonical domain, auth redirect, and email configuration
-* for ROVVELAA.
+* for ROVVELA.
 *
 * Canonical Production Domain: https://rovvelaa.vercel.app
 * Technical compatibility keys (storage keys, API headers, Realtime channels, SQL schema)
@@ -252,7 +252,7 @@ function readConfiguredOrigin(explicit) {
 	return "";
 }
 /**
-* Resolves the single trusted Production Domain for ROVVELAA.
+* Resolves the single trusted Production Domain for ROVVELA.
 * Rejects localhost, transient Vercel preview hosts, ephemeral AI Studio preview hosts,
 * and deprecated/typo domains (such as rovella.vercel.app, rovvela-aistudio.netlify.app, or rovvela.com).
 */
@@ -4357,7 +4357,7 @@ async function handleCommercialApi(request) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-BEQRYk5X.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-hpuo-oRh.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {

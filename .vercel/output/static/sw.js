@@ -1,5 +1,5 @@
-/* ROVVELAA Production Service Worker — Offline Shell, Asset Caching, Instant Update & Web Push */
-const CACHE_VERSION = "rovvelaa-v5";
+/* ROVVELA Production Service Worker — Offline Shell, Asset Caching, Instant Update & Web Push */
+const CACHE_VERSION = "rovvela-v7";
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const FONT_CACHE = `${CACHE_VERSION}-fonts`;
@@ -125,8 +125,8 @@ self.addEventListener("fetch", (event) => {
 // Web Push Notifications
 self.addEventListener("push", (event) => {
   let data = {
-    title: "ROVVELAA",
-    body: "Нове сповіщення у вашому кабінеті ROVVELAA.",
+    title: "ROVVELA",
+    body: "Нове сповіщення у вашому кабінеті ROVVELA.",
     url: "/account/notifications",
   };
   if (event.data) {
@@ -143,7 +143,7 @@ self.addEventListener("push", (event) => {
       body: data.body,
       icon: "/pwa-192x192.png",
       badge: "/pwa-192x192.png",
-      tag: data.tag || "rovvelaa-notification",
+      tag: data.tag || "rovvela-notification",
       data: { url: data.url || "/account/notifications" },
     }),
   );
