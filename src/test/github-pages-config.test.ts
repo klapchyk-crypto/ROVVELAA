@@ -151,4 +151,34 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
     expect(viteConfig).toContain('noExternals: ["tslib", /^@supabase\\//]');
     expect(viteConfig).toContain('traceDeps: ["!tslib"]');
   });
+
+  it("configures Cloudflare Workers deployment via Nitro cloudflare-module and root wrangler.jsonc without Wrangler autoconfig conflicts", () => {
+    const wranglerConfig = JSON.parse(
+      readFileSync(path.join(ROOT, "wrangler.jsonc"), "utf8"),
+    ) as {
+      name?: string;
+      compatibility_date?: string;
+      compatibility_flags?: string[];
+      main?: string;
+      assets?: unknown;
+    };
+    expect(wranglerConfig.name).toBe("rovvelaa");
+    expect(wranglerConfig.compatibility_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(wranglerConfig.compatibility_flags).toContain("nodejs_compat");
+    // main and assets are emitted by Nitro into .output/server/wrangler.json + .wrangler/deploy/config.json
+    expect(wranglerConfig.main).toBeUndefined();
+    expect(wranglerConfig.assets).toBeUndefined();
+
+    const viteConfig = readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain('process.env["WORKERS_CI"]');
+    expect(viteConfig).toContain('"cloudflare-module"');
+    expect(viteConfig).toContain("deployConfig: true");
+    expect(viteConfig).toContain("nodeCompat: true");
+
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    expect(pkg.scripts?.["build:cloudflare"]).toContain("NITRO_PRESET=cloudflare-module");
+    expect(pkg.scripts?.["deploy:cloudflare"]).toContain("wrangler deploy");
+  });
 });

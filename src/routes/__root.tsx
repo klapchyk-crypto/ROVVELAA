@@ -25,7 +25,7 @@ import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n";
 import { initPwaRuntime } from "@/lib/pwa";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
-import { OfflineIndicator, PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
+import { PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
@@ -386,7 +386,6 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <OfflineIndicator />
       <Outlet />
       <PWAUpdateBanner />
       <Toaster position="top-center" richColors />

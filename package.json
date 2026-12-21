@@ -13,6 +13,8 @@
     "build:dev": "vite build --mode development",
     "build:pages": "NODE_ENV=production vite build --mode production --config vite.pages.config.ts",
     "build:vercel": "NODE_ENV=production NITRO_PRESET=vercel vite build --mode production",
+    "build:cloudflare": "NODE_ENV=production NITRO_PRESET=cloudflare-module vite build --mode production",
+    "deploy:cloudflare": "npm run build:cloudflare && npx wrangler deploy",
     "preview": "vite preview",
     "preview:pages": "vite preview --config vite.pages.config.ts",
     "lint": "eslint .",

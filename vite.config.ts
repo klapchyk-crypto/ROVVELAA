@@ -9,17 +9,27 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
-const nitroPreset =
+const explicitNitroPreset =
   process.env["NITRO_PRESET"] ||
   (process.env["VERCEL"] === "1" || process.env["VERCEL"] === "true"
     ? "vercel"
     : process.env["NETLIFY"] === "true" || process.env["NETLIFY"] === "1"
       ? "netlify"
-      : "node-server");
+      : process.env["WORKERS_CI"] === "1" ||
+          process.env["WORKERS_CI"] === "true" ||
+          process.env["CLOUDFLARE"] === "1" ||
+          process.env["CLOUDFLARE"] === "true"
+        ? "cloudflare-module"
+        : undefined);
 
 export default defineConfig({
   nitro: {
-    preset: nitroPreset,
+    ...(explicitNitroPreset ? { preset: explicitNitroPreset } : {}),
+    compatibilityDate: "2025-11-01",
+    cloudflare: {
+      deployConfig: true,
+      nodeCompat: true,
+    },
     // Root index.html is only for GitHub Pages static SPA (vite.pages.config.ts).
     // Disabling Nitro's auto-detected HTML template ensures Nitro wires TanStack Start's
     // SSR service (src/server.ts) for all SSR pages and all /api/* routes.
