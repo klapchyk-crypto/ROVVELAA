@@ -4,7 +4,7 @@ import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { Vt as setRole, Z as markAppNotificationsRead, g as cn, on as useApp, sn as useAuthSession, t as Button, x as currentUser } from "./store-Cla9U4rO.mjs";
 import { n as useI18n } from "./i18n-DdBwk13G.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as Bell } from "../_libs/lucide-react10.mjs";
 import { n as CalendarCheck, t as Heart } from "../_libs/lucide-react14.mjs";
 import { t as House } from "../_libs/lucide-react37.mjs";

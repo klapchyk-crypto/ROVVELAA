@@ -4,7 +4,7 @@ import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { n as toast } from "../_libs/sonner.mjs";
 import { K as isTravelerOfRecord, Vt as setRole, X as logoutAccount, Y as loginWithGoogle, d as canUseTestMode, g as cn, on as useApp, sn as useAuthSession, x as currentUser } from "./store-Cla9U4rO.mjs";
 import { n as useI18n } from "./i18n-DdBwk13G.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as useNavigate } from "../_libs/tanstack__react-router6.mjs";
 import { t as Bell } from "../_libs/lucide-react10.mjs";
 import { n as CalendarCheck, t as Heart } from "../_libs/lucide-react14.mjs";

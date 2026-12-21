@@ -1,10 +1,4 @@
 import { PassThrough, Readable } from "node:stream";
-//#region node_modules/rou3/dist/index.mjs
-var NullProtoObj = /* @__PURE__ */ (() => {
-	const e = function() {};
-	return e.prototype = Object.create(null), Object.freeze(e.prototype), e;
-})();
-//#endregion
 //#region node_modules/h3/node_modules/srvx/dist/_chunks/_url.mjs
 function getNativeClass(key, current) {
 	let C = globalThis[key] || current;
@@ -202,6 +196,13 @@ function isNullBodyStatus(status) {
 //#endregion
 //#region node_modules/h3/node_modules/srvx/dist/adapters/node.mjs
 var kNativeResponse = /* @__PURE__ */ Symbol.for("srvx.nativeResponse");
+function isValidStatusText(statusText) {
+	for (let i = 0; i < statusText.length; i++) {
+		const c = statusText.charCodeAt(i);
+		if (c > 255 || c === 127 || c < 32 && c !== 9) return false;
+	}
+	return true;
+}
 function withHeaders(init, headers) {
 	return {
 		status: init?.status,
@@ -225,11 +226,12 @@ var NodeResponse = /* @__PURE__ */ (() => {
 		#response;
 		#contentLength;
 		constructor(body, init) {
+			if (init) validateInit(init);
 			this.#body = body;
 			this.#init = init;
 		}
 		static [Symbol.hasInstance](val) {
-			if (this === NodeResponse) return val instanceof NativeResponse;
+			if (this.prototype === NodeResponse.prototype) return val instanceof NativeResponse;
 			return Object.prototype.isPrototypeOf.call(this.prototype, val);
 		}
 		static json(data, init) {
@@ -281,6 +283,15 @@ var NodeResponse = /* @__PURE__ */ (() => {
 			this.#headers = void 0;
 			this.#body = void 0;
 			return this.#response;
+		}
+		_withHeaders(headers, nullBody) {
+			const body = this.#response ? this.#response.body : this.#body;
+			if (nullBody) disposeBody(body);
+			return new NodeResponse(nullBody ? null : body, {
+				status: this.status,
+				statusText: this.statusText,
+				headers
+			});
 		}
 		_toNodeResponse() {
 			const status = this.status;
@@ -339,10 +350,22 @@ var NodeResponse = /* @__PURE__ */ (() => {
 			};
 		}
 	}
+	function validateInit(init) {
+		const status = init.status;
+		if (status !== void 0 && !(status >= 100 && status <= 599)) new NativeResponse(null, { status });
+		const statusText = init.statusText;
+		if (statusText && !(typeof statusText === "string" && isValidStatusText(statusText))) new NativeResponse(null, { statusText });
+	}
 	lazyInherit(NodeResponse.prototype, NativeResponse.prototype, "_response");
 	Object.setPrototypeOf(NodeResponse, NativeResponse);
 	Object.setPrototypeOf(NodeResponse.prototype, NativeResponse.prototype);
 	return NodeResponse;
+})();
+//#endregion
+//#region node_modules/h3/node_modules/rou3/dist/index.mjs
+var NullProtoObj = /* @__PURE__ */ (() => {
+	const e = function() {};
+	return e.prototype = Object.create(null), Object.freeze(e.prototype), e;
 })();
 //#endregion
 //#region node_modules/h3/dist/response.mjs
@@ -367,6 +390,7 @@ var kEventRes = /* @__PURE__ */ Symbol.for(`${kEventNS}res`);
 var kEventResHeaders = /* @__PURE__ */ Symbol.for(`${kEventNS}res.headers`);
 var kEventResErrHeaders = /* @__PURE__ */ Symbol.for(`${kEventNS}res.err.headers`);
 var kMalformedURL = /* @__PURE__ */ Symbol.for(`${kEventNS}malformed`);
+var kEventDispose = /* @__PURE__ */ Symbol.for(`${kEventNS}dispose`);
 var H3Event = class {
 	app;
 	req;
@@ -507,7 +531,6 @@ function isJSONSerializable(value, _type) {
 	const proto = Object.getPrototypeOf(value);
 	return proto === Object.prototype || proto === null;
 }
-var kEventDispose = /* @__PURE__ */ Symbol.for("h3.internal.event.dispose");
 var kNotFound = /* @__PURE__ */ Symbol.for("h3.notFound");
 var kHandled = /* @__PURE__ */ Symbol.for("h3.handled");
 function toResponse(val, event, config = {}) {
@@ -520,9 +543,20 @@ function toResponse(val, event, config = {}) {
 	}
 	if (typeof response?.then === "function") return toResponse(response, event, config);
 	const { onResponse } = config;
-	if (onResponse) return Promise.resolve().then(() => onResponse(response, event)).catch((error) => {
-		if (!config.silent) console.error(error);
-	}).then(() => event[kEventDispose]?.observe(response, val) ?? response);
+	if (onResponse) {
+		const logError = (error) => {
+			if (!config.silent) console.error(error);
+		};
+		try {
+			const hookRes = onResponse(response, event);
+			if (typeof hookRes?.then === "function") return Promise.resolve(hookRes).catch(logError).then(() => observeDispose(event, response, val));
+		} catch (error) {
+			logError(error);
+		}
+	}
+	return observeDispose(event, response, val);
+}
+function observeDispose(event, response, val) {
 	return event[kEventDispose]?.observe(response, val) ?? response;
 }
 function toError(value) {
@@ -557,10 +591,16 @@ var HTTPResponse = class {
 HTTPResponse.prototype[kHTTPResponse] = true;
 function prepareResponse(val, event, config, nested) {
 	if (val === kHandled) return new NodeResponse(null);
-	if (val === kNotFound) val = new HTTPError({
-		status: 404,
-		message: `Cannot find any route matching [${event.req.method}] ${event.url}`
-	});
+	if (val === kNotFound) {
+		const body = {
+			status: 404,
+			message: `Cannot find any route matching [${event.req.method}] ${event.url}`
+		};
+		val = config.debug || config.onError ? new HTTPError(body) : new NodeResponse(JSON.stringify(body), {
+			status: 404,
+			headers: jsonHeaders
+		});
+	}
 	if (val && val instanceof Error) {
 		const isHTTPError = HTTPError.isError(val);
 		const error = isHTTPError ? val : new HTTPError(val);
@@ -590,11 +630,15 @@ function prepareResponse(val, event, config, nested) {
 		});
 	}
 	if (val.status >= 400) preparedHeaders = preparedRes?.[kEventResErrHeaders];
-	if (preparedHeaders && !nested && !preparedHeaders.keys().next().done) return new NodeResponse(nullBody(event.req.method, val.status) ? null : val.body, {
-		status: val.status,
-		statusText: val.statusText,
-		headers: mergeHeaders(val.headers, preparedHeaders)
-	});
+	if (preparedHeaders && !nested && !preparedHeaders.keys().next().done && val.status !== 101) {
+		const stripBody = !!nullBody(event.req.method, val.status);
+		const headers = mergeHeaders(val.headers, preparedHeaders);
+		return val._withHeaders?.(headers, stripBody) || new NodeResponse(stripBody ? null : val.body, {
+			status: val.status,
+			statusText: val.statusText,
+			headers
+		});
+	}
 	return event.req.method === "HEAD" && val.body !== null ? new NodeResponse(null, {
 		status: val.status,
 		statusText: val.statusText,
@@ -602,7 +646,7 @@ function prepareResponse(val, event, config, nested) {
 	}) : val;
 }
 function mergeHeaders(base, overrides, target = new Headers(base)) {
-	for (const [name, value] of overrides) if (name === "set-cookie") target.append(name, value);
+	for (const [name, value] of overrides) if (name === "set-cookie" || name === "server-timing" || name === "vary") target.append(name, value);
 	else target.set(name, value);
 	return target;
 }
@@ -627,7 +671,7 @@ function prepareResponseBody(val, event, config) {
 		body: val,
 		headers: new Headers({ "content-length": val.byteLength.toString() })
 	};
-	if (val instanceof HTTPResponse || val?.[kHTTPResponse] === true) return val;
+	if (val instanceof HTTPResponse || val[kHTTPResponse] === true) return val;
 	if (isJSONSerializable(val, valType)) return {
 		body: JSON.stringify(val, void 0, config.debug ? 2 : void 0),
 		headers: jsonHeaders
@@ -740,15 +784,22 @@ function handlerWithFetch(handler) {
 		}
 	} });
 }
+/* @__NO_SIDE_EFFECTS__ */
 function defineLazyEventHandler(loader) {
 	let handler;
 	let promise;
+	const load = () => promise = Promise.resolve(loader()).then(function resolveLazyHandler(r) {
+		const resolved = toEventHandler(r) || toEventHandler(r.default);
+		if (typeof resolved !== "function") throw new TypeError("Invalid lazy handler", { cause: { resolved: r } });
+		return handler = resolved;
+	});
+	const run = (p, event, retry) => p.then((h) => h(event), (error) => {
+		if (promise === p) promise = void 0;
+		if (!retry) throw error;
+		return run(promise || load(), event, false);
+	});
 	return defineHandler(function lazyHandler(event) {
-		return handler ? handler(event) : (promise ??= Promise.resolve(loader()).then(function resolveLazyHandler(r) {
-			handler = toEventHandler(r) || toEventHandler(r.default);
-			if (typeof handler !== "function") throw new TypeError("Invalid lazy handler", { cause: { resolved: r } });
-			return handler;
-		})).then((r) => r(event));
+		return handler ? handler(event) : promise ? run(promise, event, true) : run(load(), event, false);
 	});
 }
 function toEventHandler(handler) {
@@ -809,16 +860,23 @@ var H3Core = class {
 	}
 };
 function createDispatcher(app) {
-	if (app["~getMiddleware"] !== H3Core.prototype["~getMiddleware"]) return (event, route) => callMiddleware(event, app["~getMiddleware"](event, route || void 0), routeHandler(route));
+	const notFound = (event) => {
+		if (event.app === app) event[kNotFound] = true;
+		return kNotFound;
+	};
+	if (app["~getMiddleware"] !== H3Core.prototype["~getMiddleware"]) return (event, route) => callMiddleware(event, app["~getMiddleware"](event, route || void 0), routeHandler(route, notFound));
 	const middleware = app["~middleware"];
-	if (middleware.length === 0) return (event, route) => routeHandler(route)(event);
+	if (middleware.length === 0) return (event, route) => routeHandler(route, notFound)(event);
 	const composed = app["~composed"] ??= composeMiddleware(middleware);
-	return (event, route) => composed(event, routeHandler(route));
+	return (event, route) => composed(event, routeHandler(route, notFound));
 }
-function routeHandler(route) {
+function routeHandler(route, notFound) {
 	const data = route?.data;
-	if (!data) return NoHandler;
+	if (!data) return notFound;
 	return data.middleware?.length ? data["~composed"] ??= composeHandler(data.middleware, data.handler) : data.handler;
 }
+var MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
+var TIME = String.raw`\d{2}:\d{2}:\d{2}`;
+new RegExp(String.raw`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?:${MONTHS}) \d{4} ${TIME} GMT$`), new RegExp(String.raw`^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?:${MONTHS})-\d{2} ${TIME} GMT$`), new RegExp(String.raw`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:${MONTHS}) (?<day>[ \d]\d) ${TIME} \d{4}$`);
 //#endregion
 export { HTTPError as i, defineLazyEventHandler as n, toRequest as r, H3Core as t };

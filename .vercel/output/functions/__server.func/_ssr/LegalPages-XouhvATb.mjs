@@ -4,7 +4,7 @@ import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { n as toast } from "../_libs/sonner.mjs";
 import { A as getCurrentHostAgreementVersion, B as interpolateOperatorRequisites, j as getLegalDocList, on as useApp, t as Button, tn as updateLegalDocument } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as useParams } from "../_libs/tanstack__react-router5.mjs";
 import { t as ArrowLeft } from "../_libs/lucide-react2.mjs";
 import { t as CircleCheck } from "../_libs/lucide-react22.mjs";

@@ -1,10 +1,10 @@
 import { i as __toESM } from "../../_runtime.mjs";
+import { i as __spreadArray, r as __rest, t as __assign } from "../tslib.mjs";
 import { t as require_react } from "../react.mjs";
 import { t as require_jsx_runtime } from "../react2.mjs";
 import { t as require_react_dom } from "../react-dom.mjs";
-import { n as createSlot, r as useComposedRefs } from "./react-collection~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminF~ni9llarf+[...].mjs";
+import { n as createSlot, r as useComposedRefs } from "./react-collection~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminF~i3d2b8ig+[...].mjs";
 import { n as useLayoutEffect2 } from "./react-collection~AboutPage-Cbwxi5mn~AdminLayout-CY7d-MgT~HostLayout-B8dDpgP~gyly0knh+[...].mjs";
-import { __assign, __rest, __spreadArray } from "tslib";
 //#region node_modules/@radix-ui/utils/dist/can-use-dom.mjs
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 var canUseDOM = !!(typeof window !== "undefined" && window.document && window.document.createElement);

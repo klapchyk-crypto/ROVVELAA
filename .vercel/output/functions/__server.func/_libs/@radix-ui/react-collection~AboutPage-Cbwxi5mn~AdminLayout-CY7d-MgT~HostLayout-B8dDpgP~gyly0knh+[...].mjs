@@ -1,7 +1,7 @@
 import { i as __toESM } from "../../_runtime.mjs";
 import { t as require_react } from "../react.mjs";
 import { t as require_jsx_runtime } from "../react2.mjs";
-import { n as createSlot, r as useComposedRefs } from "./react-collection~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminF~ni9llarf+[...].mjs";
+import { n as createSlot, r as useComposedRefs } from "./react-collection~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminF~i3d2b8ig+[...].mjs";
 //#region node_modules/@radix-ui/react-context/dist/index.mjs
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 var import_jsx_runtime = require_jsx_runtime();

@@ -2,7 +2,7 @@ import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { at as photo_camping_1797012146543_default, ct as photo_firepit_1797012159798_default, dt as photo_house_1797012145723_default, ft as photo_motorhome_1797012157500_default, g as cn, ht as photo_terrace_1797012158998_default, it as photo_apartment_1797012146191_default, lt as photo_glamping_1797012146415_default, mt as photo_tent_1797012147049_default, ot as photo_caravan_1797012158224_default, pt as photo_rvpark_1797012159113_default, st as photo_cottage_1797012145716_default, t as Button, ut as photo_guesthouse_1797012145834_default } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as ArrowRight } from "../_libs/lucide-react3.mjs";
 import { n as HeartHandshake, r as ArrowUpRight, t as Sparkles } from "../_libs/lucide-react4.mjs";
 import { t as Compass } from "../_libs/lucide-react27.mjs";

@@ -1,7 +1,7 @@
 import { t as FunctionsClient } from "./supabase__functions-js.mjs";
 import { t as PostgrestClient } from "./supabase__postgrest-js.mjs";
 import { t as RealtimeClient } from "./supabase__realtime-js.mjs";
-import { t as StorageClient } from "./@supabase/storage-js~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminFinance~ekg1i31p+[...].mjs";
+import { t as StorageClient } from "./@supabase/storage-js~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminFinance~n17kae1m+[...].mjs";
 import { t as AuthClient } from "./supabase__auth-js.mjs";
 //#region node_modules/@supabase/supabase-js/dist/tracingRegistry.mjs
 var EXTRACTOR_KEY = Symbol.for("@supabase/supabase-js.traceContextExtractor");
@@ -13,7 +13,7 @@ function getTraceContextExtractor() {
 }
 //#endregion
 //#region node_modules/@supabase/supabase-js/dist/index.mjs
-var version = "2.120.0";
+var version = "2.120.1";
 function _typeof(o) {
 	"@babel/helpers - typeof";
 	return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(o$1) {
@@ -84,10 +84,14 @@ function detectElectronFromUserAgent(userAgent) {
 		frameworkVersion: electronVersion
 	} : {};
 }
+function isCloudflareWorkers(globals = globalThis) {
+	var _globals$navigator;
+	return ((_globals$navigator = globals.navigator) === null || _globals$navigator === void 0 ? void 0 : _globals$navigator.userAgent) === "Cloudflare-Workers";
+}
 function detectClientEnvironment(globals = globalThis) {
-	var _globals$navigator, _globals$navigator2, _globals$process, _asString, _globals$process2;
-	const userAgent = asString((_globals$navigator = globals.navigator) === null || _globals$navigator === void 0 ? void 0 : _globals$navigator.userAgent);
-	if (userAgent === "Cloudflare-Workers") return { platform: "cloudflare-workers" };
+	var _globals$navigator2, _globals$navigator3, _globals$process, _asString, _globals$process2;
+	const userAgent = asString((_globals$navigator2 = globals.navigator) === null || _globals$navigator2 === void 0 ? void 0 : _globals$navigator2.userAgent);
+	if (isCloudflareWorkers(globals)) return { platform: "cloudflare-workers" };
 	if (typeof globals.Deno !== "undefined") {
 		var _globals$Deno$version;
 		return _objectSpread2(_objectSpread2({}, detectDenoPlatform(globals)), {}, {
@@ -100,7 +104,7 @@ function detectClientEnvironment(globals = globalThis) {
 		runtimeVersion: asString(globals.Bun.version)
 	};
 	if (typeof globals.EdgeRuntime === "string") return { platform: "vercel-edge-runtime" };
-	if (((_globals$navigator2 = globals.navigator) === null || _globals$navigator2 === void 0 ? void 0 : _globals$navigator2.product) === "ReactNative") return { framework: "react-native" };
+	if (((_globals$navigator3 = globals.navigator) === null || _globals$navigator3 === void 0 ? void 0 : _globals$navigator3.product) === "ReactNative") return { framework: "react-native" };
 	if (typeof globals.document !== "undefined" || typeof globals.WorkerGlobalScope !== "undefined") return _objectSpread2({ platform: "browser" }, detectElectronFromUserAgent(userAgent));
 	const processVersions = (_globals$process = globals.process) === null || _globals$process === void 0 ? void 0 : _globals$process["versions"];
 	const electronVersion = asString(processVersions === null || processVersions === void 0 ? void 0 : processVersions["electron"]);
@@ -273,8 +277,14 @@ function getDefaultPropagationTargets(supabaseUrl) {
 	return targets;
 }
 var resolveFetch = (customFetch) => {
-	if (customFetch) return (...args) => customFetch(...args);
-	return (...args) => fetch(...args);
+	const baseFetch = customFetch !== null && customFetch !== void 0 ? customFetch : ((...args) => fetch(...args));
+	if (!isCloudflareWorkers()) return (...args) => baseFetch(...args);
+	return (input, init) => {
+		var _init$headers;
+		const headers = new Headers((_init$headers = init === null || init === void 0 ? void 0 : init.headers) !== null && _init$headers !== void 0 ? _init$headers : input instanceof Request ? input.headers : void 0);
+		if (!headers.has("Accept-Encoding")) headers.set("Accept-Encoding", "gzip");
+		return baseFetch(input, _objectSpread2(_objectSpread2({}, init), {}, { headers }));
+	};
 };
 var resolveHeadersConstructor = () => {
 	return Headers;
@@ -732,7 +742,7 @@ var SupabaseClient = class {
 		this.headers = (_settings$global$head = settings.global.headers) !== null && _settings$global$head !== void 0 ? _settings$global$head : {};
 		if (!settings.accessToken) {
 			var _settings$auth;
-			this.auth = this._initSupabaseAuthClient((_settings$auth = settings.auth) !== null && _settings$auth !== void 0 ? _settings$auth : {}, this.headers, settings.global.fetch);
+			this.auth = this._initSupabaseAuthClient((_settings$auth = settings.auth) !== null && _settings$auth !== void 0 ? _settings$auth : {}, this.headers, resolveFetch(settings.global.fetch));
 		} else {
 			this.accessToken = settings.accessToken;
 			this.auth = new Proxy({}, { get: (_, prop) => {

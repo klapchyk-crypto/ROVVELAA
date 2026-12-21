@@ -3,7 +3,7 @@ import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { n as toast } from "../_libs/sonner.mjs";
 import { Bt as setPasswordRecoveryMode, P as getState, Vt as setRole, Yt as syncAuthCallbackSession, _ as completeAuthCallback, i as activateHostCapability, r as acceptLegalDocuments, t as Button, v as consumePendingOAuthRole, x as currentUser } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as useNavigate } from "../_libs/tanstack__react-router6.mjs";
 import { t as CircleCheck } from "../_libs/lucide-react22.mjs";
 import { n as LogIn } from "../_libs/lucide-react24.mjs";

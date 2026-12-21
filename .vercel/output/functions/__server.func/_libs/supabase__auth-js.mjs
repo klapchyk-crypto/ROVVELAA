@@ -1,6 +1,6 @@
-import { __rest } from "tslib";
+import { r as __rest } from "./tslib.mjs";
 //#region node_modules/@supabase/auth-js/dist/module/lib/version.js
-var version = "2.120.0";
+var version = "2.120.1";
 //#endregion
 //#region node_modules/@supabase/auth-js/dist/module/lib/constants.js
 /** Current session will be checked for refresh at this interval. */
@@ -627,9 +627,17 @@ function decodeJWT(token) {
 	const parts = token.split(".");
 	if (parts.length !== 3) throw new AuthInvalidJwtError("Invalid JWT structure");
 	for (let i = 0; i < parts.length; i++) if (!BASE64URL_REGEX.test(parts[i])) throw new AuthInvalidJwtError("JWT not in base64url format");
+	let header;
+	let payload;
+	try {
+		header = JSON.parse(stringFromBase64URL(parts[0]));
+		payload = JSON.parse(stringFromBase64URL(parts[1]));
+	} catch (_a) {
+		throw new AuthInvalidJwtError("JWT header or payload is not valid JSON");
+	}
 	return {
-		header: JSON.parse(stringFromBase64URL(parts[0])),
-		payload: JSON.parse(stringFromBase64URL(parts[1])),
+		header,
+		payload,
 		signature: base64UrlToUint8Array(parts[2]),
 		raw: {
 			header: parts[0],

@@ -134,9 +134,11 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
 
     const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
       engines?: { node?: string };
+      dependencies?: Record<string, string>;
       scripts?: Record<string, string>;
     };
     expect(pkg.engines?.node).toBe("22.x");
+    expect(pkg.dependencies?.["tslib"]).toBeTruthy();
     expect(pkg.scripts?.["build:vercel"]).toBe(
       "NODE_ENV=production NITRO_PRESET=vercel vite build --mode production",
     );
@@ -146,5 +148,7 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
     expect(viteConfig).toContain('process.env["VERCEL"]');
     expect(viteConfig).toContain('"vercel"');
     expect(viteConfig).toContain("continue: true");
+    expect(viteConfig).toContain('noExternals: ["tslib", /^@supabase\\//]');
+    expect(viteConfig).toContain('traceDeps: ["!tslib"]');
   });
 });

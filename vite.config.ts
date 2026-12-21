@@ -24,6 +24,12 @@ export default defineConfig({
     // Disabling Nitro's auto-detected HTML template ensures Nitro wires TanStack Start's
     // SSR service (src/server.ts) for all SSR pages and all /api/* routes.
     renderer: false,
+    // nf3/db marks "tslib" as a NonBundleablePackage by default, which leaves bare
+    // `import ... from "tslib"` statements in _libs/supabase__functions-js.mjs and
+    // _libs/supabase__auth-js.mjs. Bundling tslib and @supabase/* inline guarantees
+    // zero missing runtime package errors on Vercel Functions (/var/task).
+    noExternals: ["tslib", /^@supabase\//],
+    traceDeps: ["!tslib"],
     vercel: {
       config: {
         routes: [

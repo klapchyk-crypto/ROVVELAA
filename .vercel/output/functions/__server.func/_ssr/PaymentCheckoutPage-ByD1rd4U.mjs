@@ -4,7 +4,7 @@ import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { t as cva } from "../_libs/class-variance-authority+clsx.mjs";
 import { E as fetchPaymentStatus, g as cn, on as useApp, t as Button } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as useParams } from "../_libs/tanstack__react-router5.mjs";
 import { t as useNavigate } from "../_libs/tanstack__react-router6.mjs";
 import { t as ArrowLeft } from "../_libs/lucide-react2.mjs";

@@ -1,7 +1,7 @@
 import { T as defaultRadiusForSettlement, U as loadUkraineGeoCatalog, W as money, k as findNearestSettlement, o as CATEGORY_MAP, rt as settlementShortType } from "./ssr.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
 import { Qt as toggleFavorite, g as cn, on as useApp } from "./store-Cla9U4rO.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~dy6t1tjp+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-Cbwxi5mn~AdminAnalyticsAndPeople-BQEpM_Po~AdminInven~h6frbg68+[...].mjs";
 import { t as Heart } from "../_libs/lucide-react14.mjs";
 import { t as MapPin } from "../_libs/lucide-react45.mjs";
 import { t as Star } from "../_libs/lucide-react58.mjs";
