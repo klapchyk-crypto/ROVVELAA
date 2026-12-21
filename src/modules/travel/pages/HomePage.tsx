@@ -35,6 +35,7 @@ import {
 } from "@/modules/shared/store";
 import type { Listing } from "@/modules/shared/types";
 import {
+  detectApproximateLocationByIp,
   detectUserLocationAndSettlement,
   readStoredUserLocation,
   saveActiveSearchContext,
@@ -688,40 +689,68 @@ export function HomePage() {
 
   const locateUser = useCallback(() => {
     setLocatingUser(true);
-    void detectUserLocationAndSettlement({ geoIndex, disabledRegions })
-      .then((res) => {
-        if (!res.ok) {
-          toast.error(res.message);
+    void (async () => {
+      const gpsRes = await detectUserLocationAndSettlement({ geoIndex, disabledRegions });
+      let res = gpsRes;
+      if (!res.ok) {
+        const ipRes = await detectApproximateLocationByIp({ geoIndex, disabledRegions });
+        if (ipRes.ok) {
+          res = ipRes;
+        } else {
+          toast.error(
+            gpsRes.blockedByPolicy
+              ? "Геолокація обмежена у вікні перегляду. Відкрийте сайт у новій вкладці браузера або введіть місто в пошук."
+              : gpsRes.message,
+          );
           return;
         }
-        const { location, inUkraine, message } = res;
-        setUserLocation({
+      }
+
+      const { location, inUkraine, approximate, message } = res;
+      setUserLocation({
+        lat: location.lat,
+        lng: location.lng,
+        label: location.label,
+        ...(location.accuracyMeters !== undefined
+          ? { accuracyMeters: location.accuracyMeters }
+          : {}),
+      });
+      setSelectedId(null);
+
+      if (inUkraine && location.settlementName && location.settlementCode) {
+        const radius = location.radiusKm ?? 25;
+        lastFocusedKey.current = `${location.settlementCode}:${radius}`;
+        setSearch({ q: location.settlementName, geo: location.settlementCode, radius });
+        setFocus({
           lat: location.lat,
           lng: location.lng,
-          label: location.label,
-          ...(location.accuracyMeters !== undefined
-            ? { accuracyMeters: location.accuracyMeters }
-            : {}),
+          zoom: approximate ? 10.5 : 11.5,
+          key: Date.now(),
         });
-        setSelectedId(null);
-
-        if (inUkraine && location.settlementName && location.settlementCode) {
-          const radius = location.radiusKm ?? 25;
-          lastFocusedKey.current = `${location.settlementCode}:${radius}`;
-          setSearch({ q: location.settlementName, geo: location.settlementCode, radius });
-          setFocus({ lat: location.lat, lng: location.lng, zoom: 11.5, key: Date.now() });
-          toast.success(message);
+        if (approximate) {
+          toast.info(
+            !gpsRes.ok && gpsRes.reason === "permission_denied" && !gpsRes.blockedByPolicy
+              ? `${message} (приблизно за IP — дозвольте GPS у налаштуваннях браузера для точної локації).`
+              : `${message} (приблизно за IP).`,
+          );
         } else {
-          if (location.settlementName) {
-            setSearch({ q: location.settlementName, geo: "", radius: 0 });
-          }
-          setFocus({ lat: location.lat, lng: location.lng, zoom: 11, key: Date.now() });
-          toast.info(message);
+          toast.success(message);
         }
-      })
-      .finally(() => {
-        setLocatingUser(false);
-      });
+      } else {
+        if (location.settlementName) {
+          setSearch({ q: location.settlementName, geo: "", radius: 0 });
+        }
+        setFocus({
+          lat: location.lat,
+          lng: location.lng,
+          zoom: approximate ? 10 : 11,
+          key: Date.now(),
+        });
+        toast.info(message);
+      }
+    })().finally(() => {
+      setLocatingUser(false);
+    });
   }, [geoIndex, disabledRegions, setSearch]);
 
   const { t } = useI18n();

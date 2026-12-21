@@ -18,11 +18,14 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
-import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
+import {
+  BookingStatusLabel,
+  BookingStayPaymentSummary,
+  fmtRange,
+} from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { HOST_PAYMENT_STATUS_LABELS } from "@/modules/shared/catalog";
 import { addDays, money, nightsBetween, toISODate } from "@/modules/shared/format";
 import { priceForDate } from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
@@ -245,9 +248,9 @@ export function HostCalendarPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
             Календар і ціни
           </h1>
@@ -261,7 +264,7 @@ export function HostCalendarPage() {
             value={activeListing?.id ?? ""}
             onChange={(e) => setSelectedListingId(e.target.value)}
             aria-label="Обрати об'єкт"
-            className="h-11 rounded-xl border border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-900"
+            className="h-11 w-full max-w-full rounded-xl border border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-900 sm:w-auto"
           >
             {myListings.map((l) => (
               <option key={l.id} value={l.id}>
@@ -270,7 +273,7 @@ export function HostCalendarPage() {
             ))}
           </select>
         ) : activeListing ? (
-          <div className="rounded-xl border border-neutral-200/80 bg-white/85 px-4 py-2 text-sm font-semibold text-neutral-900">
+          <div className="max-w-full truncate rounded-xl border border-neutral-200/80 bg-white/85 px-4 py-2 text-sm font-semibold text-neutral-900">
             {activeListing.title} · <span className="font-normal text-neutral-500">{activeListing.city}</span>
           </div>
         ) : null}
@@ -288,15 +291,18 @@ export function HostCalendarPage() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* Interactive Month Grid + Batch Range Control */}
-          <div className="space-y-4">
-            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs backdrop-blur-md sm:p-6">
-              <div className="mb-5 flex items-center justify-between">
-                <h2 className="font-display text-lg font-semibold capitalize text-neutral-950">
+          <div className="w-full min-w-0 space-y-4">
+            <div
+              data-testid="host-calendar-card"
+              className="mx-auto w-full min-w-0 rounded-3xl border border-white/80 bg-white/85 p-3.5 shadow-xs backdrop-blur-md sm:p-6"
+            >
+              <div className="mb-4 flex items-center justify-between gap-2 sm:mb-5">
+                <h2 className="min-w-0 truncate font-display text-lg font-semibold capitalize text-neutral-950">
                   {monthLabel}
                 </h2>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <Button
                     type="button"
                     size="icon"
@@ -320,17 +326,20 @@ export function HostCalendarPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-medium text-neutral-500">
+              <div className="mx-auto grid w-full grid-cols-7 gap-1 text-center text-xs font-medium text-neutral-500 sm:gap-1.5">
                 {WEEKDAYS.map((w) => (
-                  <div key={w} className="py-1">
+                  <div key={w} className="min-w-0 py-1">
                     {w}
                   </div>
                 ))}
               </div>
 
-              <div className="mt-1 grid grid-cols-7 gap-1.5">
+              <div
+                data-testid="host-calendar-grid"
+                className="mx-auto mt-1 grid w-full grid-cols-7 gap-1 sm:gap-1.5"
+              >
                 {grid.map((iso, idx) => {
-                  if (!iso) return <div key={`empty-${idx}`} />;
+                  if (!iso) return <div key={`empty-${idx}`} className="min-w-0" />;
                   const dayNum = Number(iso.slice(-2));
                   const isBooked = bookedDates.has(iso);
                   const isBlocked = blockedSet.has(iso);
@@ -351,7 +360,7 @@ export function HostCalendarPage() {
                             : `Вільно · ${money(dayPrice)}`
                       }
                       className={cn(
-                        "flex min-h-[56px] flex-col items-center justify-center rounded-xl border px-1 py-1 text-xs transition-all tabular-nums",
+                        "flex min-h-[48px] w-full min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border px-0.5 py-1 text-xs transition-all tabular-nums sm:min-h-[56px] sm:px-1",
                         isBooked
                           ? "border-emerald-300 bg-emerald-100/90 text-emerald-950"
                           : isBlocked
@@ -361,10 +370,10 @@ export function HostCalendarPage() {
                               : "border-neutral-200/80 bg-white text-neutral-900 hover:border-[#0F4C45] hover:bg-[#0F4C45]/5",
                       )}
                     >
-                      <span className={cn("font-semibold", isBlocked && "line-through")}>
+                      <span className={cn("font-semibold leading-none", isBlocked && "line-through")}>
                         {dayNum}
                       </span>
-                      <span className="mt-0.5 text-[10px] leading-none opacity-80">
+                      <span className="mt-1 max-w-full truncate text-[9px] leading-none opacity-80 sm:text-[10px]">
                         {isBooked ? "Бронь" : isBlocked ? "Закр." : `${dayPrice}₴`}
                       </span>
                     </button>
@@ -390,30 +399,30 @@ export function HostCalendarPage() {
             </div>
 
             {/* Bulk Date-Range Block / Unblock */}
-            <div className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+            <div className="w-full min-w-0 space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5">
               <h3 className="font-display text-base font-semibold text-neutral-950">
                 Масове закриття або відкриття періоду
               </h3>
-              <div className="grid gap-2.5 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <Input
                   type="date"
                   value={blockFrom}
                   onChange={(e) => setBlockFrom(e.target.value)}
                   aria-label="Початок періоду"
-                  className="h-10 rounded-xl bg-white"
+                  className="h-10 w-full min-w-0 rounded-xl bg-white"
                 />
                 <Input
                   type="date"
                   value={blockTo}
                   onChange={(e) => setBlockTo(e.target.value)}
                   aria-label="Кінець періоду"
-                  className="h-10 rounded-xl bg-white"
+                  className="h-10 w-full min-w-0 rounded-xl bg-white"
                 />
                 <Input
                   value={blockReason}
                   onChange={(e) => setBlockReason(e.target.value)}
                   placeholder="Причина (напр. ремонт)"
-                  className="h-10 rounded-xl bg-white"
+                  className="h-10 w-full min-w-0 rounded-xl bg-white"
                 />
               </div>
               <div className="flex flex-wrap gap-2">
@@ -439,10 +448,10 @@ export function HostCalendarPage() {
           </div>
 
           {/* Right Panel: Base Price & Seasonal Rules */}
-          <div className="space-y-5">
+          <div className="w-full min-w-0 space-y-5">
             <form
               onSubmit={handleSavePricing}
-              className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs"
+              className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5"
             >
               <h3 className="font-display text-base font-semibold text-neutral-950">
                 Базовий тариф
@@ -478,23 +487,23 @@ export function HostCalendarPage() {
 
             <form
               onSubmit={handleAddSeason}
-              className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs"
+              className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5"
             >
               <h3 className="font-display text-base font-semibold text-neutral-950">
                 Сезонна або святкова ціна
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Input
                   type="date"
                   value={seasonFrom}
                   onChange={(e) => setSeasonFrom(e.target.value)}
-                  className="h-10 rounded-xl bg-white"
+                  className="h-10 w-full min-w-0 rounded-xl bg-white"
                 />
                 <Input
                   type="date"
                   value={seasonTo}
                   onChange={(e) => setSeasonTo(e.target.value)}
-                  className="h-10 rounded-xl bg-white"
+                  className="h-10 w-full min-w-0 rounded-xl bg-white"
                 />
               </div>
               <Input
@@ -894,16 +903,7 @@ export function HostBookingsPage({
                           {b.guests} гост. ·{" "}
                           <span className="font-semibold text-neutral-950">{money(b.total)}</span>
                         </p>
-                        <p className="text-xs text-neutral-500">
-                          Оплата на місці:{" "}
-                          <strong>
-                            {b.hostPaymentStatus
-                              ? HOST_PAYMENT_STATUS_LABELS[b.hostPaymentStatus]
-                              : "Очікується при заселенні"}
-                          </strong>{" "}
-                          · Підтвердження проживання: Гість ({b.travelerStayConfirmation ?? "pending"})
-                          / Ви ({b.hostStayConfirmation ?? "pending"})
-                        </p>
+                        <BookingStayPaymentSummary booking={b} viewerRole="host" />
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 sm:shrink-0">

@@ -56,7 +56,7 @@ function withSecurityHeaders(response: Response): Response {
     headers.set("x-frame-options", "SAMEORIGIN");
   }
   if (!headers.has("permissions-policy")) {
-    headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(self)");
+    headers.set("permissions-policy", "camera=(), microphone=(), geolocation=*");
   }
   return new Response(response.body, {
     status: response.status,

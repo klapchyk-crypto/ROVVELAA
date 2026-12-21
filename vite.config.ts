@@ -49,7 +49,7 @@ export default defineConfig({
               "X-Content-Type-Options": "nosniff",
               "Referrer-Policy": "strict-origin-when-cross-origin",
               "X-Frame-Options": "SAMEORIGIN",
-              "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)",
+              "Permissions-Policy": "camera=(), microphone=(), geolocation=*",
             },
             continue: true,
           },

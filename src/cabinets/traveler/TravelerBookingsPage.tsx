@@ -13,7 +13,11 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
+import {
+  BookingStatusLabel,
+  BookingStayPaymentSummary,
+  fmtRange,
+} from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
@@ -336,12 +340,13 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
 
                       <p className="text-xs text-neutral-500">
                         {b.status === "completed"
-                          ? "Обидві сторони підтвердили проживання та пряму оплату"
+                          ? t("booking.stay.completedBoth")
                           : b.status === "needs_review" || hasOpenDispute
-                            ? "Спір на розгляді підтримки ROVVELA"
-                            : `Пряма оплата власнику${host?.name ? ` (${host.name})` : ""}`}
+                            ? t("booking.stay.disputeReview")
+                            : `${t("booking.stay.directToHost")}${host?.name ? ` (${host.name})` : ""}`}
                         {host?.phone && b.status === "confirmed" ? ` · ${host.phone}` : ""}
                       </p>
+                      <BookingStayPaymentSummary booking={b} viewerRole="traveler" />
                     </div>
                   </div>
 

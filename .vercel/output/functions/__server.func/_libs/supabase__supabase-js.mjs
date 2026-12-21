@@ -1,7 +1,7 @@
 import { t as FunctionsClient } from "./supabase__functions-js+tslib.mjs";
 import { t as PostgrestClient } from "./supabase__postgrest-js.mjs";
 import { t as RealtimeClient } from "./supabase__realtime-js.mjs";
-import { t as StorageClient } from "./@supabase/storage-js~AboutPage-CT-kQCXc~AdminAnalyticsAndPeople-CNYnjiw-~AdminFinance~n66cyc00+[...].mjs";
+import { t as StorageClient } from "./@supabase/storage-js~AboutPage-C6Ee3RL9~AdminAnalyticsAndPeople-D1HnfgMc~AdminFinance~bqi3d9n5+[...].mjs";
 import { t as AuthClient } from "./supabase__auth-js+tslib.mjs";
 //#region node_modules/@supabase/supabase-js/dist/tracingRegistry.mjs
 var EXTRACTOR_KEY = Symbol.for("@supabase/supabase-js.traceContextExtractor");

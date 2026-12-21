@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HostCalendarPage } from "@/cabinets/host/HostBookingsAndCalendar";
+import { BookingStayPaymentSummary } from "@/cabinets/shared/primitives";
 import {
   getLocale,
   LOCALE_STORAGE_KEY,
@@ -11,19 +13,23 @@ import {
 import { addDays, toISODate } from "@/modules/shared/format";
 import {
   approveCommissionSettlementClaim,
+  cancelBookingWithPolicyRefund,
   createBooking,
   getCommissionSettlementClaims,
   getState,
   isSettlementClaimTicket,
   logoutAccount,
   markBookingCheckedIn,
+  openBookingDispute,
   recordCommissionPayment,
   rejectCommissionSettlementClaim,
   resetDemo,
+  resolveBookingDispute,
   setBookingStatus,
   setRole,
   submitHostCommissionPaymentClaim,
   submitStayConfirmation,
+  updateHostPaymentStatus,
   updateSettings,
 } from "@/modules/shared/store";
 import { LanguageSwitcher } from "@/modules/shared/ui/language-switcher";
@@ -81,6 +87,7 @@ describe("ROVVELA Technical Audit: Settlements, 3-Language i18n, Full PWA & Verc
         operatorLegalName: "ТОВ РОВВЕЛА Україна",
         operatorEdrpou: "44556677",
         operatorIban: "UA213223130000026007233566001",
+        operatorBankCard: "4149 4991 0000 0000",
         operatorBankName: "АТ КБ ПриватБанк",
         operatorMfo: "305299",
         operatorPaymentPurposeTemplate: "Комісія ROVVELA за {bookingId}",
@@ -90,6 +97,7 @@ describe("ROVVELA Technical Audit: Settlements, 3-Language i18n, Full PWA & Verc
 
       const settings = getState().settings;
       expect(settings.operatorIban).toBe("UA213223130000026007233566001");
+      expect(settings.operatorBankCard).toBe("4149 4991 0000 0000");
       expect(settings.operatorBankName).toBe("АТ КБ ПриватБанк");
       expect(settings.operatorMfo).toBe("305299");
       expect(settings.operatorPaymentChannels).toEqual(["bank_transfer", "hosted_link"]);
@@ -195,6 +203,156 @@ describe("ROVVELA Technical Audit: Settlements, 3-Language i18n, Full PWA & Verc
         method: "hosted_link",
       });
       expect(correctedId).toBeTruthy();
+    });
+
+    it("supports bank card commission requisites, card_transfer claims, single approval, and rejects invalid card lengths", () => {
+      setRole("admin");
+      expect(() =>
+        updateSettings({
+          operatorBankCard: "4149 4991 0000",
+        }),
+      ).toThrow(/16 цифр/);
+
+      updateSettings({
+        operatorBankCard: "4149499100000000",
+        operatorCardHolder: "ФОП Коваленко О.В.",
+        operatorBankName: "Монобанк / Універсал Банк",
+        operatorPaymentChannels: ["bank_transfer", "card_transfer"],
+      });
+
+      const cfg = getState().settings;
+      expect(cfg.operatorBankCard).toBe("4149 4991 0000 0000");
+      expect(cfg.operatorCardHolder).toBe("ФОП Коваленко О.В.");
+      expect(cfg.operatorPaymentChannels).toEqual(["bank_transfer", "card_transfer"]);
+
+      const { entry } = createCompletedBookingWithCommission();
+      setRole("host");
+      const cardClaimId = submitHostCommissionPaymentClaim(entry.id, {
+        amount: entry.commissionAmount,
+        paymentDate: toISODate(new Date()),
+        reference: "MONO-CARD-7781",
+        method: "card_transfer",
+        note: "Переказ на картку оператора",
+      });
+      const parsedClaim = getCommissionSettlementClaims(getState()).find((c) => c.id === cardClaimId);
+      expect(parsedClaim?.method).toBe("card_transfer");
+      expect(parsedClaim?.status).toBe("pending_review");
+
+      setRole("admin");
+      const paymentId = approveCommissionSettlementClaim(cardClaimId);
+      const payment = (getState().commissionPayments ?? []).find((p) => p.id === paymentId);
+      expect(payment?.amount).toBe(entry.commissionAmount);
+      expect(payment?.note).toContain("Переказ на картку оператора");
+
+      // Duplicate claim/approval remains blocked
+      expect(() => approveCommissionSettlementClaim(cardClaimId)).toThrow();
+    });
+
+    it("renders human-readable uk/ru/en payment & stay statuses without raw confirmed/pending tokens and guards invalid transitions", async () => {
+      const s0 = getState();
+      const listing = s0.listings.find((l) => l.status === "published" && !l.isTest)!;
+
+      // 1. Confirmed booking: awaiting on-site payment, pending stay confirmations
+      setRole("traveler");
+      const bActiveId = createBooking(
+        listing.id,
+        addDays(toISODate(new Date()), 40),
+        addDays(toISODate(new Date()), 42),
+        2,
+      );
+      const bActive = getState().bookings.find((b) => b.id === bActiveId)!;
+
+      for (const loc of ["uk", "ru", "en"] as const) {
+        act(() => setLocale(loc));
+        const { container, unmount } = render(
+          <BookingStayPaymentSummary booking={bActive} viewerRole="traveler" />,
+        );
+        const txt = container.textContent ?? "";
+        expect(txt).not.toMatch(/\(confirmed\)|\(pending\)/i);
+        if (loc !== "en") {
+          expect(txt).not.toMatch(/\bconfirmed\b|\bpending\b/i);
+        }
+        expect(txt).toContain(translate(loc, "booking.payment.awaiting_onsite"));
+        expect(txt).toContain(translate(loc, "booking.stay.pending"));
+        unmount();
+      }
+      act(() => setLocale("uk"));
+
+      // 2. Completed booking: owner_confirmed payment + both sides confirmed
+      const { bookingId: bDoneId } = createCompletedBookingWithCommission();
+      const bDone = getState().bookings.find((b) => b.id === bDoneId)!;
+      for (const loc of ["uk", "ru", "en"] as const) {
+        act(() => setLocale(loc));
+        const { container, unmount } = render(
+          <BookingStayPaymentSummary booking={bDone} viewerRole="host" />,
+        );
+        const txt = container.textContent ?? "";
+        expect(txt).not.toMatch(/\(confirmed\)|\(pending\)/i);
+        if (loc !== "en") {
+          expect(txt).not.toMatch(/\bconfirmed\b|\bpending\b/i);
+        }
+        expect(txt).toContain(translate(loc, "booking.payment.owner_confirmed"));
+        expect(txt).toContain(translate(loc, "booking.stay.confirmed"));
+        unmount();
+      }
+      act(() => setLocale("uk"));
+
+      // 3. Cancelled booking renders "payment not required" & rejects payment status edits
+      setRole("traveler");
+      const bCancelId = createBooking(
+        listing.id,
+        addDays(toISODate(new Date()), 55),
+        addDays(toISODate(new Date()), 57),
+        2,
+      );
+      await cancelBookingWithPolicyRefund(bCancelId, "traveler", "Зміна планів");
+      const bCancel = getState().bookings.find((b) => b.id === bCancelId)!;
+      const { container: cCancel, unmount: uCancel } = render(
+        <BookingStayPaymentSummary booking={bCancel} viewerRole="admin" />,
+      );
+      expect(cCancel.textContent).toContain(translate("uk", "booking.payment.notRequired"));
+      uCancel();
+
+      setRole("host");
+      expect(() => updateHostPaymentStatus(bCancelId, "owner_confirmed")).toThrow(
+        /не застосовується/,
+      );
+
+      // 4. Dispute resolution syncs hostPaymentStatus consistently
+      setRole("traveler");
+      const bDispId = createBooking(
+        listing.id,
+        addDays(toISODate(new Date()), 65),
+        addDays(toISODate(new Date()), 67),
+        2,
+      );
+      openBookingDispute(bDispId, "payment", "Питання щодо оплати на місці");
+      expect(getState().bookings.find((b) => b.id === bDispId)?.hostPaymentStatus).toBe("disputed");
+
+      setRole("admin");
+      resolveBookingDispute(bDispId, "completed", "Узгоджено обома сторонами", {
+        accrueCommission: true,
+      });
+      expect(getState().bookings.find((b) => b.id === bDispId)?.hostPaymentStatus).toBe(
+        "owner_confirmed",
+      );
+    });
+
+    it("centers the Host mobile calendar grid without horizontal overflow tracks", () => {
+      setRole("host");
+      const { unmount } = render(<HostCalendarPage />);
+      const card = screen.getByTestId("host-calendar-card");
+      const grid = screen.getByTestId("host-calendar-grid");
+      expect(card.className).toContain("mx-auto");
+      expect(card.className).toContain("min-w-0");
+      expect(card.className).toContain("w-full");
+      expect(grid.className).toContain("grid-cols-7");
+      expect(grid.className).toContain("mx-auto");
+      expect(grid.className).toContain("w-full");
+      const firstDayBtn = grid.querySelector("button");
+      expect(firstDayBtn?.className).toContain("min-w-0");
+      expect(firstDayBtn?.className).toContain("overflow-hidden");
+      unmount();
     });
   });
 

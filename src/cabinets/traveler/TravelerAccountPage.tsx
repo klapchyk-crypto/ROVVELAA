@@ -5,6 +5,7 @@ import {
   Home,
   KeyRound,
   LogOut,
+  Mail,
   MessageSquare,
   Send,
   ShieldCheck,
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
+import { SITE_EMAILS } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 import {
   activateHostCapability,
@@ -471,6 +473,19 @@ export function TravelerProfilePage() {
                 {supportOpen ? "Сховати" : "Написати"}
               </Button>
             </div>
+            <p className="mt-1 text-xs text-neutral-600">
+              E-mail:{" "}
+              <a
+                href={`mailto:${app.settings.operatorContactEmail?.trim() || app.settings.supportEmail?.trim() || SITE_EMAILS.support}`}
+                data-testid="traveler-support-email-link"
+                className="inline-flex items-center gap-1 font-medium text-[#0F4C45] hover:underline"
+              >
+                <Mail className="size-3" />
+                {app.settings.operatorContactEmail?.trim() ||
+                  app.settings.supportEmail?.trim() ||
+                  SITE_EMAILS.support}
+              </a>
+            </p>
 
             {supportOpen && (
               <form onSubmit={handleSendSupport} className="mt-3 space-y-3">

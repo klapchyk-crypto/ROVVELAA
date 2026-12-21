@@ -29,6 +29,7 @@ import ukraineCampingImg from "@/assets/images/photo_camping_1797012146543.jpg";
 import missionTerraceImg from "@/assets/images/photo_terrace_1797012158998.jpg";
 import missionFirepitImg from "@/assets/images/photo_firepit_1797012159798.jpg";
 import { Button } from "@/components/ui/button";
+import { SITE_EMAILS } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
@@ -669,6 +670,12 @@ export function AboutPage() {
             <Link to="/legal" className="transition-colors hover:text-foreground">
               Юридичні документи
             </Link>
+            <a
+              href={`mailto:${SITE_EMAILS.support}`}
+              className="transition-colors hover:text-foreground"
+            >
+              Підтримка: {SITE_EMAILS.support}
+            </a>
           </nav>
         </div>
       </footer>

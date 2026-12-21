@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS public.commission_settlement_claims (
   host_name           TEXT NOT NULL DEFAULT '',
   amount              NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
   currency            TEXT NOT NULL DEFAULT 'UAH' CHECK (currency IN ('UAH', 'USD', 'EUR')),
-  method              TEXT NOT NULL DEFAULT 'bank_transfer' CHECK (method IN ('bank_transfer', 'hosted_link')),
+  method              TEXT NOT NULL DEFAULT 'bank_transfer' CHECK (method IN ('bank_transfer', 'card_transfer', 'hosted_link')),
   payment_date        DATE NOT NULL DEFAULT CURRENT_DATE,
   reference           TEXT NOT NULL CHECK (char_length(trim(reference)) >= 3),
   note                TEXT NOT NULL DEFAULT '',
@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS public.commission_settlement_claims (
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.commission_settlement_claims
+  DROP CONSTRAINT IF EXISTS commission_settlement_claims_method_check;
+ALTER TABLE public.commission_settlement_claims
+  ADD CONSTRAINT commission_settlement_claims_method_check
+  CHECK (method IN ('bank_transfer', 'card_transfer', 'hosted_link'));
 
 -- Indexes for fast Host & Admin queries
 CREATE INDEX IF NOT EXISTS idx_settlement_claims_host_id

@@ -4,13 +4,16 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import {
-  BOOKING_LABELS,
-  COMMISSION_STATUS_LABELS,
-  STATUS_LABELS,
-} from "@/modules/shared/catalog";
+import { STATUS_LABELS } from "@/modules/shared/catalog";
 import { fmtDate } from "@/modules/shared/format";
-import type { BookingStatus, CommissionEntryStatus, ListingStatus } from "@/modules/shared/types";
+import type {
+  Booking,
+  BookingStatus,
+  CommissionEntryStatus,
+  HostStayConfirmation,
+  ListingStatus,
+  TravelerStayConfirmation,
+} from "@/modules/shared/types";
 
 export function fmtRange(from: string, to: string): string {
   return `${fmtDate(from)} — ${fmtDate(to)}`;
@@ -159,7 +162,7 @@ export function StatusLabel({
 }
 
 export function BookingStatusLabel({ status }: { status: BookingStatus }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const tone: "neutral" | "positive" | "warning" | "danger" | "info" =
     status === "completed" || status === "confirmed" || status === "checked_in"
       ? "positive"
@@ -171,8 +174,89 @@ export function BookingStatusLabel({ status }: { status: BookingStatus }) {
           ? "danger"
           : "neutral";
   const key = `status.${status}` as TranslationKey;
-  const label = locale === "uk" ? (BOOKING_LABELS[status] ?? status) : t(key);
-  return <StatusLabel tone={tone} label={label} />;
+  return <StatusLabel tone={tone} label={t(key)} />;
+}
+
+export function BookingStayPaymentSummary({
+  booking,
+  viewerRole = "traveler",
+}: {
+  booking: Booking;
+  viewerRole?: "traveler" | "host" | "admin";
+}) {
+  const { t } = useI18n();
+  const isClosedWithoutStay =
+    booking.status === "cancelled" ||
+    booking.status === "rejected" ||
+    booking.status === "no_show";
+
+  const paymentKey: TranslationKey = isClosedWithoutStay
+    ? booking.hostPaymentStatus === "disputed"
+      ? "booking.payment.disputed"
+      : booking.hostPaymentStatus === "owner_confirmed"
+        ? "booking.payment.owner_confirmed"
+        : "booking.payment.notRequired"
+    : booking.status === "completed" || booking.hostPaymentStatus === "owner_confirmed"
+      ? "booking.payment.owner_confirmed"
+      : booking.hostPaymentStatus === "disputed"
+        ? "booking.payment.disputed"
+        : booking.hostPaymentStatus === "unconfirmed"
+          ? "booking.payment.unconfirmed"
+          : "booking.payment.awaiting_onsite";
+
+  const paymentTone =
+    paymentKey === "booking.payment.owner_confirmed"
+      ? "border-emerald-200/80 bg-emerald-50 text-emerald-800"
+      : paymentKey === "booking.payment.disputed"
+        ? "border-red-200/80 bg-red-50 text-red-800"
+        : paymentKey === "booking.payment.notRequired"
+          ? "border-neutral-200/70 bg-neutral-100 text-neutral-600"
+          : "border-amber-200/80 bg-amber-50/90 text-amber-800";
+
+  const guestConf = booking.travelerStayConfirmation ?? "pending";
+  const hostConf = booking.hostStayConfirmation ?? "pending";
+  const guestConfKey = `booking.stay.${guestConf}` as TranslationKey;
+  const hostConfKey = `booking.stay.${hostConf}` as TranslationKey;
+
+  const guestLabel =
+    viewerRole === "traveler"
+      ? `${t("booking.stay.guestLabel")} (${t("booking.stay.youLabel")})`
+      : t("booking.stay.guestLabel");
+  const hostLabel =
+    viewerRole === "host"
+      ? `${t("booking.stay.hostLabel")} (${t("booking.stay.youLabel")})`
+      : t("booking.stay.hostLabel");
+
+  const confTextTone = (val: HostStayConfirmation | TravelerStayConfirmation) =>
+    val === "confirmed"
+      ? "text-emerald-800"
+      : val === "issue" || val === "no_show" || val === "early_checkout"
+        ? "text-red-700"
+        : "text-neutral-800";
+
+  return (
+    <div
+      data-testid={`booking-stay-payment-summary-${booking.id}`}
+      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-neutral-600"
+    >
+      <span className={cn("rounded-md border px-2 py-0.5", paymentTone)}>
+        {t("booking.payment.label")}:{" "}
+        <strong className="font-semibold">{t(paymentKey)}</strong>
+      </span>
+      <span className="rounded-md border border-neutral-200/70 bg-neutral-50/90 px-2 py-0.5">
+        {guestLabel}:{" "}
+        <strong className={cn("font-semibold", confTextTone(guestConf))}>
+          {t(guestConfKey)}
+        </strong>
+      </span>
+      <span className="rounded-md border border-neutral-200/70 bg-neutral-50/90 px-2 py-0.5">
+        {hostLabel}:{" "}
+        <strong className={cn("font-semibold", confTextTone(hostConf))}>
+          {t(hostConfKey)}
+        </strong>
+      </span>
+    </div>
+  );
 }
 
 export function ListingStatusLabel({ status }: { status: ListingStatus }) {
@@ -188,7 +272,7 @@ export function ListingStatusLabel({ status }: { status: ListingStatus }) {
 }
 
 export function CommissionStatusLabel({ status }: { status: CommissionEntryStatus }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const tone: "neutral" | "positive" | "warning" | "danger" | "info" =
     status === "paid" || status === "waived"
       ? "positive"
@@ -196,8 +280,7 @@ export function CommissionStatusLabel({ status }: { status: CommissionEntryStatu
         ? "danger"
         : "warning";
   const key = `commission.${status}` as TranslationKey;
-  const label = locale === "uk" ? (COMMISSION_STATUS_LABELS[status] ?? status) : t(key);
-  return <StatusLabel tone={tone} label={label} />;
+  return <StatusLabel tone={tone} label={t(key)} />;
 }
 
 /** Interactive frosted-glass segmented filter buttons (single-line, touch-friendly). */

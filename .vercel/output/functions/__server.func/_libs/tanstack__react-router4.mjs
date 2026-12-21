@@ -1,8 +1,8 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "./react.mjs";
-import { k as replaceEqualDeep, m as invariant, n as dummyMatchContext, r as matchContext } from "./@tanstack/react-router~AboutPage-CT-kQCXc~AdminAnalyticsAndPeople-CNYnjiw-~AdminInven~edks316l+[...].mjs";
+import { k as replaceEqualDeep, m as invariant, n as dummyMatchContext, r as matchContext } from "./@tanstack/react-router~AboutPage-C6Ee3RL9~AdminAnalyticsAndPeople-D1HnfgMc~AdminInven~emhize5n+[...].mjs";
 import { t as useRouter } from "./tanstack__react-router3.mjs";
-import "./@tanstack/react-router~AdminLayout-BwaMinzp~HostLayout-CGapAbRT~LegalPages-B45GaTMK~P~ma8omr55+[...].mjs";
+import "./@tanstack/react-router~AdminLayout-DEKpEbbR~HostLayout-6viS7ikU~LegalPages-DSZdheeX~P~jw5obqm3+[...].mjs";
 //#region node_modules/@tanstack/react-router/dist/esm/useMatch.js
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 function useStructuralSharing(opts, router) {

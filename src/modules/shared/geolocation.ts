@@ -47,11 +47,13 @@ export type GeolocationResolution =
       ok: true;
       location: StoredUserLocation;
       inUkraine: boolean;
+      approximate?: boolean;
       message: string;
     }
   | {
       ok: false;
       reason: GeolocationFailureReason;
+      blockedByPolicy?: boolean;
       message: string;
     };
 
@@ -136,6 +138,28 @@ function isLocalhostHost(): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
+function isEmbeddedIframeContext(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isPolicyBlockedGeolocationError(err: unknown): boolean {
+  const msg = String((err as GeolocationPositionError | undefined)?.message ?? "").toLowerCase();
+  if (
+    msg.includes("permissions policy") ||
+    msg.includes("feature policy") ||
+    msg.includes("disabled in this document") ||
+    msg.includes("has been blocked")
+  ) {
+    return true;
+  }
+  return isEmbeddedIframeContext();
+}
+
 async function reverseGeocodeFallback(lat: number, lng: number): Promise<string> {
   if (typeof fetch !== "function") return "";
   try {
@@ -212,6 +236,7 @@ export async function detectUserLocationAndSettlement(opts: {
       return {
         ok: false,
         reason: "permission_denied",
+        blockedByPolicy: isPolicyBlockedGeolocationError(firstErr),
         message:
           "Доступ до геолокації заборонено. Дозвольте визначення місцезнаходження в налаштуваннях браузера.",
       };
@@ -230,6 +255,7 @@ export async function detectUserLocationAndSettlement(opts: {
         return {
           ok: false,
           reason: "permission_denied",
+          blockedByPolicy: isPolicyBlockedGeolocationError(secondErr),
           message:
             "Доступ до геолокації заборонено. Дозвольте визначення місцезнаходження в налаштуваннях браузера.",
         };
@@ -262,6 +288,24 @@ export async function detectUserLocationAndSettlement(opts: {
     ? position.coords.accuracy
     : undefined;
 
+  return resolveSettlementFromCoordinates(lat, lng, accuracyMeters, opts);
+}
+
+async function resolveSettlementFromCoordinates(
+  lat: number,
+  lng: number,
+  accuracyMeters: number | undefined,
+  opts: {
+    geoIndex?: UkraineGeoIndex | null;
+    disabledRegions?: string[];
+  },
+  extra?: {
+    approximate?: boolean;
+    cityHint?: string;
+  },
+): Promise<GeolocationResolution> {
+  const approximate = Boolean(extra?.approximate);
+  const label = approximate ? "Ви тут (приблизно)" : "Ви тут";
   const activeIndex = opts.geoIndex ?? (await loadUkraineGeoCatalog().catch(() => null));
   const nearest = activeIndex
     ? findNearestSettlement(activeIndex, lat, lng, {
@@ -274,12 +318,13 @@ export async function detectUserLocationAndSettlement(opts: {
     const s = nearest.settlement;
     const radiusKm = Math.max(25, defaultRadiusForSettlement(s.type));
     const prefix = s.type ? `${settlementShortType(s.type)} ` : "";
-    const distText = nearest.distanceKm >= 0.5 ? ` (${nearest.distanceKm} км від вас)` : "";
+    const distText =
+      !approximate && nearest.distanceKm >= 0.5 ? ` (${nearest.distanceKm} км від вас)` : "";
     const location: StoredUserLocation = {
       lat,
       lng,
       ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
-      label: "Ви тут",
+      label,
       settlementName: s.name,
       settlementCode: s.code,
       settlementType: s.type,
@@ -292,16 +337,19 @@ export async function detectUserLocationAndSettlement(opts: {
       ok: true,
       location,
       inUkraine: true,
-      message: `Визначено місцезнаходження: ${prefix}${s.name}${distText}`,
+      approximate,
+      message: approximate
+        ? `Визначено приблизне місцезнаходження: ${prefix}${s.name}`
+        : `Визначено місцезнаходження: ${prefix}${s.name}${distText}`,
     };
   }
 
-  const fallbackName = await reverseGeocodeFallback(lat, lng);
+  const fallbackName = extra?.cityHint?.trim() || (await reverseGeocodeFallback(lat, lng));
   const location: StoredUserLocation = {
     lat,
     lng,
     ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
-    label: "Ви тут",
+    label,
     ...(fallbackName ? { settlementName: fallbackName } : {}),
     detectedAt: Date.now(),
   };
@@ -311,8 +359,75 @@ export async function detectUserLocationAndSettlement(opts: {
     ok: true,
     location,
     inUkraine: false,
+    approximate,
     message: fallbackName
-      ? `Визначено: ${fallbackName}. Каталог ROVVELA охоплює житло по всій Україні.`
+      ? `Визначено${approximate ? " приблизно" : ""}: ${fallbackName}. Каталог ROVVELA охоплює житло по всій Україні.`
       : "Координати визначено. Оберіть населений пункт в Україні для пошуку житла.",
   };
+}
+
+/**
+ * Fallback approximate IP-based geolocation via `/api/geo/ip-locate` when browser GPS
+ * is blocked (e.g., in an embedded preview iframe, denied permission, or indoor timeout).
+ */
+export async function detectApproximateLocationByIp(opts: {
+  geoIndex?: UkraineGeoIndex | null;
+  disabledRegions?: string[];
+} = {}): Promise<GeolocationResolution> {
+  if (typeof fetch !== "function") {
+    return {
+      ok: false,
+      reason: "position_unavailable",
+      message: "Не вдалося визначити місцезнаходження.",
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer =
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 3500) : null;
+    const res = await fetch("/api/geo/ip-locate", {
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    });
+    if (timer !== null && typeof window !== "undefined") window.clearTimeout(timer);
+    if (!res.ok) {
+      return {
+        ok: false,
+        reason: "position_unavailable",
+        message: "Не вдалося визначити приблизне місцезнаходження.",
+      };
+    }
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      lat?: number;
+      lng?: number;
+      city?: string;
+    };
+    if (
+      !payload?.ok ||
+      typeof payload.lat !== "number" ||
+      typeof payload.lng !== "number" ||
+      !Number.isFinite(payload.lat) ||
+      !Number.isFinite(payload.lng) ||
+      (payload.lat === 0 && payload.lng === 0)
+    ) {
+      return {
+        ok: false,
+        reason: "position_unavailable",
+        message: "Не вдалося визначити приблизне місцезнаходження.",
+      };
+    }
+
+    return resolveSettlementFromCoordinates(payload.lat, payload.lng, 5000, opts, {
+      approximate: true,
+      cityHint: typeof payload.city === "string" ? payload.city : undefined,
+    });
+  } catch {
+    return {
+      ok: false,
+      reason: "position_unavailable",
+      message: "Не вдалося визначити приблизне місцезнаходження.",
+    };
+  }
 }

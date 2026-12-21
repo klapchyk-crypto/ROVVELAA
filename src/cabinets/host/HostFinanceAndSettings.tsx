@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   Landmark,
+  Mail,
   Settings,
   ShieldCheck,
   Wallet,
@@ -23,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
+import { SITE_EMAILS } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 import { money, toISODate } from "@/modules/shared/format";
 import {
@@ -189,13 +191,24 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   const hasHostedLink =
     Boolean(app.settings.operatorPaymentChannels?.includes("hosted_link")) &&
     isSafeHttpsUrl(app.settings.operatorCommissionPaymentUrl);
+  const hasCardTransfer =
+    Boolean(app.settings.operatorBankCard?.trim()) &&
+    (app.settings.operatorPaymentChannels?.includes("card_transfer") ?? true);
+  const hasBankTransfer =
+    Boolean(app.settings.operatorIban?.trim()) ||
+    (app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true);
 
   const hasOperatorRequisites = Boolean(
     app.settings.operatorIban ||
+      app.settings.operatorBankCard ||
       app.settings.operatorLegalName ||
       app.settings.operatorContactEmail ||
       hasHostedLink,
   );
+  const supportEmail =
+    app.settings.operatorContactEmail?.trim() ||
+    app.settings.supportEmail?.trim() ||
+    SITE_EMAILS.support;
 
   const openPayDrawerFor = (entryId: string) => {
     const target = myCommissions.find((c) => c.id === entryId);
@@ -204,7 +217,15 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
     const pendingSum = pendingAmountByEntry.get(target.id) ?? 0;
     const suggested = Math.max(0, remaining - pendingSum);
     setPayingEntryId(target.id);
-    setPayMethod("bank_transfer");
+    setPayMethod(
+      hasCardTransfer && !app.settings.operatorIban?.trim()
+        ? "card_transfer"
+        : hasBankTransfer
+          ? "bank_transfer"
+          : hasCardTransfer
+            ? "card_transfer"
+            : "hosted_link",
+    );
     setPayAmount(String(suggested > 0 ? suggested : remaining));
     setPayDate(toISODate(new Date()));
     setPayRef("");
@@ -535,6 +556,49 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                   </div>
                 )}
 
+                {app.settings.operatorBankCard && (
+                  <div className="rounded-2xl border border-emerald-200/80 bg-white/90 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                        {t("settlements.host.bankCard")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopy(
+                            t("settlements.host.bankCard"),
+                            app.settings.operatorBankCard ?? "",
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#0F4C45] hover:bg-emerald-50"
+                      >
+                        {copiedField === t("settlements.host.bankCard") ? (
+                          <Check className="size-3.5" />
+                        ) : (
+                          <Copy className="size-3.5" />
+                        )}
+                        {copiedField === t("settlements.host.bankCard")
+                          ? t("common.copied")
+                          : t("common.copy")}
+                      </button>
+                    </div>
+                    <p
+                      data-testid="host-operator-bank-card"
+                      className="mt-1 break-all font-mono text-sm font-semibold text-neutral-950"
+                    >
+                      {app.settings.operatorBankCard}
+                    </p>
+                    {(app.settings.operatorCardHolder || app.settings.operatorLegalName) && (
+                      <p className="mt-1 text-xs text-neutral-600">
+                        {t("settlements.host.cardHolder")}:{" "}
+                        <span className="font-medium text-neutral-900">
+                          {app.settings.operatorCardHolder || app.settings.operatorLegalName}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {app.settings.operatorBankName && (
                   <div className="rounded-2xl border border-emerald-200/70 bg-white/90 p-3.5">
                     <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
@@ -591,6 +655,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 {t("settlements.host.requisitesMissing")}
               </p>
             )}
+            <p className="text-xs text-neutral-600">{t("settlements.host.cardSafetyNote")}</p>
           </section>
 
           {/* Interactive Host Payment Confirmation Form */}
@@ -620,34 +685,101 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 </Button>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPayMethod("bank_transfer")}
-                  className={cn(
-                    "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
-                    payMethod === "bank_transfer"
-                      ? "border-[#0F4C45] bg-[#0F4C45] text-white"
-                      : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-neutral-600">
+                  {t("settlements.host.payMethodLabel")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {hasBankTransfer && (
+                    <button
+                      type="button"
+                      data-testid="host-pay-method-bank"
+                      onClick={() => setPayMethod("bank_transfer")}
+                      className={cn(
+                        "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
+                        payMethod === "bank_transfer"
+                          ? "border-[#0F4C45] bg-[#0F4C45] text-white"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+                      )}
+                    >
+                      <Landmark className="size-3.5" /> {t("settlements.host.payMethodBank")}
+                    </button>
                   )}
-                >
-                  <Landmark className="size-3.5" /> {t("settlements.host.payMethodBank")}
-                </button>
-                {hasHostedLink && (
-                  <button
-                    type="button"
-                    onClick={() => setPayMethod("hosted_link")}
-                    className={cn(
-                      "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
-                      payMethod === "hosted_link"
-                        ? "border-[#0F4C45] bg-[#0F4C45] text-white"
-                        : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
-                    )}
-                  >
-                    <ExternalLink className="size-3.5" /> {t("settlements.host.payMethodOnline")}
-                  </button>
-                )}
+                  {hasCardTransfer && (
+                    <button
+                      type="button"
+                      data-testid="host-pay-method-card"
+                      onClick={() => setPayMethod("card_transfer")}
+                      className={cn(
+                        "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
+                        payMethod === "card_transfer"
+                          ? "border-[#0F4C45] bg-[#0F4C45] text-white"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+                      )}
+                    >
+                      <CreditCard className="size-3.5" /> {t("settlements.host.payMethodCard")}
+                    </button>
+                  )}
+                  {hasHostedLink && (
+                    <button
+                      type="button"
+                      data-testid="host-pay-method-online"
+                      onClick={() => setPayMethod("hosted_link")}
+                      className={cn(
+                        "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors",
+                        payMethod === "hosted_link"
+                          ? "border-[#0F4C45] bg-[#0F4C45] text-white"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100",
+                      )}
+                    >
+                      <ExternalLink className="size-3.5" /> {t("settlements.host.payMethodOnline")}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {payMethod === "card_transfer" && app.settings.operatorBankCard && (
+                <div
+                  data-testid="host-card-transfer-box"
+                  className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-neutral-700"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                        {t("settlements.host.bankCard")}
+                      </span>
+                      <p className="mt-0.5 font-mono text-base font-bold text-neutral-950">
+                        {app.settings.operatorBankCard}
+                      </p>
+                      {(app.settings.operatorCardHolder || app.settings.operatorLegalName) && (
+                        <p className="mt-0.5 text-neutral-700">
+                          {t("settlements.host.cardHolder")}:{" "}
+                          <strong>
+                            {app.settings.operatorCardHolder || app.settings.operatorLegalName}
+                          </strong>
+                          {app.settings.operatorBankName
+                            ? ` · ${app.settings.operatorBankName}`
+                            : ""}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopy(
+                          t("settlements.host.bankCard"),
+                          app.settings.operatorBankCard ?? "",
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-semibold text-[#0F4C45] hover:bg-emerald-50"
+                    >
+                      <Copy className="size-3.5" /> {t("common.copy")}
+                    </button>
+                  </div>
+                  <p>{t("settlements.host.requisitesHint")}</p>
+                  <p className="text-neutral-500">{t("settlements.host.cardSafetyNote")}</p>
+                </div>
+              )}
 
               {payMethod === "hosted_link" &&
                 hasHostedLink &&
@@ -898,7 +1030,9 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                         {cl.paymentDate} ·{" "}
                         {cl.method === "hosted_link"
                           ? t("settlements.host.payMethodOnline")
-                          : t("settlements.host.payMethodBank")}
+                          : cl.method === "card_transfer"
+                            ? t("settlements.host.payMethodCard")
+                            : t("settlements.host.payMethodBank")}
                         {cl.note ? ` · ${cl.note}` : ""}
                       </p>
                       {cl.rejectionReason && (
@@ -917,11 +1051,19 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
           )}
 
           {/* Confirmed Payments History */}
-          {myPayments.length > 0 && (
-            <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
-              <h2 className="font-display text-base font-semibold text-neutral-950">
-                {t("settlements.host.historyTitle", { count: myPayments.length })}
-              </h2>
+          <section
+            data-testid="host-commission-payment-history"
+            className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
+          >
+            <h2 className="font-display text-base font-semibold text-neutral-950">
+              {t("settlements.host.historyTitle", { count: myPayments.length })}
+            </h2>
+            {myPayments.length === 0 ? (
+              <p className="text-sm text-neutral-500">
+                Підтверджених оплат комісії поки немає. Після перевірки адміністратором перекази
+                з&apos;являться тут.
+              </p>
+            ) : (
               <div className="divide-y divide-neutral-200/70">
                 {myPayments.map((p) => (
                   <div key={p.id} className="flex items-center justify-between gap-3 py-3 text-sm">
@@ -941,8 +1083,8 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                   </div>
                 ))}
               </div>
-            </section>
-          )}
+            )}
+          </section>
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -1052,9 +1194,18 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
               onSubmit={handleSupport}
               className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
             >
-              <h2 className="font-display text-base font-semibold text-neutral-950">
-                Підтримка власників
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-neutral-950">
+                  Підтримка власників
+                </h2>
+                <a
+                  href={`mailto:${supportEmail}`}
+                  data-testid="host-support-email-link"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F4C45] hover:underline"
+                >
+                  <Mail className="size-3.5" /> {supportEmail}
+                </a>
+              </div>
               <Input
                 value={supportSubject}
                 onChange={(e) => setSupportSubject(e.target.value)}

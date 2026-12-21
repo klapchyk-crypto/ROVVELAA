@@ -588,6 +588,117 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     }
   }
 
+  if (path === "/api/geo/ip-locate" && method === "GET") {
+    const parseCoord = (raw: string | null, min: number, max: number): number | null => {
+      if (!raw) return null;
+      const n = Number(raw.trim());
+      return Number.isFinite(n) && n >= min && n <= max ? n : null;
+    };
+    const decodeHeaderCity = (raw: string | null): string => {
+      if (!raw) return "";
+      try {
+        return decodeURIComponent(raw.trim());
+      } catch {
+        return raw.trim();
+      }
+    };
+
+    // 1. Prefer zero-latency Vercel Edge geolocation headers in Production
+    const vercelLat = parseCoord(request.headers.get("x-vercel-ip-latitude"), -90, 90);
+    const vercelLng = parseCoord(request.headers.get("x-vercel-ip-longitude"), -180, 180);
+    if (vercelLat !== null && vercelLng !== null && (vercelLat !== 0 || vercelLng !== 0)) {
+      return json({
+        ok: true,
+        lat: vercelLat,
+        lng: vercelLng,
+        city: decodeHeaderCity(request.headers.get("x-vercel-ip-city")),
+        countryCode: request.headers.get("x-vercel-ip-country")?.trim() || "",
+        source: "vercel_ip",
+      });
+    }
+
+    // 2. Cloudflare geolocation headers when running on Workers
+    const cfLat = parseCoord(request.headers.get("cf-iplatitude"), -90, 90);
+    const cfLng = parseCoord(request.headers.get("cf-iplongitude"), -180, 180);
+    if (cfLat !== null && cfLng !== null && (cfLat !== 0 || cfLng !== 0)) {
+      return json({
+        ok: true,
+        lat: cfLat,
+        lng: cfLng,
+        city: decodeHeaderCity(request.headers.get("cf-ipcity")),
+        countryCode: request.headers.get("cf-ipcountry")?.trim() || "",
+        source: "cloudflare_ip",
+      });
+    }
+
+    // 3. Fallback for Cloud Run / AI Studio Preview / local dev via client IP lookup
+    const isPrivateIp = (ip: string): boolean => {
+      const lower = ip.toLowerCase();
+      return (
+        lower === "::1" ||
+        lower.startsWith("127.") ||
+        lower.startsWith("10.") ||
+        lower.startsWith("192.168.") ||
+        lower.startsWith("fc") ||
+        lower.startsWith("fd") ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(lower)
+      );
+    };
+    const forwardedRaw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+    const realIpRaw = request.headers.get("x-real-ip")?.trim() ?? "";
+    const candidateIp = forwardedRaw || realIpRaw;
+    const validPublicIp =
+      candidateIp &&
+      candidateIp.length <= 64 &&
+      /^[0-9a-fA-F:.]+$/.test(candidateIp) &&
+      !isPrivateIp(candidateIp)
+        ? candidateIp
+        : "";
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      const targetUrl = validPublicIp
+        ? `https://ipwho.is/${encodeURIComponent(validPublicIp)}`
+        : "https://ipwho.is/";
+      const lookupRes = await fetch(targetUrl, {
+        signal: controller.signal,
+        headers: { accept: "application/json" },
+      });
+      clearTimeout(timer);
+      if (lookupRes.ok) {
+        const data = (await lookupRes.json()) as {
+          success?: boolean;
+          latitude?: number;
+          longitude?: number;
+          city?: string;
+          country_code?: string;
+        };
+        if (
+          data.success !== false &&
+          typeof data.latitude === "number" &&
+          typeof data.longitude === "number" &&
+          Number.isFinite(data.latitude) &&
+          Number.isFinite(data.longitude) &&
+          (data.latitude !== 0 || data.longitude !== 0)
+        ) {
+          return json({
+            ok: true,
+            lat: data.latitude,
+            lng: data.longitude,
+            city: typeof data.city === "string" ? data.city : "",
+            countryCode: typeof data.country_code === "string" ? data.country_code : "",
+            source: "ip_lookup",
+          });
+        }
+      }
+    } catch {
+      // Ignore upstream timeout or offline errors cleanly
+    }
+
+    return json({ ok: false, reason: "ip_unavailable" }, 200);
+  }
+
   if (path === "/api/bookings/quote" && method === "POST") {
     try {
       const body = (await request.json()) as {

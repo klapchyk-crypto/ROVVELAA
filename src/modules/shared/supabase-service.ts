@@ -626,6 +626,12 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
             ? { operatorContactEmail: req["operatorContactEmail"] }
             : {}),
           ...(typeof req["operatorIban"] === "string" ? { operatorIban: req["operatorIban"] } : {}),
+          ...(typeof req["operatorBankCard"] === "string"
+            ? { operatorBankCard: req["operatorBankCard"] }
+            : {}),
+          ...(typeof req["operatorCardHolder"] === "string"
+            ? { operatorCardHolder: req["operatorCardHolder"] }
+            : {}),
           ...(typeof req["operatorBankName"] === "string"
             ? { operatorBankName: req["operatorBankName"] }
             : {}),
@@ -636,8 +642,8 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
           ...(Array.isArray(req["operatorPaymentChannels"])
             ? {
                 operatorPaymentChannels: (req["operatorPaymentChannels"] as unknown[]).filter(
-                  (c): c is "bank_transfer" | "hosted_link" =>
-                    c === "bank_transfer" || c === "hosted_link",
+                  (c): c is CommissionPaymentMethod =>
+                    c === "bank_transfer" || c === "card_transfer" || c === "hosted_link",
                 ),
               }
             : {}),
@@ -2101,6 +2107,8 @@ export async function persistPlatformSettings(
       operatorAddress: settings.operatorAddress ?? "",
       operatorContactEmail: settings.operatorContactEmail ?? "",
       operatorIban: settings.operatorIban ?? "",
+      operatorBankCard: settings.operatorBankCard ?? "",
+      operatorCardHolder: settings.operatorCardHolder ?? "",
       operatorBankName: settings.operatorBankName ?? "",
       operatorMfo: settings.operatorMfo ?? "",
       operatorPaymentPurposeTemplate:
@@ -2395,7 +2403,11 @@ export function isDedicatedSettlementClaimsTableAvailable(): boolean {
 function mapSettlementClaimRow(row: Record<string, unknown>): CommissionSettlementClaim {
   const rawMethod = String(row["method"] ?? "bank_transfer");
   const method: CommissionPaymentMethod =
-    rawMethod === "hosted_link" ? "hosted_link" : "bank_transfer";
+    rawMethod === "hosted_link"
+      ? "hosted_link"
+      : rawMethod === "card_transfer"
+        ? "card_transfer"
+        : "bank_transfer";
   const rawStatus = String(row["status"] ?? "pending_review");
   const status: CommissionSettlementClaim["status"] =
     rawStatus === "approved" || rawStatus === "rejected" ? rawStatus : "pending_review";

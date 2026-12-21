@@ -27,6 +27,7 @@ import {
   type GeoCatalogPayload,
 } from "@/modules/shared/ukraine-geo";
 import { routeTree } from "@/routeTree.gen";
+import { handleCommercialApi } from "@/server/commercial-api";
 import { buildTestFixtureState } from "./fixtures";
 
 const GEO_PAYLOAD = JSON.parse(
@@ -231,6 +232,86 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     await renderAt("/listing/l-2");
     const backLink = await screen.findByText(/До пошуку \(Львів\)/i);
     expect(backLink).toBeTruthy();
+  });
+
+  it("resolves approximate location via /api/geo/ip-locate and falls back gracefully on HomePage when browser geolocation is denied", async () => {
+    // 1. Server endpoint reads Vercel Edge IP geolocation headers cleanly
+    const vercelRes = await handleCommercialApi(
+      new Request("http://localhost:3000/api/geo/ip-locate", {
+        headers: {
+          "x-vercel-ip-latitude": "49.8397",
+          "x-vercel-ip-longitude": "24.0297",
+          "x-vercel-ip-city": "Lviv",
+          "x-vercel-ip-country": "UA",
+        },
+      }),
+    );
+    expect(vercelRes.status).toBe(200);
+    const vercelJson = (await vercelRes.json()) as {
+      ok: boolean;
+      lat: number;
+      lng: number;
+      source: string;
+    };
+    expect(vercelJson.ok).toBe(true);
+    expect(vercelJson.lat).toBeCloseTo(49.8397, 3);
+    expect(vercelJson.lng).toBeCloseTo(24.0297, 3);
+    expect(vercelJson.source).toBe("vercel_ip");
+
+    // 2. When browser GPS is denied (e.g. iframe Permissions Policy or denied permission), HomePage uses IP fallback
+    const getCurrentPosition = vi.fn((_success: PositionCallback, error?: PositionErrorCallback) => {
+      error?.({
+        code: 1,
+        message: "Geolocation has been disabled in this document by permissions policy.",
+        PERMISSION_DENIED: 1,
+        POSITION_UNAVAILABLE: 2,
+        TIMEOUT: 3,
+      } as GeolocationPositionError);
+    });
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition },
+      configurable: true,
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("ua-settlements.json")) {
+        return new Response(JSON.stringify(GEO_PAYLOAD), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/geo/ip-locate")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            lat: 49.8397,
+            lng: 24.0297,
+            city: "Lviv",
+            countryCode: "UA",
+            source: "vercel_ip",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const { router } = await renderAt("/");
+    const mapGeoBtn = await screen.findByTestId("map-geolocate-button");
+    fireEvent.click(mapGeoBtn);
+
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toContain("geo=UA");
+      expect(screen.getByTestId("search-trigger-destination").textContent).toContain("Львів");
+    });
+
+    const stored = readStoredUserLocation();
+    expect(stored?.label).toBe("Ви тут (приблизно)");
+    expect(stored?.settlementName).toBe("Львів");
   });
 
   it("renders /login with Google and Email/Password ONLY and zero Apple Sign In UI elements", async () => {

@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-21T17:09:30.749Z",
+  "date": "2026-12-21T18:29:31.881Z",
   "preset": "vercel",
   "framework": {
     "name": "nitro",
@@ -30,7 +30,7 @@
               "X-Content-Type-Options": "nosniff",
               "Referrer-Policy": "strict-origin-when-cross-origin",
               "X-Frame-Options": "SAMEORIGIN",
-              "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)"
+              "Permissions-Policy": "camera=(), microphone=(), geolocation=*"
             },
             "continue": true
           },

@@ -14,11 +14,15 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { BookingStatusLabel, fmtRange, ListingStatusLabel } from "@/cabinets/shared/primitives";
+import {
+  BookingStatusLabel,
+  BookingStayPaymentSummary,
+  fmtRange,
+  ListingStatusLabel,
+} from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { HOST_PAYMENT_STATUS_LABELS } from "@/modules/shared/catalog";
 import { money } from "@/modules/shared/format";
 import { resolveEffectiveCommissionPct } from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
@@ -661,18 +665,7 @@ export function AdminBookingsPage() {
                         {money(b.actualTotalAmount ?? b.total)}
                       </span>
                     </p>
-                    <p className="text-xs text-slate-500">
-                      Підтвердження проживання — Гість:{" "}
-                      <strong>{b.travelerStayConfirmation ?? "pending"}</strong> · Власник:{" "}
-                      <strong>{b.hostStayConfirmation ?? "pending"}</strong>
-                      {b.hostPaymentStatus && (
-                        <>
-                          {" "}
-                          · Оплата на місці:{" "}
-                          <strong>{HOST_PAYMENT_STATUS_LABELS[b.hostPaymentStatus]}</strong>
-                        </>
-                      )}
-                    </p>
+                    <BookingStayPaymentSummary booking={b} viewerRole="admin" />
                     {b.disputeReason && (
                       <p className="flex items-center gap-1.5 text-xs font-medium text-red-700">
                         <AlertTriangle className="size-3.5 shrink-0" /> Спір: {b.disputeReason}

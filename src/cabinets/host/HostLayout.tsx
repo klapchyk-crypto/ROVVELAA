@@ -243,7 +243,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
 
   return (
     <AuthRoleGate requiredRole="host" productLabel="ROVVELA HOST">
-      <div className="rovvela-canvas flex min-h-screen text-neutral-950">
+      <div className="rovvela-canvas flex min-h-screen w-full overflow-x-clip text-neutral-950">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block xl:w-72">
           {sidebarContent}
         </aside>

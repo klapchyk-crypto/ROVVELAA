@@ -132,6 +132,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [opEdrpou, setOpEdrpou] = useState(app.settings.operatorEdrpou ?? "");
   const [opAddress, setOpAddress] = useState(app.settings.operatorAddress ?? "");
   const [opIban, setOpIban] = useState(app.settings.operatorIban ?? "");
+  const [opBankCard, setOpBankCard] = useState(app.settings.operatorBankCard ?? "");
+  const [opCardHolder, setOpCardHolder] = useState(app.settings.operatorCardHolder ?? "");
   const [opBankName, setOpBankName] = useState(app.settings.operatorBankName ?? "");
   const [opMfo, setOpMfo] = useState(app.settings.operatorMfo ?? "");
   const [opPurposeTpl, setOpPurposeTpl] = useState(
@@ -141,6 +143,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [opPaymentUrl, setOpPaymentUrl] = useState(app.settings.operatorCommissionPaymentUrl ?? "");
   const [channelBank, setChannelBank] = useState(
     app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true,
+  );
+  const [channelCard, setChannelCard] = useState(
+    app.settings.operatorPaymentChannels?.includes("card_transfer") ??
+      Boolean(app.settings.operatorBankCard),
   );
   const [channelHosted, setChannelHosted] = useState(
     app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false,
@@ -176,6 +182,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     setOpEdrpou(app.settings.operatorEdrpou ?? "");
     setOpAddress(app.settings.operatorAddress ?? "");
     setOpIban(app.settings.operatorIban ?? "");
+    setOpBankCard(app.settings.operatorBankCard ?? "");
+    setOpCardHolder(app.settings.operatorCardHolder ?? "");
     setOpBankName(app.settings.operatorBankName ?? "");
     setOpMfo(app.settings.operatorMfo ?? "");
     setOpPurposeTpl(
@@ -184,6 +192,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     );
     setOpPaymentUrl(app.settings.operatorCommissionPaymentUrl ?? "");
     setChannelBank(app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true);
+    setChannelCard(
+      app.settings.operatorPaymentChannels?.includes("card_transfer") ??
+        Boolean(app.settings.operatorBankCard),
+    );
     setChannelHosted(app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false);
     setPremoderation(app.settings.premoderation);
     setMinPhotos(String(app.settings.minPhotos ?? 3));
@@ -519,6 +531,18 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
       toast.error("Вкажіть коректний формат IBAN (наприклад, UA213223130000026007233566001)");
       return;
     }
+    const cleanCardDigits = opBankCard.replace(/[\s-]+/g, "");
+    if (cleanCardDigits && !/^\d{16}$/.test(cleanCardDigits)) {
+      toast.error("Вкажіть коректний 16-значний номер банківської картки");
+      return;
+    }
+    if (channelCard && !cleanCardDigits) {
+      toast.error("Вкажіть 16-значний номер картки для отримання оплат на картку");
+      return;
+    }
+    const formattedBankCard = cleanCardDigits
+      ? cleanCardDigits.replace(/(\d{4})(?=\d)/g, "$1 ")
+      : "";
     const cleanUrl = opPaymentUrl.trim();
     if (cleanUrl) {
       try {
@@ -534,8 +558,9 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     }
     const channels: CommissionPaymentMethod[] = [];
     if (channelBank) channels.push("bank_transfer");
+    if (channelCard && cleanCardDigits) channels.push("card_transfer");
     if (channelHosted && cleanUrl) channels.push("hosted_link");
-    if (channels.length === 0) channels.push("bank_transfer");
+    if (channels.length === 0) channels.push(cleanCardDigits ? "card_transfer" : "bank_transfer");
 
     try {
       updateSettings(
@@ -544,6 +569,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
           operatorEdrpou: opEdrpou.trim(),
           operatorContactEmail: opEmail.trim(),
           operatorIban: cleanIban,
+          operatorBankCard: formattedBankCard,
+          operatorCardHolder: opCardHolder.trim(),
           operatorBankName: opBankName.trim(),
           operatorMfo: opMfo.trim(),
           operatorPaymentPurposeTemplate:
@@ -759,7 +786,9 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                           Спосіб:{" "}
                           {cl.method === "hosted_link"
                             ? t("settlements.host.payMethodOnline")
-                            : t("settlements.host.payMethodBank")}
+                            : cl.method === "card_transfer"
+                              ? t("settlements.host.payMethodCard")
+                              : t("settlements.host.payMethodBank")}
                           {cl.note ? ` · ${cl.note}` : ""}
                         </p>
                       </div>
@@ -859,6 +888,37 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 />
               </label>
               <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">
+                  {t("settlements.admin.bankCardLabel")}
+                </span>
+                <Input
+                  value={opBankCard}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setOpBankCard(val);
+                    if (val.replace(/[\s-]+/g, "").length >= 16) {
+                      setChannelCard(true);
+                    }
+                  }}
+                  placeholder="4149 4991 0000 0000"
+                  inputMode="numeric"
+                  data-testid="admin-bank-card-input"
+                  className="h-10 rounded-xl bg-white font-mono"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">
+                  {t("settlements.admin.cardHolderLabel")}
+                </span>
+                <Input
+                  value={opCardHolder}
+                  onChange={(e) => setOpCardHolder(e.target.value)}
+                  placeholder="Іван Петренко / ФОП РОВВЕЛА"
+                  data-testid="admin-card-holder-input"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
                 <span className="font-medium text-slate-700">{t("settlements.host.bankName")}</span>
                 <Input
                   value={opBankName}
@@ -909,7 +969,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </label>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
                 <input
                   type="checkbox"
@@ -918,6 +978,16 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                   className="size-4 accent-[#0F4C45]"
                 />
                 <span>{t("settlements.admin.channelBank")}</span>
+              </label>
+              <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={channelCard}
+                  onChange={(e) => setChannelCard(e.target.checked)}
+                  data-testid="admin-channel-card-checkbox"
+                  className="size-4 accent-[#0F4C45]"
+                />
+                <span>{t("settlements.admin.channelCard")}</span>
               </label>
               <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-800">
                 <input

@@ -337,7 +337,7 @@ export interface CommissionPayment {
 }
 
 export type CommissionClaimStatus = "pending_review" | "approved" | "rejected";
-export type CommissionPaymentMethod = "bank_transfer" | "hosted_link";
+export type CommissionPaymentMethod = "bank_transfer" | "card_transfer" | "hosted_link";
 
 export interface CommissionSettlementClaim {
   id: string;
@@ -621,6 +621,8 @@ export interface Settings {
   operatorAddress?: string;
   operatorContactEmail?: string;
   operatorIban?: string;
+  operatorBankCard?: string;
+  operatorCardHolder?: string;
   operatorBankName?: string;
   operatorMfo?: string;
   operatorPaymentPurposeTemplate?: string;

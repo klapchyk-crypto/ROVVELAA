@@ -7,67 +7,65 @@ import os from "node:os";
 import path from "node:path";
 //#region node_modules/.nitro/vite/services/ssr/index.js
 var ssr_exports = /* @__PURE__ */ __exportAll({
-	$: () => buildCanonicalUrl,
-	A: () => buildFinancialReportCsv,
-	B: () => validatePayoutRequisites,
-	C: () => foldCyrillic,
-	D: () => resolveLocationTarget,
-	E: () => loadUkraineGeoCatalog,
-	F: () => calcRefundQuote,
-	G: () => guestsLabel,
-	H: () => addDays,
-	I: () => hasBlockedNight,
-	J: () => nightsLabel,
-	K: () => money,
-	L: () => priceForDate,
-	M: () => calcFinancialBreakdown,
-	N: () => calcHostCommissionSummary,
-	O: () => searchUkraineLocations,
-	P: () => calcPrice,
-	Q: () => SITE_PRODUCTION_AUTH_ORIGIN,
-	R: () => resolveEffectiveCommissionPct,
-	S: () => findNearestSettlement,
-	T: () => haversineKm,
-	U: () => fmtDate,
-	V: () => MONTHS_FULL,
-	W: () => fmtDateTime,
-	X: () => toISODate,
-	Y: () => plural,
-	Z: () => SITE_BRAND,
-	_: () => STATUS_LABELS,
+	$: () => getAuthRedirectUrl,
+	A: () => calcHostCommissionSummary,
+	B: () => fmtDate,
+	C: () => loadUkraineGeoCatalog,
+	D: () => buildFinancialReportCsv,
+	E: () => settlementShortType,
+	F: () => resolveEffectiveCommissionPct,
+	G: () => nightsLabel,
+	H: () => guestsLabel,
+	I: () => resolveProviderFeePct,
+	J: () => SITE_BRAND,
+	K: () => plural,
+	L: () => validatePayoutRequisites,
+	M: () => calcRefundQuote,
+	N: () => hasBlockedNight,
+	O: () => calcControlCommissionMetrics,
+	P: () => priceForDate,
+	Q: () => getAppBasePath,
+	R: () => MONTHS_FULL,
+	S: () => haversineKm,
+	T: () => searchUkraineLocations,
+	U: () => money,
+	V: () => fmtDateTime,
+	W: () => nightsBetween,
+	X: () => SITE_PRODUCTION_AUTH_ORIGIN,
+	Y: () => SITE_EMAILS,
+	Z: () => buildCanonicalUrl,
+	_: () => defaultZoomForTarget,
 	a: () => pickBestProfileRow,
-	at: () => resolvePublicAssetUrl,
-	b: () => defaultZoomForTarget,
-	c: () => BOOKING_LABELS,
-	d: () => CATEGORY_MAP,
+	b: () => foldCyrillic,
+	c: () => CANCELLATION,
+	d: () => DEMO_ACCOUNT,
 	default: () => server_default,
-	et: () => getAppBasePath,
-	f: () => COMMISSION_STATUS_LABELS,
-	g: () => HOST_PAYMENT_STATUS_LABELS,
-	h: () => DIRECT_PAYMENT_METHOD_LABELS,
+	et: () => getCanonicalProductionRedirectUrl,
+	f: () => DIRECT_PAYMENT_METHODS,
+	g: () => defaultRadiusForSettlement,
+	h: () => CANONICAL_UKRAINE_REGIONS,
 	i: () => isVisibleToTravelers,
-	it: () => normalizeSpaInitialPath,
-	j: () => calcControlCommissionMetrics,
-	k: () => settlementShortType,
-	l: () => CANCELLATION,
-	m: () => DIRECT_PAYMENT_METHODS,
+	it: () => renderErrorPage,
+	j: () => calcPrice,
+	k: () => calcFinancialBreakdown,
+	l: () => CATEGORIES,
+	m: () => STATUS_LABELS,
 	n: () => evaluateListingSafety,
-	nt: () => getCanonicalProductionRedirectUrl,
+	nt: () => normalizeSpaInitialPath,
 	o: () => validateForm,
-	ot: () => renderErrorPage,
-	p: () => DEMO_ACCOUNT,
-	q: () => nightsBetween,
+	p: () => DIRECT_PAYMENT_METHOD_LABELS,
+	q: () => toISODate,
 	r: () => isListingDeleted,
-	rt: () => hasAuthCallbackParams,
+	rt: () => resolvePublicAssetUrl,
 	s: () => AMENITY_LABELS,
 	t: () => DECISIONS,
-	tt: () => getAuthRedirectUrl,
-	u: () => CATEGORIES,
-	v: () => CANONICAL_UKRAINE_REGIONS,
-	w: () => getLoadedUkraineGeo,
-	x: () => findNearbySettlements,
-	y: () => defaultRadiusForSettlement,
-	z: () => resolveProviderFeePct
+	tt: () => hasAuthCallbackParams,
+	u: () => CATEGORY_MAP,
+	v: () => findNearbySettlements,
+	w: () => resolveLocationTarget,
+	x: () => getLoadedUkraineGeo,
+	y: () => findNearestSettlement,
+	z: () => addDays
 });
 var lastCapturedError;
 var TTL_MS = 5e3;
@@ -1940,19 +1938,6 @@ var STATUS_LABELS = {
 	archived: "В архіві",
 	deleted: "Видалено"
 };
-var BOOKING_LABELS = {
-	awaiting_payment: "Очікує оплату (архів)",
-	pending: "Очікує підтвердження",
-	confirmed: "Підтверджено",
-	checked_in: "Гість заселився",
-	awaiting_stay_confirmation: "Очікує підтвердження проживання",
-	completed: "Проживання завершено",
-	needs_review: "Потребує перевірки",
-	no_show: "Незаїзд",
-	early_checkout: "Достроковий виїзд",
-	rejected: "Відхилено",
-	cancelled: "Скасовано"
-};
 var DIRECT_PAYMENT_METHODS = [
 	{
 		id: "cash",
@@ -1971,24 +1956,6 @@ var DIRECT_PAYMENT_METHOD_LABELS = {
 	cash: "Готівкою при заселенні",
 	card_to_owner: "На картку / рахунок власника",
 	other_agreed: "За домовленістю з власником"
-};
-var HOST_PAYMENT_STATUS_LABELS = {
-	awaiting_onsite: "Очікується оплата на місці",
-	owner_confirmed: "Власник підтвердив отримання оплати",
-	unconfirmed: "Оплата не підтверджена",
-	disputed: "Спір по оплаті"
-};
-var COMMISSION_STATUS_LABELS = {
-	unpaid: "До сплати",
-	accrued: "Нараховано до сплати",
-	partial: "Частково сплачено",
-	partially_paid: "Частково сплачено",
-	paid: "Оплачено",
-	overdue: "Прострочено",
-	waived: "Списано",
-	adjusted: "Скориговано",
-	disputed: "Спірне нарахування",
-	cancelled: "Скасовано"
 };
 var CANCELLATION = {
 	flexible: {
@@ -3518,6 +3485,74 @@ async function handleCommercialApi(request) {
 	} catch (err) {
 		return json({ error: err instanceof Error ? err.message : "Помилка пошуку найближчих населених пунктів" }, 500);
 	}
+	if (path === "/api/geo/ip-locate" && method === "GET") {
+		const parseCoord = (raw, min, max) => {
+			if (!raw) return null;
+			const n = Number(raw.trim());
+			return Number.isFinite(n) && n >= min && n <= max ? n : null;
+		};
+		const decodeHeaderCity = (raw) => {
+			if (!raw) return "";
+			try {
+				return decodeURIComponent(raw.trim());
+			} catch {
+				return raw.trim();
+			}
+		};
+		const vercelLat = parseCoord(request.headers.get("x-vercel-ip-latitude"), -90, 90);
+		const vercelLng = parseCoord(request.headers.get("x-vercel-ip-longitude"), -180, 180);
+		if (vercelLat !== null && vercelLng !== null && (vercelLat !== 0 || vercelLng !== 0)) return json({
+			ok: true,
+			lat: vercelLat,
+			lng: vercelLng,
+			city: decodeHeaderCity(request.headers.get("x-vercel-ip-city")),
+			countryCode: request.headers.get("x-vercel-ip-country")?.trim() || "",
+			source: "vercel_ip"
+		});
+		const cfLat = parseCoord(request.headers.get("cf-iplatitude"), -90, 90);
+		const cfLng = parseCoord(request.headers.get("cf-iplongitude"), -180, 180);
+		if (cfLat !== null && cfLng !== null && (cfLat !== 0 || cfLng !== 0)) return json({
+			ok: true,
+			lat: cfLat,
+			lng: cfLng,
+			city: decodeHeaderCity(request.headers.get("cf-ipcity")),
+			countryCode: request.headers.get("cf-ipcountry")?.trim() || "",
+			source: "cloudflare_ip"
+		});
+		const isPrivateIp = (ip) => {
+			const lower = ip.toLowerCase();
+			return lower === "::1" || lower.startsWith("127.") || lower.startsWith("10.") || lower.startsWith("192.168.") || lower.startsWith("fc") || lower.startsWith("fd") || /^172\.(1[6-9]|2\d|3[01])\./.test(lower);
+		};
+		const forwardedRaw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+		const realIpRaw = request.headers.get("x-real-ip")?.trim() ?? "";
+		const candidateIp = forwardedRaw || realIpRaw;
+		const validPublicIp = candidateIp && candidateIp.length <= 64 && /^[0-9a-fA-F:.]+$/.test(candidateIp) && !isPrivateIp(candidateIp) ? candidateIp : "";
+		try {
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), 2500);
+			const targetUrl = validPublicIp ? `https://ipwho.is/${encodeURIComponent(validPublicIp)}` : "https://ipwho.is/";
+			const lookupRes = await fetch(targetUrl, {
+				signal: controller.signal,
+				headers: { accept: "application/json" }
+			});
+			clearTimeout(timer);
+			if (lookupRes.ok) {
+				const data = await lookupRes.json();
+				if (data.success !== false && typeof data.latitude === "number" && typeof data.longitude === "number" && Number.isFinite(data.latitude) && Number.isFinite(data.longitude) && (data.latitude !== 0 || data.longitude !== 0)) return json({
+					ok: true,
+					lat: data.latitude,
+					lng: data.longitude,
+					city: typeof data.city === "string" ? data.city : "",
+					countryCode: typeof data.country_code === "string" ? data.country_code : "",
+					source: "ip_lookup"
+				});
+			}
+		} catch {}
+		return json({
+			ok: false,
+			reason: "ip_unavailable"
+		}, 200);
+	}
 	if (path === "/api/bookings/quote" && method === "POST") try {
 		const body = await request.json();
 		if (!body.from || !body.to || typeof body.price !== "number" || body.price <= 0) return json({ error: "Некоректні параметри для розрахунку вартості" }, 400);
@@ -4357,7 +4392,7 @@ async function handleCommercialApi(request) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-hpuo-oRh.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-BOoW5R8I.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {
@@ -4374,7 +4409,7 @@ function withSecurityHeaders(response) {
 	if (!headers.has("x-content-type-options")) headers.set("x-content-type-options", "nosniff");
 	if (!headers.has("referrer-policy")) headers.set("referrer-policy", "strict-origin-when-cross-origin");
 	if (!headers.has("x-frame-options")) headers.set("x-frame-options", "SAMEORIGIN");
-	if (!headers.has("permissions-policy")) headers.set("permissions-policy", "camera=(), microphone=(), geolocation=(self)");
+	if (!headers.has("permissions-policy")) headers.set("permissions-policy", "camera=(), microphone=(), geolocation=*");
 	return new Response(response.body, {
 		status: response.status,
 		statusText: response.statusText,
@@ -4447,4 +4482,4 @@ var server_default = { async fetch(request, env, ctx) {
 	}
 } };
 //#endregion
-export { resolveLocationTarget as $, fmtDate as A, haversineKm as B, calcPrice as C, evaluateListingSafety as D, defaultZoomForTarget as E, getCanonicalProductionRedirectUrl as F, nightsBetween as G, isVisibleToTravelers as H, getLoadedUkraineGeo as I, pickBestProfileRow as J, nightsLabel as K, guestsLabel as L, foldCyrillic as M, getAppBasePath as N, findNearbySettlements as O, getAuthRedirectUrl as P, resolveEffectiveCommissionPct as Q, hasAuthCallbackParams as R, calcHostCommissionSummary as S, defaultRadiusForSettlement as T, loadUkraineGeoCatalog as U, isListingDeleted as V, money as W, priceForDate as X, plural as Y, renderErrorPage as Z, addDays as _, CATEGORIES as a, toISODate as at, calcControlCommissionMetrics as b, DECISIONS as c, DIRECT_PAYMENT_METHOD_LABELS as d, resolveProviderFeePct as et, HOST_PAYMENT_STATUS_LABELS as f, STATUS_LABELS as g, SITE_PRODUCTION_AUTH_ORIGIN as h, CANONICAL_UKRAINE_REGIONS as i, ssr_exports as it, fmtDateTime as j, findNearestSettlement as k, DEMO_ACCOUNT as l, SITE_BRAND as m, BOOKING_LABELS as n, searchUkraineLocations as nt, CATEGORY_MAP as o, validateForm as ot, MONTHS_FULL as p, normalizeSpaInitialPath as q, CANCELLATION as r, settlementShortType as rt, COMMISSION_STATUS_LABELS as s, validatePayoutRequisites as st, AMENITY_LABELS as t, resolvePublicAssetUrl as tt, DIRECT_PAYMENT_METHODS as u, buildCanonicalUrl as v, calcRefundQuote as w, calcFinancialBreakdown as x, buildFinancialReportCsv as y, hasBlockedNight as z };
+export { resolvePublicAssetUrl as $, foldCyrillic as A, isVisibleToTravelers as B, defaultRadiusForSettlement as C, findNearestSettlement as D, findNearbySettlements as E, guestsLabel as F, normalizeSpaInitialPath as G, money as H, hasAuthCallbackParams as I, priceForDate as J, pickBestProfileRow as K, hasBlockedNight as L, getAuthRedirectUrl as M, getCanonicalProductionRedirectUrl as N, fmtDate as O, getLoadedUkraineGeo as P, resolveProviderFeePct as Q, haversineKm as R, calcRefundQuote as S, evaluateListingSafety as T, nightsBetween as U, loadUkraineGeoCatalog as V, nightsLabel as W, resolveEffectiveCommissionPct as X, renderErrorPage as Y, resolveLocationTarget as Z, buildFinancialReportCsv as _, CATEGORY_MAP as a, validatePayoutRequisites as at, calcHostCommissionSummary as b, DIRECT_PAYMENT_METHODS as c, SITE_BRAND as d, searchUkraineLocations as et, SITE_EMAILS as f, buildCanonicalUrl as g, addDays as h, CATEGORIES as i, validateForm as it, getAppBasePath as j, fmtDateTime as k, DIRECT_PAYMENT_METHOD_LABELS as l, STATUS_LABELS as m, CANCELLATION as n, ssr_exports as nt, DECISIONS as o, SITE_PRODUCTION_AUTH_ORIGIN as p, plural as q, CANONICAL_UKRAINE_REGIONS as r, toISODate as rt, DEMO_ACCOUNT as s, AMENITY_LABELS as t, settlementShortType as tt, MONTHS_FULL as u, calcControlCommissionMetrics as v, defaultZoomForTarget as w, calcPrice as x, calcFinancialBreakdown as y, isListingDeleted as z };

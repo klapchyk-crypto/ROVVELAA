@@ -106,12 +106,26 @@ export const DIRECT_PAYMENT_METHOD_LABELS = {
   other_agreed: "За домовленістю з власником",
 } as const;
 
-export const HOST_PAYMENT_STATUS_LABELS = {
+export const HOST_PAYMENT_STATUS_LABELS: Record<
+  "awaiting_onsite" | "owner_confirmed" | "unconfirmed" | "disputed",
+  string
+> = {
   awaiting_onsite: "Очікується оплата на місці",
-  owner_confirmed: "Власник підтвердив отримання оплати",
-  unconfirmed: "Оплата не підтверджена",
-  disputed: "Спір по оплаті",
-} as const;
+  owner_confirmed: "Отримано (підтвердив власник)",
+  unconfirmed: "Не підтверджено власником",
+  disputed: "Оплата оскаржується (спір)",
+};
+
+export const STAY_CONFIRMATION_LABELS: Record<
+  "pending" | "confirmed" | "no_show" | "early_checkout" | "issue",
+  string
+> = {
+  pending: "очікує підтвердження",
+  confirmed: "підтверджено",
+  no_show: "незаїзд",
+  early_checkout: "ранній виїзд",
+  issue: "повідомлено про проблему",
+};
 
 export const COMMISSION_STATUS_LABELS: Record<CommissionEntryStatus, string> = {
   unpaid: "До сплати",

@@ -3466,6 +3466,29 @@ export const updateSettings = (patch: Partial<Settings>, reason = "") => {
     }
     patch = { ...patch, overdueRestrictionDays: over };
   }
+  if (patch.operatorBankCard !== undefined) {
+    const cleanDigits = patch.operatorBankCard.replace(/[\s-]+/g, "");
+    if (cleanDigits && !/^\d{16}$/.test(cleanDigits)) {
+      throw new Error("Номер картки отримувача повинен містити рівно 16 цифр.");
+    }
+    patch = {
+      ...patch,
+      operatorBankCard: cleanDigits ? cleanDigits.replace(/(\d{4})(?=\d)/g, "$1 ") : "",
+    };
+  }
+  if (patch.operatorCardHolder !== undefined) {
+    patch = { ...patch, operatorCardHolder: patch.operatorCardHolder.trim() };
+  }
+  if (patch.operatorPaymentChannels !== undefined) {
+    const validChannels = patch.operatorPaymentChannels.filter(
+      (ch): ch is CommissionPaymentMethod =>
+        ch === "bank_transfer" || ch === "card_transfer" || ch === "hosted_link",
+    );
+    patch = {
+      ...patch,
+      operatorPaymentChannels: validChannels.length > 0 ? validChannels : ["bank_transfer"],
+    };
+  }
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
   const rateChanges: CommissionRateChange[] = [];
@@ -5034,6 +5057,18 @@ export function updateHostPaymentStatus(
     if (!admin && (!me || !isHostOfRecord(b, me))) {
       throw new Error("Статус прямої оплати може оновлювати лише власник об'єкта або адміністратор.");
     }
+    if (b.status === "cancelled" || b.status === "rejected" || b.status === "no_show") {
+      throw new Error("Оплата не застосовується до скасованого або незаїзного бронювання.");
+    }
+    if (
+      b.status === "completed" &&
+      status !== "disputed" &&
+      status !== "owner_confirmed"
+    ) {
+      throw new Error(
+        "Оплата за завершеним бронюванням уже зафіксована; при розбіжності відкрийте спір.",
+      );
+    }
     listingTitle = s.listings.find((l) => l.id === b.listingId)?.title ?? "Об'єкт";
     const ts = now();
     updated = {
@@ -5114,8 +5149,16 @@ export function submitStayConfirmation(
     if (actorRole === "host" && !admin && (!me || !isHostOfRecord(b, me))) {
       throw new Error("Підтвердити проживання від імені власника може лише власник об'єкта.");
     }
-    if (b.status === "cancelled" || b.status === "rejected" || b.status === "completed") {
+    if (
+      b.status === "cancelled" ||
+      b.status === "rejected" ||
+      b.status === "completed" ||
+      b.status === "no_show"
+    ) {
       throw new Error("Це бронювання вже закрито.");
+    }
+    if (b.status === "pending" || b.status === "awaiting_payment") {
+      throw new Error("Підтвердити проживання можна лише після підтвердження бронювання.");
     }
     if (actorRole === "traveler" && outcome === "early_checkout") {
       throw new Error("Для мандрівника доступні статуси: підтвердити, незаїзд або проблема.");
@@ -5173,7 +5216,14 @@ export function submitStayConfirmation(
             hostPaymentStatus: "owner_confirmed" as const,
             hostPaymentConfirmedAt: b.hostPaymentConfirmedAt ?? ts,
           }
-        : {}),
+        : nextStatus === "no_show" &&
+            (!b.hostPaymentStatus ||
+              b.hostPaymentStatus === "awaiting_onsite" ||
+              b.hostPaymentStatus === "disputed")
+          ? {
+              hostPaymentStatus: "unconfirmed" as const,
+            }
+          : {}),
       hostStayConfirmation: nextHostConf,
       travelerStayConfirmation: nextTravelerConf,
       ...(actorRole === "host" ? { hostStayConfirmedAt: ts } : {}),
@@ -5419,6 +5469,15 @@ export function resolveBookingDispute(
     updated = {
       ...b,
       status: finalStatus,
+      ...(finalStatus === "completed"
+        ? {
+            paymentStatus: "paid" as const,
+            hostPaymentStatus: "owner_confirmed" as const,
+            hostPaymentConfirmedAt: b.hostPaymentConfirmedAt ?? ts,
+          }
+        : b.hostPaymentStatus === "awaiting_onsite" || b.hostPaymentStatus === "disputed"
+          ? { hostPaymentStatus: "unconfirmed" as const }
+          : {}),
       disputeResolution: cleanResolution,
       disputeResolvedBy: actor,
       disputeResolvedAt: ts,
@@ -5703,7 +5762,11 @@ export function parseSettlementClaim(
       (u) => u.id === ticket.userId || (ticket.userUid && u.uid === ticket.userUid),
     );
     const method: CommissionPaymentMethod =
-      raw["method"] === "hosted_link" ? "hosted_link" : "bank_transfer";
+      raw["method"] === "hosted_link"
+        ? "hosted_link"
+        : raw["method"] === "card_transfer"
+          ? "card_transfer"
+          : "bank_transfer";
     const currency =
       raw["currency"] === "EUR" || raw["currency"] === "USD" ? raw["currency"] : "UAH";
 
@@ -5974,7 +6037,13 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
     amount: claim.amount,
     paymentDate: claim.paymentDate,
     reference: claim.reference,
-    note: combinedNote || (claim.method === "hosted_link" ? "Онлайн-оплата комісії" : "Банківський переказ IBAN"),
+    note:
+      combinedNote ||
+      (claim.method === "hosted_link"
+        ? "Онлайн-оплата комісії"
+        : claim.method === "card_transfer"
+          ? "Переказ на банківську картку"
+          : "Банківський переказ IBAN"),
   });
 
   const hasLegacyTicket = snap.tickets.some((t) => t.id === claimId);
