@@ -4392,7 +4392,7 @@ async function handleCommercialApi(request) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-BzATdfsf.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-rIVwuiQ8.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {

@@ -407,6 +407,15 @@ export function getAuthSession(): AuthSession {
 export function setAuthSessionForTests(patch: Partial<AuthSession>): void {
   if (!isTestEnvironment()) return;
   authSession = { ...authSession, ...patch };
+  activeAuthUser = authSession.uid
+    ? {
+        uid: authSession.uid,
+        email: authSession.email,
+        emailVerified: authSession.emailVerified,
+        displayName: authSession.displayName,
+        photoURL: authSession.photoURL,
+      }
+    : null;
   emitAuth();
 }
 
@@ -452,6 +461,11 @@ export function registerTestFixtureFactory(factory: () => AppState) {
 }
 
 export function resetDemo(initialState?: AppState) {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
+  draftSubmittingInFlight = false;
   seed = initialState
     ? { ...initialState, version: STATE_VERSION }
     : isTestEnvironment() && testFixtureFactory
@@ -629,8 +643,9 @@ export async function refreshFromSupabase() {
           notices: loadedData.state.notices ?? [],
           audit: loadedData.state.audit ?? [],
           favorites: cleanFavorites,
-          draft:
-            loadedData.draft && loadedData.draft.form
+          draft: shouldPreserveLocalDraft(prev.draft, loadedData.draft)
+            ? prev.draft
+            : loadedData.draft && loadedData.draft.form
               ? {
                   ...loadedData.draft,
                   form: normalizeListingForm(loadedData.draft.form),
@@ -2017,6 +2032,21 @@ export function normalizeListingForm(raw?: Partial<ListingForm> | null): Listing
 }
 
 let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let draftSubmittingInFlight = false;
+
+function shouldPreserveLocalDraft(localDraft: Draft | null, remoteDraft: Draft | null): boolean {
+  if (draftSubmittingInFlight || draftSaveTimer !== null) return true;
+  if (!localDraft) return false;
+  if (!remoteDraft?.form) return false;
+  if (localDraft.listingId !== remoteDraft.listingId) {
+    if (!remoteDraft.savedAt || !localDraft.savedAt) return true;
+    return localDraft.savedAt >= remoteDraft.savedAt;
+  }
+  if (localDraft.savedAt && (!remoteDraft.savedAt || localDraft.savedAt > remoteDraft.savedAt)) {
+    return true;
+  }
+  return false;
+}
 
 export const saveDraft = (draft: Draft) => {
   const stamped = { ...draft, savedAt: now() };
@@ -2064,6 +2094,10 @@ export function startNewDraft() {
 }
 
 export function editListingAsDraft(id: string, initialStep = 1) {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
   let nextDraft: Draft | null = null;
   setState((s) => {
     const l = s.listings.find((x) => x.id === id);
@@ -2126,7 +2160,10 @@ export function hasAcceptedCurrentHostAgreement(
   return Boolean(user.hostTermsVersion && user.hostTermsVersion === activeVersion);
 }
 
-function executeSubmitDraft(): {
+function executeSubmitDraft(options?: {
+  deferClearDraft?: boolean;
+  draftOverride?: Draft;
+}): {
   listingId: string;
   savedListing: Listing | null;
   isNew: boolean;
@@ -2145,7 +2182,7 @@ function executeSubmitDraft(): {
   let previousState: { listing?: Listing; draft: Draft | null } | null = null;
 
   setState((s) => {
-    const d = s.draft;
+    const d = options?.draftOverride ?? s.draft;
     if (!d) {
       throw new Error("Заповніть обов’язкові поля та погодьтеся з правилами");
     }
@@ -2264,7 +2301,12 @@ function executeSubmitDraft(): {
         ? `«${form.title}» автоматично опубліковано та доступне в каталозі`
         : `«${form.title}» направлено на перевірку безпеки${safety.reasons[0] ? `: ${safety.reasons[0]}` : ""}`;
     createdNotice = createNoticeRecord(hostId, hostUid, noticeText);
-    return notify({ ...s, listings, draft: null }, hostId, createdNotice.text, createdNotice);
+    return notify(
+      { ...s, listings, ...(options?.deferClearDraft ? {} : { draft: null }) },
+      hostId,
+      createdNotice.text,
+      createdNotice,
+    );
   });
 
   return { listingId, savedListing, isNew, createdNotice, previousState };
@@ -2288,35 +2330,53 @@ export function submitDraft(): string {
  * Validates, applies, and awaits Supabase persistence when active so the wizard
  * confirms changes only after PostgreSQL commit (preserving edits if save fails).
  */
-export async function submitDraftAsync(): Promise<string> {
-  const { listingId, savedListing, isNew, createdNotice, previousState } = executeSubmitDraft();
-  if (canWriteSupabase() && savedListing && createdNotice) {
-    try {
-      await persistListing(savedListing, isNew, createdNotice);
-      if (authSession.uid) {
-        await persistDraft(authSession.uid, null).catch(() => {});
+export async function submitDraftAsync(
+  draftOverride?: Draft,
+  options?: { onBeforeClearDraft?: () => void },
+): Promise<string> {
+  draftSubmittingInFlight = true;
+  try {
+    const { listingId, savedListing, isNew, createdNotice, previousState } =
+      executeSubmitDraft({
+        deferClearDraft: true,
+        ...(draftOverride ? { draftOverride } : {}),
+      });
+    if (canWriteSupabase() && savedListing && createdNotice) {
+      try {
+        await persistListing(savedListing, isNew, createdNotice);
+        if (authSession.uid) {
+          await persistDraft(authSession.uid, null).catch(() => {});
+        }
+      } catch (err) {
+        // Restore draft so the host does not lose unsaved edits on persistence failure
+        if (previousState) {
+          setState((s) => ({
+            ...s,
+            draft: previousState.draft,
+            listings: isNew
+              ? s.listings.filter((l) => l.id !== listingId)
+              : previousState.listing
+                ? s.listings.map((l) => (l.id === listingId ? previousState.listing! : l))
+                : s.listings,
+          }));
+        }
+        const message =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Не вдалося зберегти об'єкт у Supabase";
+        throw new Error(message);
       }
-    } catch (err) {
-      // Restore draft so the host does not lose unsaved edits on persistence failure
-      if (previousState) {
-        setState((s) => ({
-          ...s,
-          draft: previousState.draft,
-          listings: isNew
-            ? s.listings.filter((l) => l.id !== listingId)
-            : previousState.listing
-              ? s.listings.map((l) => (l.id === listingId ? previousState.listing! : l))
-              : s.listings,
-        }));
-      }
-      const message =
-        err instanceof Error && err.message.trim()
-          ? err.message
-          : "Не вдалося зберегти об'єкт у Supabase";
-      throw new Error(message);
     }
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    options?.onBeforeClearDraft?.();
+    setState((s) => ({ ...s, draft: null }));
+    return listingId;
+  } finally {
+    draftSubmittingInFlight = false;
   }
-  return listingId;
 }
 
 export function reportListing(listingId: string, reason: string): string {

@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fmtRange, ListingStatusLabel } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
@@ -719,6 +719,8 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
   const catalogSync = useCatalogSync();
   const me = currentUser(app);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const savedListingIdRef = useRef<string | null>(null);
+  const isLeavingAfterSave = savedListingIdRef.current === listingId;
 
   const listing = useMemo(
     () => app.listings.find((l) => l.id === listingId && !isListingDeleted(l)),
@@ -739,6 +741,7 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
   }, [listingId]);
 
   useEffect(() => {
+    if (savedListingIdRef.current === listingId) return;
     if (!listing || !canManage || isBlockedForHost) return;
     if (app.draft?.listingId === listingId) return;
     try {
@@ -824,6 +827,7 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
             type="button"
             className="h-10 rounded-xl bg-[#0F4C45] text-white"
             onClick={() => {
+              savedListingIdRef.current = null;
               setLoadError(null);
               try {
                 editListingAsDraft(listingId);
@@ -842,7 +846,7 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
     );
   }
 
-  if (app.draft?.listingId !== listingId) {
+  if (!isLeavingAfterSave && app.draft?.listingId !== listingId) {
     return (
       <div
         className="flex min-h-[40vh] w-full flex-col items-center justify-center gap-3 p-6"
@@ -855,5 +859,16 @@ export function HostEditListingPage({ listingId }: { listingId: string }) {
     );
   }
 
-  return <ListingWizard key={`edit-${listingId}`} />;
+  return (
+    <ListingWizard
+      key={`edit-${listingId}`}
+      expectedListingId={listingId}
+      onSaved={() => {
+        savedListingIdRef.current = listingId;
+      }}
+      onExit={() => {
+        savedListingIdRef.current = listingId;
+      }}
+    />
+  );
 }

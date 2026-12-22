@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { LazyRouteErrorBoundary } from "@/modules/shared/ui/lazy-route";
 
 const CHUNK_RELOAD_KEY = "rovvela:chunk-reload-attempted";
 
@@ -45,20 +46,22 @@ const LazyHostEditListingPage = lazy(async () => {
 function HostEditListingRoute() {
   const { id } = Route.useParams();
   return (
-    <Suspense
-      fallback={
-        <div
-          className="flex min-h-[40vh] w-full items-center justify-center p-6"
-          role="status"
-          aria-live="polite"
-          aria-label="Завантаження редактора об'єкта"
-        >
-          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#085C5E]/20 border-t-[#085C5E]" />
-        </div>
-      }
-    >
-      <LazyHostEditListingPage listingId={id} />
-    </Suspense>
+    <LazyRouteErrorBoundary routeLabel="HostEditListingPage">
+      <Suspense
+        fallback={
+          <div
+            className="flex min-h-[40vh] w-full items-center justify-center p-6"
+            role="status"
+            aria-live="polite"
+            aria-label="Завантаження редактора об'єкта"
+          >
+            <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#085C5E]/20 border-t-[#085C5E]" />
+          </div>
+        }
+      >
+        <LazyHostEditListingPage listingId={id} />
+      </Suspense>
+    </LazyRouteErrorBoundary>
   );
 }
 

@@ -1444,9 +1444,16 @@ export async function persistDraft(userId: string, draft: Draft | null): Promise
   const { error } = await client
     .from("profiles")
     .update({ draft })
-    .eq("id", userId);
+    .or(`id.eq.${userId},auth_user_id.eq.${userId}`);
   if (error) throw new Error(error.message);
 }
+
+const LEGACY_LISTING_OPTIONAL_COLUMNS = [
+  "accepted_payment_methods",
+  "payment_instructions",
+  "is_test",
+  "commission_override_pct",
+] as const;
 
 export async function persistListing(
   listing: Listing,
@@ -1505,13 +1512,23 @@ export async function persistListing(
     ...mutableFields,
   };
 
+  const stripLegacyListingColumns = (payload: Record<string, unknown>) => {
+    const copy = { ...payload };
+    for (const col of LEGACY_LISTING_OPTIONAL_COLUMNS) {
+      delete copy[col];
+    }
+    return copy;
+  };
+
+  const isLegacyColumnCacheError = (message: string) =>
+    /accepted_payment_methods|payment_instructions|is_test|commission_override_pct|schema cache|column/i.test(
+      message,
+    );
+
   if (isNew) {
     let { error } = await client.from("listings").insert(insertRow);
-    if (error && /accepted_payment_methods|payment_instructions|schema cache|column/i.test(error.message)) {
-      const legacyInsert = { ...insertRow } as Record<string, unknown>;
-      delete legacyInsert["accepted_payment_methods"];
-      delete legacyInsert["payment_instructions"];
-      const retry = await client.from("listings").insert(legacyInsert);
+    if (error && isLegacyColumnCacheError(error.message)) {
+      const retry = await client.from("listings").insert(stripLegacyListingColumns(insertRow));
       error = retry.error;
     }
     if (error) throw new Error(error.message);
@@ -1521,16 +1538,10 @@ export async function persistListing(
       .update(mutableFields)
       .eq("id", listing.id)
       .select("id");
-    if (
-      res.error &&
-      /accepted_payment_methods|payment_instructions|schema cache|column/i.test(res.error.message)
-    ) {
-      const legacyUpdate = { ...mutableFields } as Record<string, unknown>;
-      delete legacyUpdate["accepted_payment_methods"];
-      delete legacyUpdate["payment_instructions"];
+    if (res.error && isLegacyColumnCacheError(res.error.message)) {
       res = await client
         .from("listings")
-        .update(legacyUpdate)
+        .update(stripLegacyListingColumns(mutableFields))
         .eq("id", listing.id)
         .select("id");
     }
@@ -1542,15 +1553,18 @@ export async function persistListing(
     }
   }
 
-  // Sync listing_photos
+  // Sync listing_photos (sanitize & deduplicate URLs before replacing child rows)
+  const cleanPhotos = Array.from(
+    new Set(listing.photos.map((url) => url.trim()).filter(Boolean)),
+  );
   const { error: delPhotosErr } = await client
     .from("listing_photos")
     .delete()
     .eq("listing_id", listing.id);
   if (delPhotosErr) throw new Error(`Не вдалося оновити фото об'єкта: ${delPhotosErr.message}`);
-  if (listing.photos.length > 0) {
+  if (cleanPhotos.length > 0) {
     const { error: insPhotosErr } = await client.from("listing_photos").insert(
-      listing.photos.map((url, idx) => ({
+      cleanPhotos.map((url, idx) => ({
         listing_id: listing.id,
         storage_bucket: "listing-photos",
         url,
@@ -1561,48 +1575,61 @@ export async function persistListing(
     if (insPhotosErr) throw new Error(`Не вдалося зберегти фото об'єкта: ${insPhotosErr.message}`);
   }
 
-  // Sync listing_amenities
+  // Sync listing_amenities (deduplicate to satisfy unique (listing_id, amenity_code))
+  const uniqueAmenities = Array.from(
+    new Set(listing.amenities.map((code) => code.trim()).filter(Boolean)),
+  );
   const { error: delAmenErr } = await client
     .from("listing_amenities")
     .delete()
     .eq("listing_id", listing.id);
   if (delAmenErr) throw new Error(`Не вдалося оновити зручності: ${delAmenErr.message}`);
-  if (listing.amenities.length > 0) {
+  if (uniqueAmenities.length > 0) {
     const { error: insAmenErr } = await client
       .from("listing_amenities")
-      .insert(listing.amenities.map((code) => ({ listing_id: listing.id, amenity_code: code })));
+      .insert(uniqueAmenities.map((code) => ({ listing_id: listing.id, amenity_code: code })));
     if (insAmenErr) throw new Error(`Не вдалося зберегти зручності: ${insAmenErr.message}`);
   }
 
-  // Sync seasonal_prices
+  // Sync seasonal_prices (guarantee unique non-empty primary keys)
   const { error: delSeasonErr } = await client
     .from("seasonal_prices")
     .delete()
     .eq("listing_id", listing.id);
   if (delSeasonErr) throw new Error(`Не вдалося оновити сезонні ціни: ${delSeasonErr.message}`);
   if (listing.seasonal.length > 0) {
-    const { error: insSeasonErr } = await client.from("seasonal_prices").insert(
-      listing.seasonal.map((sp) => ({
-        id: sp.id,
+    const seenSeasonIds = new Set<string>();
+    const seasonalRows = listing.seasonal.map((sp, idx) => {
+      let rowId = sp.id?.trim() || `sp-${listing.id}-${idx + 1}`;
+      while (seenSeasonIds.has(rowId)) {
+        rowId = `${rowId}-${idx + 1}`;
+      }
+      seenSeasonIds.add(rowId);
+      return {
+        id: rowId,
         listing_id: listing.id,
         label: sp.label?.trim() || (sp.from === sp.to ? "Ціна на дату" : "Сезонна ціна"),
         start_date: sp.from,
         end_date: sp.to,
         nightly_price: sp.price,
-      })),
-    );
+      };
+    });
+    const { error: insSeasonErr } = await client.from("seasonal_prices").insert(seasonalRows);
     if (insSeasonErr) throw new Error(`Не вдалося зберегти сезонні ціни: ${insSeasonErr.message}`);
   }
 
   // Sync host-blocked calendar dates in availability (never touch booked locks!)
+  const uniqueBlockedDates = Array.from(
+    new Set(listing.blockedDates.map((day) => day.trim().slice(0, 10)).filter(Boolean)),
+  );
   const { error: delAvailErr } = await client
     .from("availability")
     .delete()
     .eq("listing_id", listing.id)
     .eq("status", "blocked");
   if (delAvailErr) throw new Error(`Не вдалося оновити календар: ${delAvailErr.message}`);
-  if (listing.blockedDates.length > 0) {
-    const withReasonRows = listing.blockedDates.map((day) => ({
+  if (uniqueBlockedDates.length > 0) {
+    const withReasonRows = uniqueBlockedDates.map((day) => ({
       listing_id: listing.id,
       day,
       status: "blocked",
@@ -1615,7 +1642,7 @@ export async function persistListing(
     // Graceful fallback if migration 0011 (`availability.reason`) has not been applied yet
     if (avErr && /reason|schema cache|column/i.test(avErr.message)) {
       const { error: fallbackAvErr } = await client.from("availability").upsert(
-        listing.blockedDates.map((day) => ({
+        uniqueBlockedDates.map((day) => ({
           listing_id: listing.id,
           day,
           status: "blocked",

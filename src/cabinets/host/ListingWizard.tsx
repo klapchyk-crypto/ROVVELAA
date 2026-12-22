@@ -82,10 +82,19 @@ function makeInitialDraft(existing: Draft | null): Draft {
   };
 }
 
-export function ListingWizard() {
+export interface ListingWizardProps {
+  expectedListingId?: string;
+  onSaved?: () => void;
+  onExit?: () => void;
+}
+
+export function ListingWizard({ expectedListingId, onSaved, onExit }: ListingWizardProps = {}) {
   const app = useApp();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<Draft>(() => makeInitialDraft(app.draft));
+  const [draft, setDraft] = useState<Draft>(() => {
+    const initial = makeInitialDraft(app.draft);
+    return expectedListingId ? { ...initial, listingId: expectedListingId } : initial;
+  });
   const draftRef = useRef<Draft>(draft);
   draftRef.current = draft;
   const [saving, setSaving] = useState(false);
@@ -95,12 +104,17 @@ export function ListingWizard() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (app.draft && app.draft.listingId !== draft.listingId) {
-      const next = makeInitialDraft(app.draft);
-      draftRef.current = next;
-      setDraft(next);
+    if (!app.draft) return;
+    if (expectedListingId && app.draft.listingId !== expectedListingId) {
+      return;
     }
-  }, [app.draft, draft.listingId]);
+    if (app.draft.listingId !== draftRef.current.listingId) {
+      const next = makeInitialDraft(app.draft);
+      const enforced = expectedListingId ? { ...next, listingId: expectedListingId } : next;
+      draftRef.current = enforced;
+      setDraft(enforced);
+    }
+  }, [app.draft, expectedListingId]);
 
   const step = Math.min(WIZARD_STEPS.length, Math.max(1, draft.step));
   const form = draft.form;
@@ -132,7 +146,8 @@ export function ListingWizard() {
   }, [issues]);
 
   const patchDraft = (updater: (prev: Draft) => Draft) => {
-    const next = updater(draftRef.current);
+    const computed = updater(draftRef.current);
+    const next = expectedListingId ? { ...computed, listingId: expectedListingId } : computed;
     draftRef.current = next;
     setDraft(next);
     saveDraft(next);
@@ -153,9 +168,16 @@ export function ListingWizard() {
   const handleSaveNow = async () => {
     setSaving(true);
     try {
-      const res = await saveDraftNow(draft);
+      const currentDraft = expectedListingId
+        ? { ...draftRef.current, listingId: expectedListingId }
+        : draftRef.current;
+      const res = await saveDraftNow(currentDraft);
       setDraft((prev) => {
-        const next = { ...prev, savedAt: res.savedAt };
+        const next = {
+          ...prev,
+          ...(expectedListingId ? { listingId: expectedListingId } : {}),
+          savedAt: res.savedAt,
+        };
         draftRef.current = next;
         return next;
       });
@@ -173,10 +195,12 @@ export function ListingWizard() {
     try {
       const uploadedUrls: string[] = [];
       for (const file of Array.from(files)) {
-        const res = await uploadListingPhoto(file, draft.listingId || "draft");
+        const res = await uploadListingPhoto(file, draftRef.current.listingId || "draft");
         uploadedUrls.push(res.url);
       }
-      patchForm({ photos: [...form.photos, ...uploadedUrls].slice(0, app.settings.maxPhotos) });
+      patchForm({
+        photos: [...draftRef.current.form.photos, ...uploadedUrls].slice(0, app.settings.maxPhotos),
+      });
       toast.success(`Завантажено фото: ${uploadedUrls.length}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося завантажити фото");
@@ -187,30 +211,38 @@ export function ListingWizard() {
   };
 
   const handleRemovePhoto = (url: string) => {
-    patchForm({ photos: form.photos.filter((p) => p !== url) });
+    patchForm({ photos: draftRef.current.form.photos.filter((p) => p !== url) });
     void deleteListingPhoto(url);
   };
 
   const handlePublish = async () => {
     if (submitting) return;
-    const firstIssue = issues[0];
+    const currentDraft = expectedListingId
+      ? { ...draftRef.current, listingId: expectedListingId }
+      : draftRef.current;
+    const activeIssues = validateForm(currentDraft.form, app.settings);
+    const firstIssue = activeIssues[0];
     if (firstIssue) {
       setStep(firstIssue.step);
       toast.error(firstIssue.text);
       return;
     }
-    if (!draft.agreed) {
+    if (!currentDraft.agreed) {
       toast.error("Підтвердьте актуальність даних та умови ROVVELA");
       return;
     }
     setSubmitting(true);
     try {
-      saveDraft(draft);
-      await submitDraftAsync();
+      saveDraft(currentDraft);
+      await submitDraftAsync(currentDraft, {
+        onBeforeClearDraft: () => {
+          onSaved?.();
+        },
+      });
       toast.success(
-        draft.listingId ? "Зміни об'єкта збережено" : "Об'єкт успішно створено",
+        currentDraft.listingId ? "Зміни об'єкта збережено" : "Об'єкт успішно створено",
       );
-      void navigate({ to: "/host/listings" });
+      await navigate({ to: "/host/listings" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося зберегти об'єкт");
     } finally {
@@ -237,6 +269,7 @@ export function ListingWizard() {
               variant="ghost"
               size="sm"
               onClick={() => {
+                onExit?.();
                 clearDraft();
                 void navigate({ to: "/host/listings" });
               }}

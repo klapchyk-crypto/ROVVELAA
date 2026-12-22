@@ -132,4 +132,38 @@ describe("persistListing Supabase mutation safety", () => {
     expect(payload["host_id"]).toBe("u-host-1");
     expect(payload["host_auth_uid"]).toBe("auth-uid-1");
   });
+
+  it("deduplicates amenities, trims empty/duplicate photos, and assigns unique seasonal IDs on update", async () => {
+    const listing = makeListing({
+      photos: [
+        " https://storage.example.com/1.jpg ",
+        "",
+        "https://storage.example.com/1.jpg",
+        "https://storage.example.com/2.jpg",
+      ],
+      amenities: ["wifi", "wifi", "parking", " "],
+      seasonal: [
+        { id: "", from: "2027-07-01", to: "2027-07-05", price: 4500, label: "Липень" },
+        { id: "", from: "2027-08-01", to: "2027-08-05", price: 4800, label: "Серпень" },
+      ],
+    });
+
+    await persistListing(listing, false);
+
+    const photoInsert = calls.find((c) => c.table === "listing_photos" && c.op === "insert");
+    expect(photoInsert?.payload).toHaveLength(2);
+
+    const amenityInsert = calls.find((c) => c.table === "listing_amenities" && c.op === "insert");
+    expect(amenityInsert?.payload).toEqual([
+      { listing_id: "l-edit-1", amenity_code: "wifi" },
+      { listing_id: "l-edit-1", amenity_code: "parking" },
+    ]);
+
+    const seasonalInsert = calls.find((c) => c.table === "seasonal_prices" && c.op === "insert");
+    const seasonalRows = seasonalInsert?.payload as Array<{ id: string }>;
+    expect(seasonalRows).toHaveLength(2);
+    expect(seasonalRows[0]?.id).toBeTruthy();
+    expect(seasonalRows[1]?.id).toBeTruthy();
+    expect(seasonalRows[0]?.id).not.toBe(seasonalRows[1]?.id);
+  });
 });

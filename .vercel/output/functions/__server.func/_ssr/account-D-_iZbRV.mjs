@@ -1,5 +1,0 @@
-import { t as lazyRoute } from "./lazy-route--UX2h_4e.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/account-D-_iZbRV.js
-var TravelerLayout = lazyRoute(() => import("./TravelerLayout-C48iYMCS.mjs"), "TravelerLayout");
-//#endregion
-export { TravelerLayout as component };

@@ -1,0 +1,5 @@
+import { n as lazyRoute } from "./lazy-route-D3f_qVF7.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/control.notifications-Bl2qot59.js
+var AdminNotificationsPage = lazyRoute(() => import("./AdminFinanceDisputesAndSystem-VFkwp-dW.mjs"), "AdminNotificationsPage");
+//#endregion
+export { AdminNotificationsPage as component };

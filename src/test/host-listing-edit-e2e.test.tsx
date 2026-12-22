@@ -323,4 +323,183 @@ describe("Host Listing Edit Route & Full Edit-Save-Reopen Cycle", () => {
     expect(await screen.findByText("Редагування об'єкта")).toBeTruthy();
     expect(await screen.findByDisplayValue("Будинок після синхронізації")).toBeTruthy();
   });
+
+  it("walks through all 9 steps via 'Далі' on multiple listings/statuses without creating duplicates, losing photos, or showing 404", async () => {
+    const { uid, applySession } = setupSignedInHost();
+    const house = makeHouseListing(uid, {
+      id: "l-multi-house",
+      category: "house",
+      status: "published",
+      title: "Перший будинок у Карпатах",
+    });
+    const glamping = makeHouseListing(uid, {
+      id: "l-multi-glamping",
+      category: "glamping",
+      status: "paused",
+      pausedBy: "host",
+      title: "Сфера глемпінгу біля озера",
+      bedrooms: 1,
+      guests: 2,
+      sleeps: 2,
+      includedGuests: 2,
+      price: 2800,
+    });
+
+    storeLib.setState((prev) => ({
+      ...prev,
+      listings: [house, glamping, ...prev.listings],
+    }));
+
+    const initialCount = storeLib.getState().listings.length;
+    const { router } = await renderAt("/host/listings", applySession);
+
+    // Edit second listing (glamping, paused) from /host/listings
+    const editButtons = await screen.findAllByRole("button", { name: /Редагувати/i });
+    await act(async () => {
+      fireEvent.click(editButtons[1]!);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/host/listings/${glamping.id}/edit`);
+    });
+
+    // Modify Step 1 title
+    const glampingTitleInput = (await screen.findByDisplayValue(glamping.title)) as HTMLInputElement;
+    const updatedGlampingTitle = "Оновлений глемпінг з чаном";
+    fireEvent.change(glampingTitleInput, { target: { value: updatedGlampingTitle } });
+
+    // Step through all 8 "Далі" buttons to reach Step 9
+    for (let stepNum = 1; stepNum <= 8; stepNum += 1) {
+      expect(await screen.findByText(new RegExp(`^Крок ${stepNum} із 9:`))).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /Далі/i }));
+    }
+
+    expect(await screen.findByText(/^Крок 9 із 9:/)).toBeTruthy();
+    expect(screen.getByText(updatedGlampingTitle)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Зберегти зміни/i }));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/host/listings");
+    });
+    expect(screen.queryByText(/Сторінку не знайдено|Страница не найдена/i)).toBeNull();
+    expect(screen.queryByText(/Об'єкт не знайдено/i)).toBeNull();
+    expect(screen.queryByText(/Не вдалося завантажити/i)).toBeNull();
+
+    // Verify existing listing updated in place without creating duplicate and photos kept
+    const allListings = storeLib.getState().listings;
+    expect(allListings.length).toBe(initialCount);
+    const savedGlamping = allListings.find((l) => l.id === glamping.id);
+    expect(savedGlamping?.title).toBe(updatedGlampingTitle);
+    expect(savedGlamping?.photos).toEqual(glamping.photos);
+
+    // Edit first listing (house) next -> ensures no stale leaving ref blocks editing another object
+    const nextEditButtons = await screen.findAllByRole("button", { name: /Редагувати/i });
+    const houseEditBtn = nextEditButtons[0]!;
+    await act(async () => {
+      fireEvent.click(houseEditBtn);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/host/listings/${house.id}/edit`);
+    });
+    expect(await screen.findByDisplayValue(house.title)).toBeTruthy();
+  }, 15_000);
+
+  it("keeps wizard mounted on Step 9 during async save, protects against stale remote draft overwrite, restores edits on error, and succeeds on retry", async () => {
+    const { uid, applySession } = setupSignedInHost();
+    const house = makeHouseListing(uid, { id: "l-async-edit", title: "Котедж для тесту збереження" });
+    storeLib.setState((prev) => ({
+      ...prev,
+      listings: [house, ...prev.listings],
+    }));
+
+    const { router } = await renderAt(`/host/listings/${house.id}/edit`, applySession);
+    const titleInput = (await screen.findByDisplayValue(house.title)) as HTMLInputElement;
+    const editedTitle = "Котедж після повторної спроби збереження";
+    fireEvent.change(titleInput, { target: { value: editedTitle } });
+
+    for (let s = 1; s <= 8; s += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Далі/i }));
+    }
+    expect(await screen.findByText(/^Крок 9 із 9:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    const supabaseService = await import("@/modules/shared/supabase-service");
+    const supabaseLib = await import("@/lib/supabase");
+    vi.spyOn(supabaseLib, "isSupabaseConfigured").mockReturnValue(true);
+
+    // Simulate background Realtime refresh delivering a stale blank draft from Supabase while on Step 9
+    const currentUserRec = storeLib.currentUser(storeLib.getState())!;
+    vi.spyOn(supabaseService, "loadAuthenticatedUserData").mockResolvedValue({
+      dbSeeded: true,
+      isAdmin: false,
+      currentUserRecord: currentUserRec,
+      favorites: [],
+      bookingLocks: [],
+      draft: {
+        listingId: "",
+        step: 1,
+        agreed: false,
+        savedAt: "2020-01-01T00:00:00",
+        form: storeLib.emptyForm(),
+      },
+      state: {
+        listings: [house],
+        users: [currentUserRec],
+      },
+    });
+    vi.spyOn(supabaseService, "subscribeLiveUpdates").mockReturnValue(() => {});
+
+    await act(async () => {
+      await storeLib.refreshFromSupabase();
+    });
+
+    // Wizard must still be at Step 9 with edited listingId & title intact
+    expect(storeLib.getState().draft?.listingId).toBe(house.id);
+    expect(screen.getByText(/^Крок 9 із 9:/)).toBeTruthy();
+    expect(screen.getByText(editedTitle)).toBeTruthy();
+
+    let shouldFailSave = true;
+    const persistSpy = vi
+      .spyOn(supabaseService, "persistListing")
+      .mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        if (shouldFailSave) {
+          throw new Error("Тимчасова помилка мережі");
+        }
+      });
+    vi.spyOn(supabaseService, "persistDraft").mockResolvedValue(undefined);
+
+    // First save fails -> wizard must remain on Step 9 with edits intact (never unmount to loading or reset to Step 1)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Зберегти зміни/i }));
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe(`/host/listings/${house.id}/edit`);
+    expect(screen.getByText(/^Крок 9 із 9:/)).toBeTruthy();
+    expect(screen.getByText(editedTitle)).toBeTruthy();
+    expect(screen.queryByText(/Підготовка форми редагування/i)).toBeNull();
+
+    // Retry save -> succeeds and navigates cleanly to /host/listings
+    shouldFailSave = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Зберегти зміни/i }));
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    expect(persistSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/host/listings");
+    });
+    expect(storeLib.getState().listings.find((l) => l.id === house.id)?.title).toBe(editedTitle);
+  }, 15_000);
 });

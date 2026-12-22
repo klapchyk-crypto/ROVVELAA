@@ -34,7 +34,7 @@ interface LazyBoundaryState {
   hasError: boolean;
 }
 
-class LazyRouteErrorBoundary extends Component<
+export class LazyRouteErrorBoundary extends Component<
   { children: ReactNode; routeLabel: string },
   LazyBoundaryState
 > {

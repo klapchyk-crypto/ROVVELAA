@@ -1,7 +1,7 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "./react.mjs";
 import { t as require_react_dom } from "./react-dom.mjs";
-import { a as hide$1, c as shift$1, i as flip$1, l as size$1, o as limitShift$1, r as computePosition, s as offset$1, t as arrow$2 } from "./@floating-ui/dom~AboutPage-DRrgG5qj~AdminLayout-CXyr_eA2~HostLayout-CITMh8V1~LegalPag~evp7xzmu+[...].mjs";
+import { a as hide$1, c as shift$1, i as flip$1, l as size$1, o as limitShift$1, r as computePosition, s as offset$1, t as arrow$2 } from "./@floating-ui/dom~AboutPage-Dy9K5gS4~AdminLayout-DeerbmE9~HostLayout-CmKcdJ3r~LegalPag~cje7evib+[...].mjs";
 //#region node_modules/@floating-ui/react-dom/dist/floating-ui.react-dom.mjs
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 var import_react_dom = /* @__PURE__ */ __toESM(require_react_dom(), 1);
