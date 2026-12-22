@@ -69,11 +69,16 @@ describe('Stage 1 demo integration',()=>{
   setRole('traveler');const b1=createBooking(l.id,'2027-04-01','2027-04-04',1);
   expect(getState().bookings.find(b=>b.id===b1)?.status).toBe('confirmed');
   expect((getState().commissionEntries ?? []).some(c=>c.bookingId===b1)).toBe(false);
-  setRole('host');submitStayConfirmation(b1,'host','confirmed');
+  // Future stay cannot be completed before checkout date
+  setRole('host');expect(()=>submitStayConfirmation(b1,'host','confirmed',{referenceDate:'2027-04-03'})).toThrow();
   expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===b1)).toHaveLength(0);
-  setRole('traveler');submitStayConfirmation(b1,'traveler','confirmed');
+  // On/after checkout date, owner confirms stay -> completed & single commission accrued
+  submitStayConfirmation(b1,'host','confirmed',{referenceDate:'2027-04-04'});
   expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===b1)).toHaveLength(1);
   expect((getState().commissionEntries ?? []).find(c=>c.bookingId===b1)?.status).toBe('unpaid');
+  // Repeat owner confirmation is idempotent (no duplicate commission)
+  submitStayConfirmation(b1,'host','confirmed',{referenceDate:'2027-04-05'});
+  expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===b1)).toHaveLength(1);
 
   setRole('traveler');const b2=createBooking(l.id,'2027-04-10','2027-04-13',1);
   setBookingStatus(b2,'cancelled');
@@ -85,7 +90,7 @@ describe('Stage 1 demo integration',()=>{
   setRole('traveler');
   expect(()=>addReview(l.id,5,'Чудове місце')).toThrow();
   const bid=createBooking(l.id,'2027-05-01','2027-05-04',1);
-  setRole('host');setBookingStatus(bid,'confirmed');setBookingStatus(bid,'completed');
+  setRole('host');setBookingStatus(bid,'confirmed');submitStayConfirmation(bid,'host','confirmed',{referenceDate:'2027-05-04'});
   setRole('traveler');
   const rid=addReview(l.id,5,'Чисто та затишно!');
   expect(getState().reviews.find(r=>r.id===rid)?.rating).toBe(5);
@@ -115,7 +120,7 @@ describe('Stage 1 demo integration',()=>{
   const l=getState().listings[0];if(!l)throw new Error('Missing fixture');
   setState(s=>({...s,bookings:[],listings:s.listings.map(x=>x.id===l.id?{...x,status:'published',blockedDates:[]}:x)}));
   setRole('traveler');const bid=createBooking(l.id,'2027-06-01','2027-06-03',1);
-  setRole('host');setBookingStatus(bid,'confirmed');setBookingStatus(bid,'completed');
+  setRole('host');setBookingStatus(bid,'confirmed');submitStayConfirmation(bid,'host','confirmed',{referenceDate:'2027-06-03'});
   expect(()=>setBookingStatus(bid,'cancelled')).toThrow();
  });
  it('completes the full 14-step Stage 1 E2E lifecycle across Host, Control, and Travel',()=>{
@@ -158,12 +163,9 @@ describe('Stage 1 demo integration',()=>{
   expect((getState().commissionEntries ?? []).some(c=>c.bookingId===b2)).toBe(false);
   expect(bookingIssue(published!,getState().bookings,'2027-08-01','2027-08-04',1,'2027-01-01')).toBe('');
 
-  // 9. Mutual stay confirmation completes first booking -> single commission entry accrued
+  // 9. Post-checkout owner stay confirmation completes first booking -> single commission entry accrued
   setRole('host');
-  submitStayConfirmation(bookingId,'host','confirmed');
-  expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===bookingId)).toHaveLength(0);
-  setRole('traveler');
-  submitStayConfirmation(bookingId,'traveler','confirmed');
+  submitStayConfirmation(bookingId,'host','confirmed',{referenceDate:'2027-07-14'});
   expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===bookingId)).toHaveLength(1);
 
   // 10-11. Traveler submits review -> Host replies

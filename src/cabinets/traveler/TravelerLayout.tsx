@@ -2,8 +2,11 @@ import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   CalendarCheck,
   Heart,
+  Home,
   MessageSquare,
+  Mountain,
   Search,
+  Settings,
   UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -41,9 +44,8 @@ function isMatch(pathname: string, item: NavItem): boolean {
 }
 
 /**
- * Clean 4-Screen Airbnb-style Personal Account Shell.
- * 4 clean desktop links: Бронювання · Обране · Повідомлення · Профіль.
- * 5-tab mobile bottom bar: Пошук · Обране · Бронювання · Чати · Профіль.
+ * Modern Airbnb-style Personal Account Shell with compact left sidebar on desktop
+ * and 5-tab mobile bottom bar.
  */
 export function TravelerLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
@@ -66,7 +68,7 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
 
   const unreadInbox = me
     ? app.threads.filter(
-        (t) => (t.travelerId === me.id || (me.uid && t.travelerUid === me.uid)) && t.unread,
+        (tr) => (tr.travelerId === me.id || (me.uid && tr.travelerUid === me.uid)) && tr.unread,
       ).length +
       app.notifications.filter(
         (n) =>
@@ -76,14 +78,54 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
       ).length
     : 0;
 
-  const navItems: NavItem[] = [
+  const isBookingRoute = (path: string) =>
+    path === "/account" ||
+    path === "/account/" ||
+    path.startsWith("/account/bookings") ||
+    path.startsWith("/account/trips") ||
+    path.startsWith("/account/history") ||
+    path.startsWith("/account/payments");
+
+  const sidebarItems: NavItem[] = [
+    {
+      to: "/account/profile",
+      label: t("roleMenu.profile"),
+      icon: UserRound,
+      aliases: ["/profile"],
+    },
     {
       to: "/account/bookings",
-      label: t("traveler.nav.bookings"),
+      label: t("roleMenu.myBookings"),
       icon: CalendarCheck,
       badge: activeCount,
       aliases: ["/account", "/account/trips", "/account/history", "/account/payments", "/trips"],
     },
+    {
+      to: "/account/favorites",
+      label: t("roleMenu.favorites"),
+      icon: Heart,
+      badge: app.favorites.length,
+      aliases: ["/favorites"],
+    },
+    {
+      to: "/account/messages",
+      label: t("roleMenu.messages"),
+      icon: MessageSquare,
+      badge: unreadInbox,
+      aliases: ["/account/notifications"],
+    },
+    {
+      to: "/account/security",
+      label: t("bookingUi.settings"),
+      icon: Settings,
+      aliases: ["/account/support"],
+    },
+  ];
+
+  const canOpenHost = Boolean(session.canHost || session.isAdmin || me?.canHost || me?.role === "host" || me?.role === "admin");
+
+  const mobileTabs: NavItem[] = [
+    { to: "/", label: t("traveler.nav.search"), icon: Search, exact: true },
     {
       to: "/account/favorites",
       label: t("traveler.nav.favorites"),
@@ -92,8 +134,15 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
       aliases: ["/favorites"],
     },
     {
+      to: "/account/bookings",
+      label: t("traveler.nav.bookings"),
+      icon: CalendarCheck,
+      badge: activeCount,
+      aliases: ["/account", "/account/trips"],
+    },
+    {
       to: "/account/messages",
-      label: t("traveler.nav.messages"),
+      label: t("traveler.nav.chatsShort"),
       icon: MessageSquare,
       badge: unreadInbox,
       aliases: ["/account/notifications"],
@@ -106,60 +155,31 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
     },
   ];
 
-  const mobileTabs: NavItem[] = [
-    { to: "/", label: t("traveler.nav.search"), icon: Search, exact: true },
-    navItems[1]!,
-    navItems[0]!,
-    { ...navItems[2]!, label: t("traveler.nav.chatsShort") },
-    navItems[3]!,
-  ];
-
   return (
     <AuthRoleGate requiredRole="traveler" productLabel="ROVVELA">
-      <div className="rovvela-canvas flex min-h-screen flex-col text-neutral-950">
-        {/* Clean 3-Zone Top Bar: Brand — 4 Single-Line Links — Profile Menu */}
-        <header className="glass-nav pt-safe sticky top-0 z-30 border-b">
-          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8 2xl:max-w-7xl">
-            <Link
-              to="/"
-              search={{}}
-              className="font-display text-lg font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0 transition-opacity hover:opacity-80"
-            >
-              ROVVELA
-            </Link>
+      <div className="flex min-h-screen flex-col bg-[#F4F7FB] text-slate-950">
+        {/* Clean Top Navigation Bar */}
+        <header className="pt-safe sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-6">
+              <Link
+                to="/"
+                search={{}}
+                className="inline-flex shrink-0 items-center gap-2 font-display text-lg font-extrabold tracking-tight text-slate-950 whitespace-nowrap transition-opacity hover:opacity-80"
+              >
+                <span className="grid size-8 place-items-center rounded-xl bg-[#1A6EF5]/10 text-[#1A6EF5]">
+                  <Mountain className="size-4" />
+                </span>
+                <span>ROVVELA</span>
+              </Link>
 
-            <nav aria-label="Особиста навігація" className="hidden items-center gap-7 md:flex">
-              {navItems.map((item) => {
-                const active =
-                  item.to === "/account/bookings"
-                    ? pathname === "/account" ||
-                      pathname === "/account/" ||
-                      pathname.startsWith("/account/bookings") ||
-                      pathname.startsWith("/account/trips") ||
-                      pathname.startsWith("/account/history") ||
-                      pathname.startsWith("/account/payments")
-                    : isMatch(pathname, item);
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    className={cn(
-                      "relative inline-flex h-16 items-center gap-1.5 text-sm whitespace-nowrap shrink-0 transition-colors",
-                      active
-                        ? "font-semibold text-neutral-950 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-[#0F4C45]"
-                        : "font-medium text-neutral-600 hover:text-neutral-950",
-                    )}
-                  >
-                    <span>{item.label}</span>
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
-                        {item.badge > 99 ? "99+" : item.badge}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
+              <Link
+                to="/about"
+                className="hidden text-sm font-medium text-slate-600 transition-colors hover:text-slate-950 sm:inline-block"
+              >
+                {t("bookingUi.about")}
+              </Link>
+            </div>
 
             <div className="flex shrink-0 items-center gap-2">
               <RoleMenu compact />
@@ -167,26 +187,75 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-8 pb-24 sm:px-6 lg:px-8 md:pb-14 2xl:max-w-7xl">
-          {children ?? <Outlet />}
-        </main>
+        {/* Body: Compact Left Sidebar (Desktop) + Main Workspace */}
+        <div className="mx-auto flex w-full max-w-7xl flex-1 gap-6 px-4 pt-6 pb-24 sm:px-6 lg:px-8 md:pb-14">
+          <aside
+            aria-label="Навігація акаунта"
+            className="hidden w-60 shrink-0 md:block"
+          >
+            <div className="sticky top-22 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-[0_8px_24px_-16px_rgba(15,23,42,0.12)]">
+              <nav className="space-y-1">
+                {sidebarItems.map((item) => {
+                  const Icon = item.icon;
+                  const active =
+                    item.to === "/account/bookings"
+                      ? isBookingRoute(pathname)
+                      : isMatch(pathname, item);
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      className={cn(
+                        "flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl px-3.5 py-2 text-sm transition-colors",
+                        active
+                          ? "bg-[#EFF6FF] font-semibold text-[#1A6EF5]"
+                          : "font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-950",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon className={cn("size-4 shrink-0", active ? "text-[#1A6EF5]" : "text-slate-500")} />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.badge !== undefined && item.badge > 0 && (
+                        <span
+                          className={cn(
+                            "tabular-nums text-xs font-semibold",
+                            active ? "text-[#1A6EF5]" : "text-slate-400",
+                          )}
+                        >
+                          {item.badge > 99 ? "99+" : item.badge}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </nav>
 
+              <div className="my-3 border-t border-slate-100" />
+
+              <Link
+                to={canOpenHost ? "/host" : "/account/profile"}
+                className="flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-950"
+              >
+                <Home className="size-4 shrink-0 text-slate-500" />
+                <span className="truncate">{t("bookingUi.forOwners")}</span>
+              </Link>
+            </div>
+          </aside>
+
+          <main className="min-w-0 flex-1">{children ?? <Outlet />}</main>
+        </div>
+
+        {/* Mobile Bottom Navigation */}
         <nav
           data-testid="traveler-mobile-bottom-nav"
           aria-label="Швидка навігація"
-          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t md:hidden"
+          className="pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t border-slate-200/90 bg-white/95 backdrop-blur-md md:hidden"
         >
           {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const active =
-              tab.to === "/account/bookings"
-                ? pathname === "/account" ||
-                  pathname === "/account/" ||
-                  pathname.startsWith("/account/bookings") ||
-                  pathname.startsWith("/account/trips") ||
-                  pathname.startsWith("/account/history") ||
-                  pathname.startsWith("/account/payments")
-                : isMatch(pathname, tab);
+              tab.to === "/account/bookings" ? isBookingRoute(pathname) : isMatch(pathname, tab);
             return (
               <Link
                 key={tab.to}
@@ -194,13 +263,13 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                 {...(tab.to === "/" ? { search: {} } : {})}
                 className={cn(
                   "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
-                  active ? "font-semibold text-[#0F4C45]" : "text-neutral-500",
+                  active ? "font-semibold text-[#1A6EF5]" : "text-slate-500",
                 )}
               >
                 <span className="relative">
                   <Icon className="size-5" />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[9px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#1A6EF5] px-1 text-[9px] font-bold text-white tabular-nums">
                       {tab.badge > 9 ? "9+" : tab.badge}
                     </span>
                   )}

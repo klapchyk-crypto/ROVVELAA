@@ -382,31 +382,85 @@ export function BookingCheckInAndStayBadges({
   );
 }
 
-const ACTOR_LABELS: Record<BookingLifecycleEvent["actorRole"], string> = {
-  traveler: "Гість",
-  host: "Власник",
-  admin: "Адміністратор",
-  system: "Система",
+const ACTOR_LABELS_BY_LOCALE: Record<"uk" | "ru" | "en", Record<BookingLifecycleEvent["actorRole"], string>> = {
+  uk: { traveler: "Гість", host: "Власник", admin: "Адміністратор", system: "Система" },
+  ru: { traveler: "Гость", host: "Владелец", admin: "Администратор", system: "Система" },
+  en: { traveler: "Guest", host: "Owner", admin: "Administrator", system: "System" },
 };
 
-const EVENT_LABELS: Record<string, string> = {
-  booking_created: "Створено заявку на бронювання",
-  booking_confirmed: "Бронювання підтверджено власником",
-  booking_rejected: "Заявку відхилено власником",
-  booking_cancelled: "Бронювання скасовано",
-  host_checkin_confirmed: "Власник підтвердив заселення",
-  traveler_checkin_confirmed: "Гість підтвердив заселення",
-  mutual_checkin_confirmed: "Заселення взаємно підтверджено обома сторонами",
-  checkin_issue_reported: "Повідомлено про проблему або незаїзд при заселенні",
-  host_stay_confirmed: "Власник зафіксував підсумок проживання",
-  traveler_stay_confirmed: "Гість зафіксував підсумок проживання",
-  stay_completed: "Проживання взаємно підтверджено та завершено",
-  stay_early_checkout: "Зафіксовано достроковий виїзд",
-  booking_no_show: "Зафіксовано незаїзд",
-  stay_needs_review: "Передано на перевірку адміністратору",
-  dispute_opened: "Відкрито спір щодо бронювання",
-  dispute_resolved: "Спір врегульовано адміністратором",
-  commission_accrued: "Нараховано комісію платформи",
+const EVENT_LABELS_BY_LOCALE: Record<"uk" | "ru" | "en", Record<string, string>> = {
+  uk: {
+    booking_created: "Створено заявку на бронювання",
+    booking_requested: "Створено заявку на бронювання",
+    booking_auto_confirmed: "Бронювання підтверджено",
+    booking_confirmed: "Бронювання підтверджено власником",
+    status_confirmed: "Бронювання підтверджено власником",
+    booking_rejected: "Заявку відхилено власником",
+    status_rejected: "Заявку відхилено власником",
+    booking_cancelled: "Бронювання скасовано",
+    status_cancelled: "Бронювання скасовано",
+    stay_confirmation_requested: "Очікується підтвердження власника після виїзду",
+    host_stay_confirmed: "Власник підтвердив, що проживання відбулося",
+    stay_completed: "Проживання завершено",
+    booking_no_show: "Проживання не відбулося",
+    commission_accrued: "Нараховано комісію ROVVELA",
+    host_checkin_confirmed: "Власник підтвердив заселення",
+    traveler_checkin_confirmed: "Гість підтвердив заселення",
+    mutual_checkin_confirmed: "Заселення підтверджено",
+    traveler_stay_confirmed: "Гість підтвердив проживання",
+    stay_early_checkout: "Зафіксовано достроковий виїзд",
+    stay_needs_review: "Передано на перевірку адміністратору",
+    dispute_opened: "Зафіксовано звернення щодо бронювання",
+    dispute_resolved: "Рішення адміністратора",
+  },
+  ru: {
+    booking_created: "Создана заявка на бронирование",
+    booking_requested: "Создана заявка на бронирование",
+    booking_auto_confirmed: "Бронирование подтверждено",
+    booking_confirmed: "Бронирование подтверждено владельцем",
+    status_confirmed: "Бронирование подтверждено владельцем",
+    booking_rejected: "Заявка отклонена владельцем",
+    status_rejected: "Заявка отклонена владельцем",
+    booking_cancelled: "Бронирование отменено",
+    status_cancelled: "Бронирование отменено",
+    stay_confirmation_requested: "Ожидает подтверждения владельца после выезда",
+    host_stay_confirmed: "Владелец подтвердил, что проживание состоялось",
+    stay_completed: "Проживание завершено",
+    booking_no_show: "Проживание не состоялось",
+    commission_accrued: "Начислена комиссия ROVVELA",
+    host_checkin_confirmed: "Владелец подтвердил заселение",
+    traveler_checkin_confirmed: "Гость подтвердил заселение",
+    mutual_checkin_confirmed: "Заселение подтверждено",
+    traveler_stay_confirmed: "Гость подтвердил проживание",
+    stay_early_checkout: "Зафиксирован ранний выезд",
+    stay_needs_review: "Передано на проверку администратору",
+    dispute_opened: "Зафиксировано обращение по бронированию",
+    dispute_resolved: "Решение администратора",
+  },
+  en: {
+    booking_created: "Booking request created",
+    booking_requested: "Booking request created",
+    booking_auto_confirmed: "Booking confirmed",
+    booking_confirmed: "Booking confirmed by owner",
+    status_confirmed: "Booking confirmed by owner",
+    booking_rejected: "Request declined by owner",
+    status_rejected: "Request declined by owner",
+    booking_cancelled: "Booking cancelled",
+    status_cancelled: "Booking cancelled",
+    stay_confirmation_requested: "Awaiting owner confirmation after checkout",
+    host_stay_confirmed: "Owner confirmed the stay took place",
+    stay_completed: "Stay completed",
+    booking_no_show: "Stay did not take place",
+    commission_accrued: "ROVVELA commission accrued",
+    host_checkin_confirmed: "Owner confirmed check-in",
+    traveler_checkin_confirmed: "Guest confirmed check-in",
+    mutual_checkin_confirmed: "Check-in confirmed",
+    traveler_stay_confirmed: "Guest confirmed stay",
+    stay_early_checkout: "Early checkout recorded",
+    stay_needs_review: "Sent for admin review",
+    dispute_opened: "Booking report recorded",
+    dispute_resolved: "Administrator decision",
+  },
 };
 
 function synthesizeLegacyEvents(booking: Booking): BookingLifecycleEvent[] {
@@ -414,62 +468,18 @@ function synthesizeLegacyEvents(booking: Booking): BookingLifecycleEvent[] {
   if (booking.createdAt) {
     list.push({
       id: `${booking.id}-created`,
-      type: "booking_created",
+      type: "booking_requested",
       actorRole: "traveler",
       at: booking.createdAt,
-    });
-  }
-  if (booking.hostCheckInConfirmedAt) {
-    list.push({
-      id: `${booking.id}-host-ci`,
-      type: "host_checkin_confirmed",
-      actorRole: "host",
-      at: booking.hostCheckInConfirmedAt,
-      ...(booking.hostCheckInNote ? { note: booking.hostCheckInNote } : {}),
-    });
-  }
-  if (booking.travelerCheckInConfirmedAt) {
-    list.push({
-      id: `${booking.id}-guest-ci`,
-      type: "traveler_checkin_confirmed",
-      actorRole: "traveler",
-      at: booking.travelerCheckInConfirmedAt,
-      ...(booking.travelerCheckInNote ? { note: booking.travelerCheckInNote } : {}),
-    });
-  }
-  if (booking.mutualCheckInConfirmedAt) {
-    list.push({
-      id: `${booking.id}-mutual-ci`,
-      type: "mutual_checkin_confirmed",
-      actorRole: "system",
-      at: booking.mutualCheckInConfirmedAt,
     });
   }
   if (booking.hostStayConfirmedAt) {
     list.push({
       id: `${booking.id}-host-stay`,
-      type: "host_stay_confirmed",
+      type: booking.status === "no_show" ? "booking_no_show" : "host_stay_confirmed",
       actorRole: "host",
       at: booking.hostStayConfirmedAt,
       ...(booking.hostStayNote ? { note: booking.hostStayNote } : {}),
-    });
-  }
-  if (booking.travelerStayConfirmedAt) {
-    list.push({
-      id: `${booking.id}-guest-stay`,
-      type: "traveler_stay_confirmed",
-      actorRole: "traveler",
-      at: booking.travelerStayConfirmedAt,
-      ...(booking.travelerStayNote ? { note: booking.travelerStayNote } : {}),
-    });
-  }
-  if (booking.disputeOpenedAt) {
-    list.push({
-      id: `${booking.id}-dispute-open`,
-      type: "dispute_opened",
-      actorRole: "system",
-      at: booking.disputeOpenedAt,
-      ...(booking.disputeReason ? { note: booking.disputeReason } : {}),
     });
   }
   if (booking.disputeResolvedAt) {
@@ -492,6 +502,7 @@ export function BookingLifecycleTimeline({
   booking: Booking;
   defaultOpen?: boolean;
 }) {
+  const { locale, t } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
   const events = useMemo(() => {
     const raw =
@@ -503,35 +514,38 @@ export function BookingLifecycleTimeline({
 
   if (events.length === 0) return null;
 
+  const actorLabels = ACTOR_LABELS_BY_LOCALE[locale] ?? ACTOR_LABELS_BY_LOCALE.uk;
+  const eventLabels = EVENT_LABELS_BY_LOCALE[locale] ?? EVENT_LABELS_BY_LOCALE.uk;
+
   return (
     <div
       data-testid={`booking-timeline-${booking.id}`}
-      className="rounded-xl border border-neutral-200/70 bg-neutral-50/60"
+      className="rounded-xl border border-neutral-200/80 bg-neutral-50/70"
     >
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex min-h-[38px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-neutral-700 hover:text-neutral-950"
+        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-neutral-700 hover:text-neutral-950"
       >
-        <span className="inline-flex items-center gap-1.5">
-          <History className="size-3.5 text-[#0F4C45]" />
-          Історія подій ({events.length})
+        <span className="inline-flex items-center gap-2">
+          <History className="size-3.5 text-[#1A6EF5]" />
+          {t("bookingUi.historyTitle", { count: events.length })}
         </span>
         {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
       </button>
 
       {open && (
-        <ol className="space-y-2 border-t border-neutral-200/70 px-3.5 py-3 text-xs">
+        <ol className="space-y-2.5 border-t border-neutral-200/75 px-3.5 py-3 text-xs">
           {events.map((ev) => (
             <li key={ev.id} className="flex items-start gap-2.5">
-              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#0F4C45]" />
+              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#1A6EF5]" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="font-semibold text-neutral-900">
-                    {EVENT_LABELS[ev.type] ?? ev.type}
+                    {eventLabels[ev.type] ?? ev.type}
                   </span>
                   <span className="text-[11px] text-neutral-500">
-                    {ACTOR_LABELS[ev.actorRole] ?? ev.actorRole}
+                    {actorLabels[ev.actorRole] ?? ev.actorRole}
                   </span>
                   <span className="text-[11px] text-neutral-400 tabular-nums">
                     {fmtDateTimeShort(ev.at)}

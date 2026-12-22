@@ -36,6 +36,7 @@ import {
   setBookingStatus,
   setRole,
   submitDraft,
+  submitStayConfirmation,
   updateLegalDocument,
   updateProfile,
 } from "@/modules/shared/store";
@@ -925,7 +926,7 @@ describe("Stage 2 — End-to-End Commercial Lifecycle (TRAVEL → HOST → CONTR
 
     setRole("host");
     setBookingStatus(bookingId, "confirmed");
-    setBookingStatus(bookingId, "completed");
+    submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: to1 });
 
     const host = getState().users.find((u) => u.role === "host")!;
     const hostBookings = getState().bookings.filter((b) => b.hostId === host.id);

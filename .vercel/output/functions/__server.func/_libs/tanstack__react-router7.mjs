@@ -1,5 +1,5 @@
-import { i as useRouter } from "./@tanstack/react-router~AboutPage-SzXI9OKl~AdminAnalyticsAndPeople-BnCr9yP-~AdminFinan~h0pq2mil+[...].mjs";
-import "./@tanstack/react-router~AdminAnalyticsAndPeople-BnCr9yP-~AdminFinanceDisputesAndSystem~kz1b2jbk+[...].mjs";
+import { i as useRouter } from "./@tanstack/react-router~AboutPage-q5sxxu9I~AdminAnalyticsAndPeople-Co0v0SVi~AdminFinan~f9bg9rca+[...].mjs";
+import "./@tanstack/react-router~AdminAnalyticsAndPeople-Co0v0SVi~AdminFinanceDisputesAndSystem~lqagz1ga+[...].mjs";
 import "./tanstack__react-router3.mjs";
 //#region node_modules/@tanstack/react-router/dist/esm/useRouterState.js
 /**

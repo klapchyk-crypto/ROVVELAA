@@ -55,18 +55,14 @@ function createCompletedBookingWithCommission() {
   const to = addDays(from, 3);
   const bookingId = createBooking(listing.id, from, to, 2);
 
-  // Host confirms, checks in, and both host & traveler confirm stay completion
+  // Host confirms booking, marks onsite payment, and confirms stay on checkout date
   setRole("host");
   setBookingStatus(bookingId, "confirmed");
-  markBookingCheckedIn(bookingId);
   updateHostPaymentStatus(bookingId, "owner_confirmed", "Оплачено на місці");
-  submitStayConfirmation(bookingId, "host", "confirmed");
-
-  setRole("traveler");
-  submitStayConfirmation(bookingId, "traveler", "confirmed");
+  submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: to });
 
   const entry = (getState().commissionEntries ?? []).find((c) => c.bookingId === bookingId);
-  if (!entry) throw new Error("Expected commission entry after mutual stay confirmation");
+  if (!entry) throw new Error("Expected commission entry after post-checkout owner stay confirmation");
   return { bookingId, entry };
 }
 

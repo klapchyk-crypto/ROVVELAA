@@ -1,50 +1,37 @@
-import { Link } from "@tanstack/react-router";
 import {
-  AlertTriangle,
-  Banknote,
   Bell,
   Calendar,
-  Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  DoorOpen,
   Lock,
-  LogOut,
   MessageSquare,
   Send,
   Trash2,
   Unlock,
-  Wallet,
-  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { NotificationsView } from "@/cabinets/shared/NotificationsView";
 import {
-  BookingCheckInAndStayBadges,
-  BookingLifecycleTimeline,
-  BookingStatusLabel,
-  BookingStayPaymentSummary,
-  CommissionStatusLabel,
-  fmtRange,
-  useBookingDeepLinkParam,
-} from "@/cabinets/shared/primitives";
+  BookingDetailView,
+  BookingListCard,
+  computeBookingStage,
+} from "@/cabinets/shared/BookingDetailView";
+import { NotificationsView } from "@/cabinets/shared/NotificationsView";
+import { fmtRange, useBookingDeepLinkParam } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { addDays, money, nightsBetween, toISODate } from "@/modules/shared/format";
 import { priceForDate } from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
-import type { CommissionEntry } from "@/modules/shared/types";
+import type { Booking, CommissionEntry } from "@/modules/shared/types";
 import {
-  confirmBookingCheckIn,
+  confirmOwnerStayOutcome,
   currentUser,
   isHostOfRecord,
   isOwnerOfListing,
   markThreadRead,
-  openBookingDispute,
   rejectBooking,
   sendThreadMessage,
   setBasePrice,
@@ -52,7 +39,6 @@ import {
   setBookingStatus,
   setMinNights,
   setSeasonal,
-  submitStayConfirmation,
   toggleBlockedDate,
   updateHostPaymentStatus,
   upsertSeasonalPrice,
@@ -579,20 +565,16 @@ export function HostBookingsPage({
   defaultSection?: "bookings" | "messages" | "notifications";
 }) {
   const app = useApp();
+  const { t } = useI18n();
   const me = currentUser(app);
   const deepLinkBookingId = useBookingDeepLinkParam();
+  const todayIso = toISODate(new Date());
+
   const [section, setSection] = useState<"bookings" | "messages" | "notifications">(defaultSection);
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "pending" | "active" | "completed" | "dispute" | "cancelled"
+    "all" | "pending" | "active" | "awaiting_confirm" | "completed" | "cancelled"
   >("all");
-  const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
-  const [disputeBookingId, setDisputeBookingId] = useState<string | null>(null);
-  const [disputeText, setDisputeText] = useState("");
-  const [earlyCheckoutId, setEarlyCheckoutId] = useState<string | null>(null);
-  const [earlyNights, setEarlyNights] = useState("1");
-  const [earlyNote, setEarlyNote] = useState("");
-  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(deepLinkBookingId);
 
   useEffect(() => {
     setSection(defaultSection);
@@ -611,10 +593,7 @@ export function HostBookingsPage({
     if (myBookings.some((b) => b.id === deepLinkBookingId)) {
       setSection("bookings");
       setStatusFilter("all");
-      const el = cardRefs.current[deepLinkBookingId];
-      if (el && typeof el.scrollIntoView === "function") {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
+      setSelectedBookingId(deepLinkBookingId);
     }
   }, [deepLinkBookingId, myBookings]);
 
@@ -626,24 +605,27 @@ export function HostBookingsPage({
     return map;
   }, [app.commissionEntries]);
 
+  const isAwaitingConfirm = (b: Booking) => {
+    const st = computeBookingStage(b, todayIso);
+    return !st.isClosedWithoutStay && st.stageIndex === 4;
+  };
+
   const counts = useMemo(
     () => ({
       all: myBookings.length,
       pending: myBookings.filter((b) => b.status === "pending").length,
-      active: myBookings.filter((b) =>
-        ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status),
+      active: myBookings.filter(
+        (b) => (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b),
       ).length,
+      awaiting_confirm: myBookings.filter(isAwaitingConfirm).length,
       completed: myBookings.filter(
         (b) => b.status === "completed" || b.status === "early_checkout",
-      ).length,
-      dispute: myBookings.filter(
-        (b) => b.status === "needs_review" || b.hostPaymentStatus === "disputed",
       ).length,
       cancelled: myBookings.filter((b) =>
         ["cancelled", "rejected", "no_show"].includes(b.status),
       ).length,
     }),
-    [myBookings],
+    [myBookings, todayIso],
   );
 
   const shownBookings = useMemo(
@@ -651,23 +633,31 @@ export function HostBookingsPage({
       myBookings.filter((b) => {
         if (statusFilter === "pending") return b.status === "pending";
         if (statusFilter === "active")
-          return ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status);
+          return (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b);
+        if (statusFilter === "awaiting_confirm") return isAwaitingConfirm(b);
         if (statusFilter === "completed")
           return b.status === "completed" || b.status === "early_checkout";
-        if (statusFilter === "dispute")
-          return b.status === "needs_review" || b.hostPaymentStatus === "disputed";
         if (statusFilter === "cancelled")
           return ["cancelled", "rejected", "no_show"].includes(b.status);
         return true;
       }),
-    [myBookings, statusFilter],
+    [myBookings, statusFilter, todayIso],
   );
+
+  const activeDetailBooking = useMemo(() => {
+    if (selectedBookingId) {
+      const found = myBookings.find((b) => b.id === selectedBookingId);
+      if (found) return found;
+    }
+    if (shownBookings.length === 1) return shownBookings[0]!;
+    return null;
+  }, [selectedBookingId, myBookings, shownBookings]);
 
   // Threads for host
   const myThreads = useMemo(() => {
     if (!me) return [];
     return app.threads
-      .filter((t) => t.hostId === me.id || (me.uid && t.hostUid === me.uid))
+      .filter((tr) => tr.hostId === me.id || (me.uid && tr.hostUid === me.uid))
       .sort((a, b) =>
         (b.messages.at(-1)?.at ?? "").localeCompare(a.messages.at(-1)?.at ?? ""),
       );
@@ -676,94 +666,64 @@ export function HostBookingsPage({
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const activeThread =
-    myThreads.find((t) => t.id === selectedThreadId) ?? myThreads[0] ?? null;
+    myThreads.find((tr) => tr.id === selectedThreadId) ?? myThreads[0] ?? null;
 
-  const handleConfirm = (id: string) => {
+  const handleConfirm = (booking: Booking) => {
     try {
-      setBookingStatus(id, "confirmed");
+      setBookingStatus(booking.id, "confirmed");
       toast.success("Заявку на бронювання підтверджено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити");
     }
   };
 
-  const handleReject = (id: string) => {
+  const handleReject = (booking: Booking, reason: string) => {
     try {
-      rejectBooking(id, rejectReason.trim() || "Обрані дати недоступні");
-      setRejectingId(null);
-      setRejectReason("");
-      toast.success("Запит відхилено");
+      rejectBooking(booking.id, reason || "Обрані дати недоступні");
+      toast.success("Заявку відхилено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося відхилити");
     }
   };
 
-  const handleConfirmCheckIn = (id: string) => {
+  const handleStayHappened = (booking: Booking) => {
     try {
-      const res = confirmBookingCheckIn(id, "host", "confirmed");
+      const res = confirmOwnerStayOutcome(booking.id, "completed");
       if (res.idempotent) {
-        toast.info("Заселення вже підтверджено з вашого боку");
-      } else if (res.mutualConfirmed) {
-        toast.success("Взаємне заселення зафіксовано обома сторонами");
+        toast.info("Проживання вже підтверджено раніше");
       } else {
-        toast.success("Заселення підтверджено · гостю надіслано нагадування");
+        toast.success(t("bookingUi.hostConfirmedStay"));
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити заселення");
+      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити проживання");
     }
   };
 
-  const handleConfirmOnSitePayment = (id: string) => {
+  const handleStayDidNotHappen = (booking: Booking, reason: string) => {
     try {
-      updateHostPaymentStatus(id, "owner_confirmed", "Власник підтвердив отримання оплати на місці");
-      toast.success("Отримання прямої оплати зафіксовано");
+      const res = confirmOwnerStayOutcome(booking.id, "no_show", { note: reason });
+      if (res.idempotent) {
+        toast.info("Бронювання вже закрито як таке, що не відбулося");
+      } else {
+        toast.success(t("bookingUi.hostMarkedNoShow"));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус бронювання");
+    }
+  };
+
+  const handleToggleOnsitePaid = (booking: Booking, paid: boolean) => {
+    try {
+      updateHostPaymentStatus(
+        booking.id,
+        paid ? "owner_confirmed" : "awaiting_onsite",
+        paid
+          ? "Власник позначив пряму оплату отриманою"
+          : "Власник зняв позначку про отримання оплати",
+      );
+      toast.success(paid ? "Позначено як оплачено на місці" : "Позначку оплати оновлено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус оплати");
-    }
-  };
-
-  const handleStayOutcome = (id: string, outcome: "confirmed" | "no_show") => {
-    try {
-      const res = submitStayConfirmation(id, "host", outcome);
-      if (outcome === "no_show") {
-        toast.success("Зафіксовано незаїзд гостя — комісію не нараховано");
-      } else if (res.status === "completed") {
-        toast.success("Проживання взаємно підтверджено · комісію нараховано");
-      } else {
-        toast.success("Ви підтвердили проживання · очікуємо підтвердження гостя");
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус проживання");
-    }
-  };
-
-  const handleEarlyCheckout = (id: string, maxNights: number) => {
-    const n = Math.max(1, Math.min(maxNights, Math.round(Number(earlyNights) || 1)));
-    try {
-      submitStayConfirmation(id, "host", "early_checkout", {
-        actualNights: n,
-        note: earlyNote.trim() || `Достроковий виїзд після ${n} ноч.`,
-      });
-      setEarlyCheckoutId(null);
-      setEarlyNote("");
-      toast.success("Зафіксовано достроковий виїзд — передано на перевірку адміністратору");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося зафіксувати достроковий виїзд");
-    }
-  };
-
-  const handleOpenDispute = (id: string) => {
-    if (disputeText.trim().length < 5) {
-      toast.error("Опишіть проблему (щонайменше 5 символів)");
-      return;
-    }
-    try {
-      openBookingDispute(id, "stay", disputeText.trim());
-      setDisputeBookingId(null);
-      setDisputeText("");
-      toast.success("Спір передано адміністратору ROVVELA на перевірку");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося відкрити спір");
     }
   };
 
@@ -781,25 +741,25 @@ export function HostBookingsPage({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
             {section === "bookings"
-              ? "Бронювання та заселення"
+              ? t("host.nav.bookings")
               : section === "messages"
-                ? "Повідомлення гостей"
-                : "Сповіщення"}
+                ? t("roleMenu.messages")
+                : t("roleMenu.notifications")}
           </h1>
-          <p className="mt-1 text-sm text-neutral-600 tabular-nums">
-            Усього бронювань: {myBookings.length} · Активних: {counts.active} · Чати:{" "}
-            {myThreads.length}
+          <p className="mt-1 text-sm text-slate-600 tabular-nums">
+            Усього бронювань: {myBookings.length} · Очікують підтвердження:{" "}
+            {counts.awaiting_confirm} · Чати: {myThreads.length}
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-neutral-200/80 bg-white/75 p-1">
+        <div className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1">
           {(
             [
-              { id: "bookings", label: "Бронювання", icon: Calendar },
-              { id: "messages", label: "Чати", icon: MessageSquare },
-              { id: "notifications", label: "Сповіщення", icon: Bell },
+              { id: "bookings", label: t("host.nav.bookings"), icon: Calendar },
+              { id: "messages", label: t("traveler.nav.chatsShort"), icon: MessageSquare },
+              { id: "notifications", label: t("roleMenu.notifications"), icon: Bell },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -811,8 +771,8 @@ export function HostBookingsPage({
                 className={cn(
                   "inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-all",
                   section === item.id
-                    ? "bg-neutral-950 text-white"
-                    : "text-neutral-600 hover:text-neutral-950",
+                    ? "bg-slate-950 text-white"
+                    : "text-slate-600 hover:text-slate-950",
                 )}
               >
                 <Icon className="size-4" /> {item.label}
@@ -826,41 +786,41 @@ export function HostBookingsPage({
         <NotificationsView role="host" />
       ) : section === "messages" ? (
         myThreads.length === 0 ? (
-          <div className="glass-sheet rounded-3xl p-10 text-center">
-            <MessageSquare className="mx-auto size-10 text-[#0F4C45]" />
-            <h2 className="mt-4 font-display text-lg font-semibold text-neutral-950">
+          <div className="rounded-3xl border border-slate-200/80 bg-white p-10 text-center">
+            <MessageSquare className="mx-auto size-10 text-[#1A6EF5]" />
+            <h2 className="mt-4 font-display text-lg font-semibold text-slate-950">
               Повідомлень поки немає
             </h2>
           </div>
         ) : (
-          <div className="grid gap-4 overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-xs md:grid-cols-[260px_1fr]">
-            <aside className="divide-y divide-neutral-200/70 border-b border-neutral-200/70 md:border-r md:border-b-0">
-              {myThreads.map((t) => {
+          <div className="grid gap-4 overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-2xs md:grid-cols-[260px_1fr]">
+            <aside className="divide-y divide-slate-200/70 border-b border-slate-200/70 md:border-r md:border-b-0">
+              {myThreads.map((tr) => {
                 const guest = app.users.find(
-                  (u) => u.id === t.travelerId || (t.travelerUid && u.uid === t.travelerUid),
+                  (u) => u.id === tr.travelerId || (tr.travelerUid && u.uid === tr.travelerUid),
                 );
-                const listing = app.listings.find((l) => l.id === t.listingId);
+                const listing = app.listings.find((l) => l.id === tr.listingId);
                 return (
                   <button
-                    key={t.id}
+                    key={tr.id}
                     type="button"
                     onClick={() => {
-                      setSelectedThreadId(t.id);
-                      markThreadRead(t.id);
+                      setSelectedThreadId(tr.id);
+                      markThreadRead(tr.id);
                     }}
                     className={cn(
                       "w-full p-4 text-left transition-colors",
-                      activeThread?.id === t.id ? "bg-[#0F4C45]/8" : "hover:bg-neutral-50",
+                      activeThread?.id === tr.id ? "bg-[#EFF6FF]" : "hover:bg-slate-50",
                     )}
                   >
-                    <p className="truncate text-sm font-semibold text-neutral-950">
+                    <p className="truncate text-sm font-semibold text-slate-950">
                       {guest?.name ?? "Гість"}
                     </p>
                     {listing && (
-                      <p className="truncate text-[11px] text-[#0F4C45]">{listing.title}</p>
+                      <p className="truncate text-[11px] text-[#1A6EF5]">{listing.title}</p>
                     )}
-                    <p className="mt-0.5 truncate text-xs text-neutral-500">
-                      {t.messages.at(-1)?.text ?? "Немає повідомлень"}
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {tr.messages.at(-1)?.text ?? "Немає повідомлень"}
                     </p>
                   </button>
                 );
@@ -879,7 +839,7 @@ export function HostBookingsPage({
                         <div
                           className={cn(
                             "max-w-[80%] rounded-2xl px-4 py-2.5 text-sm",
-                            mine ? "bg-[#0F4C45] text-white" : "bg-neutral-100 text-neutral-900",
+                            mine ? "bg-[#1A6EF5] text-white" : "bg-slate-100 text-slate-900",
                           )}
                         >
                           {m.text}
@@ -888,7 +848,7 @@ export function HostBookingsPage({
                     );
                   })}
                 </div>
-                <div className="flex gap-2 border-t border-neutral-200/70 p-4">
+                <div className="flex gap-2 border-t border-slate-200/70 p-4">
                   <Input
                     value={replyDraft}
                     onChange={(e) => setReplyDraft(e.target.value)}
@@ -905,7 +865,7 @@ export function HostBookingsPage({
                     type="button"
                     onClick={handleSendMessage}
                     disabled={!replyDraft.trim()}
-                    className="h-11 rounded-xl bg-[#0F4C45] px-4 text-white"
+                    className="h-11 rounded-xl bg-[#1A6EF5] px-4 text-white hover:bg-[#155AD0]"
                   >
                     <Send className="size-4" />
                   </Button>
@@ -916,340 +876,85 @@ export function HostBookingsPage({
         )
       ) : (
         <div className="space-y-4">
-          <div className="inline-flex flex-wrap rounded-xl border border-neutral-200/80 bg-white/75 p-1">
-            {(
-              [
-                { id: "all", label: "Усі", count: counts.all },
-                { id: "pending", label: "Очікують", count: counts.pending },
-                { id: "active", label: "Заселення / активні", count: counts.active },
-                { id: "completed", label: "Завершені", count: counts.completed },
-                { id: "dispute", label: "Спори", count: counts.dispute },
-                { id: "cancelled", label: "Скасовані", count: counts.cancelled },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setStatusFilter(f.id)}
-                className={cn(
-                  "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
-                  statusFilter === f.id
-                    ? "bg-neutral-950 text-white"
-                    : "text-neutral-600 hover:text-neutral-950",
-                )}
-              >
-                <span>{f.label}</span>
-                <span className="tabular-nums text-xs opacity-75">{f.count}</span>
-              </button>
-            ))}
-          </div>
+          {!activeDetailBooking && (
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white p-1">
+              {(
+                [
+                  { id: "all", label: t("common.all"), count: counts.all },
+                  { id: "pending", label: "Заявки", count: counts.pending },
+                  { id: "active", label: "Активні", count: counts.active },
+                  {
+                    id: "awaiting_confirm",
+                    label: "Очікують підтвердження",
+                    count: counts.awaiting_confirm,
+                  },
+                  { id: "completed", label: "Завершені", count: counts.completed },
+                  { id: "cancelled", label: "Скасовані / Не відбулися", count: counts.cancelled },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(f.id);
+                    setSelectedBookingId(null);
+                  }}
+                  className={cn(
+                    "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
+                    statusFilter === f.id
+                      ? "bg-slate-950 text-white"
+                      : "text-slate-600 hover:text-slate-950",
+                  )}
+                >
+                  <span>{f.label}</span>
+                  <span className="tabular-nums text-xs opacity-75">{f.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
-          {shownBookings.length === 0 ? (
-            <div className="glass-sheet rounded-3xl p-10 text-center">
-              <h2 className="font-display text-lg font-semibold text-neutral-950">
+          {shownBookings.length === 0 && !activeDetailBooking ? (
+            <div className="rounded-3xl border border-slate-200/80 bg-white p-10 text-center">
+              <h2 className="font-display text-lg font-semibold text-slate-950">
                 Бронювань у цьому фільтрі немає
               </h2>
             </div>
+          ) : activeDetailBooking ? (
+            <BookingDetailView
+              booking={activeDetailBooking}
+              listing={app.listings.find((l) => l.id === activeDetailBooking.listingId)}
+              traveler={app.users.find(
+                (u) =>
+                  u.id === activeDetailBooking.travelerId ||
+                  (activeDetailBooking.travelerUid && u.uid === activeDetailBooking.travelerUid),
+              )}
+              commissionEntry={commissionByBooking.get(activeDetailBooking.id)}
+              viewerRole="host"
+              {...(myBookings.length > 1 ? { onBack: () => setSelectedBookingId(null) } : {})}
+              onAcceptRequest={handleConfirm}
+              onRejectRequest={handleReject}
+              onConfirmStayHappened={handleStayHappened}
+              onConfirmStayDidNotHappen={handleStayDidNotHappen}
+              onToggleOnsitePaid={handleToggleOnsitePaid}
+              onMessage={() => setSection("messages")}
+            />
           ) : (
-            <div className="divide-y divide-neutral-200/80 overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-xs backdrop-blur-md">
+            <div className="space-y-3">
               {shownBookings.map((b) => {
                 const listing = app.listings.find((l) => l.id === b.listingId);
                 const guest = app.users.find(
                   (u) => u.id === b.travelerId || (b.travelerUid && u.uid === b.travelerUid),
                 );
-                const commissionEntry = commissionByBooking.get(b.id);
-                const isHighlighted = deepLinkBookingId === b.id;
-                const isLiveStay = ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
-                  b.status,
-                );
-                const hostCheckIn = b.hostCheckInStatus ?? "pending";
-                const guestCheckIn = b.travelerCheckInStatus ?? "pending";
-                const canConfirmCheckIn = isLiveStay && hostCheckIn !== "confirmed";
-                const canMarkPaid = isLiveStay && b.hostPaymentStatus !== "owner_confirmed";
-                const canConfirmStay = isLiveStay && b.hostStayConfirmation !== "confirmed";
-
                 return (
-                  <div
+                  <BookingListCard
                     key={b.id}
-                    ref={(el) => {
-                      cardRefs.current[b.id] = el;
-                    }}
-                    data-testid={`host-booking-card-${b.id}`}
-                    className={cn(
-                      "space-y-3.5 p-5 transition-colors",
-                      isHighlighted && "bg-[#0F4C45]/[0.04] ring-2 ring-inset ring-[#0F4C45]",
-                    )}
-                  >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="min-w-0 space-y-1.5">
-                        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
-                          <BookingStatusLabel status={b.status} />
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{b.id}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">
-                            Орієнт. комісія {money(b.commission)} (
-                            {b.commissionPct ?? app.settings.commissionPct}%)
-                          </span>
-                        </p>
-                        <h3 className="truncate font-display text-base font-semibold text-neutral-950">
-                          {listing?.title ?? "Об'єкт"}
-                        </h3>
-                        <p className="text-sm text-neutral-600 tabular-nums">
-                          {guest?.name ?? "Гість"}
-                          {guest?.phone ? ` (${guest.phone})` : ""} · {fmtRange(b.from, b.to)} ·{" "}
-                          {b.nights} ноч. · {b.guests} гост. ·{" "}
-                          <span className="font-semibold text-neutral-950">{money(b.total)}</span>
-                        </p>
-
-                        {/* Contextual guidance strip */}
-                        {b.status === "pending" && (
-                          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
-                            <Clock className="size-3.5 shrink-0" /> Нова заявка очікує вашого
-                            підтвердження або відхилення.
-                          </p>
-                        )}
-                        {isLiveStay && hostCheckIn === "confirmed" && guestCheckIn !== "confirmed" && (
-                          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
-                            <Clock className="size-3.5 shrink-0" /> Ви підтвердили заселення ·
-                            очікуємо підтвердження гостя (комісія ще не нараховується).
-                          </p>
-                        )}
-                        {isLiveStay && hostCheckIn !== "confirmed" && guestCheckIn === "confirmed" && (
-                          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F4C45]">
-                            <DoorOpen className="size-3.5 shrink-0" /> Гість вже підтвердив
-                            заселення — натисніть «Підтвердити заселення», щоб зафіксувати заїзд.
-                          </p>
-                        )}
-
-                        <BookingCheckInAndStayBadges booking={b} viewerRole="host" />
-                        <BookingStayPaymentSummary booking={b} viewerRole="host" />
-
-                        {commissionEntry && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/75 px-2.5 py-1 text-emerald-950 tabular-nums">
-                              <Wallet className="size-3.5 text-[#0F4C45]" />
-                              Нарахована комісія:{" "}
-                              <strong>{money(commissionEntry.commissionAmount)}</strong> (
-                              {commissionEntry.commissionPct}%) ·{" "}
-                              <CommissionStatusLabel status={commissionEntry.status} />
-                            </span>
-                            <Link
-                              to="/host/commissions"
-                              search={{ booking: b.id } as never}
-                              className="inline-flex items-center gap-1 font-semibold text-[#0F4C45] hover:underline"
-                            >
-                              Перейти у взаєморозрахунки →
-                            </Link>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 lg:max-w-[420px] lg:shrink-0 lg:justify-end">
-                        {b.status === "pending" && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              data-testid={`host-approve-btn-${b.id}`}
-                              onClick={() => handleConfirm(b.id)}
-                              className="min-h-[44px] rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
-                            >
-                              <Check className="size-4" /> Підтвердити заявку
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setRejectingId(b.id)}
-                              className="min-h-[44px] rounded-xl border-red-200 px-4 text-red-700 hover:bg-red-50"
-                            >
-                              <X className="size-4" /> Відхилити
-                            </Button>
-                          </>
-                        )}
-
-                        {canConfirmCheckIn && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            data-testid={`host-confirm-checkin-btn-${b.id}`}
-                            onClick={() => handleConfirmCheckIn(b.id)}
-                            className="min-h-[44px] rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
-                          >
-                            <DoorOpen className="size-4" /> Підтвердити заселення
-                          </Button>
-                        )}
-
-                        {canMarkPaid && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleConfirmOnSitePayment(b.id)}
-                            className="min-h-[44px] rounded-xl bg-white px-3.5"
-                          >
-                            <Banknote className="size-4" /> Оплату отримано
-                          </Button>
-                        )}
-
-                        {canConfirmStay && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={canConfirmCheckIn ? "outline" : "default"}
-                            data-testid={`host-confirm-stay-btn-${b.id}`}
-                            onClick={() => handleStayOutcome(b.id, "confirmed")}
-                            className={cn(
-                              "min-h-[44px] rounded-xl px-4",
-                              canConfirmCheckIn
-                                ? "border-[#0F4C45]/30 bg-white text-[#0F4C45] hover:bg-[#0F4C45]/5"
-                                : "bg-[#0F4C45] text-white hover:bg-[#0B3B35]",
-                            )}
-                          >
-                            <CheckCircle2 className="size-4" /> Підтвердити проживання
-                          </Button>
-                        )}
-
-                        {isLiveStay && b.nights > 1 && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setDisputeBookingId(null);
-                              setEarlyCheckoutId(earlyCheckoutId === b.id ? null : b.id);
-                              setEarlyNights(String(Math.max(1, b.nights - 1)));
-                              setEarlyNote("");
-                            }}
-                            className="min-h-[44px] rounded-xl text-neutral-700 hover:bg-neutral-100"
-                          >
-                            <LogOut className="size-4" /> Достроковий виїзд
-                          </Button>
-                        )}
-
-                        {isLiveStay && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setEarlyCheckoutId(null);
-                              setDisputeBookingId(disputeBookingId === b.id ? null : b.id);
-                            }}
-                            className="min-h-[44px] rounded-xl text-amber-800 hover:bg-amber-50"
-                          >
-                            <AlertTriangle className="size-4" /> Проблема / Спір
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    {rejectingId === b.id && (
-                      <div className="flex flex-col gap-2 rounded-2xl bg-red-50/70 p-3 sm:flex-row">
-                        <Input
-                          value={rejectReason}
-                          onChange={(e) => setRejectReason(e.target.value)}
-                          placeholder="Причина відхилення"
-                          className="h-11 rounded-xl bg-white"
-                        />
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => handleReject(b.id)}
-                            className="min-h-[44px] rounded-xl"
-                          >
-                            Відхилити
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setRejectingId(null)}
-                            className="min-h-[44px] rounded-xl"
-                          >
-                            Скасувати
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
-                    {earlyCheckoutId === b.id && (
-                      <div className="grid gap-2.5 rounded-2xl border border-neutral-200 bg-neutral-50/90 p-3.5 sm:grid-cols-[140px_1fr_auto]">
-                        <Input
-                          type="number"
-                          min={1}
-                          max={b.nights}
-                          value={earlyNights}
-                          onChange={(e) => setEarlyNights(e.target.value)}
-                          aria-label="Фактична кількість ночей"
-                          className="h-11 rounded-xl bg-white tabular-nums"
-                        />
-                        <Input
-                          value={earlyNote}
-                          onChange={(e) => setEarlyNote(e.target.value)}
-                          placeholder="Коментар щодо дострокового виїзду…"
-                          className="h-11 rounded-xl bg-white"
-                        />
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => handleEarlyCheckout(b.id, b.nights)}
-                            className="min-h-[44px] rounded-xl bg-neutral-950 text-white"
-                          >
-                            Зафіксувати
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setEarlyCheckoutId(null)}
-                            className="min-h-[44px] rounded-xl"
-                          >
-                            Скасувати
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
-                    {disputeBookingId === b.id && (
-                      <div className="flex flex-col gap-2 rounded-2xl bg-amber-50/80 p-3 sm:flex-row">
-                        <Input
-                          value={disputeText}
-                          onChange={(e) => setDisputeText(e.target.value)}
-                          placeholder="Опишіть ситуацію (незаїзд, несплата або спір)…"
-                          className="h-11 rounded-xl bg-white"
-                        />
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => handleOpenDispute(b.id)}
-                            className="min-h-[44px] rounded-xl bg-amber-700 text-white"
-                          >
-                            Надіслати адміністратору
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              handleStayOutcome(b.id, "no_show");
-                              setDisputeBookingId(null);
-                            }}
-                            className="min-h-[44px] rounded-xl bg-white"
-                          >
-                            Позначити «Незаїзд»
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
-                    <BookingLifecycleTimeline booking={b} defaultOpen={isHighlighted} />
-                  </div>
+                    booking={b}
+                    listing={listing}
+                    counterpartName={guest?.name}
+                    counterpartRoleLabel={t("bookingUi.guestLabel")}
+                    commissionEntry={commissionByBooking.get(b.id)}
+                    onSelect={() => setSelectedBookingId(b.id)}
+                  />
                 );
               })}
             </div>

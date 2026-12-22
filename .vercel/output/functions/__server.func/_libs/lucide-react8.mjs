@@ -5,23 +5,23 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var BedDouble = createLucideIcon("bed-double", [
+var BellOff = createLucideIcon("bell-off", [
 	["path", {
-		d: "M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8",
-		key: "1k78r4"
+		d: "M10.268 21a2 2 0 0 0 3.464 0",
+		key: "vwvbt9"
 	}],
 	["path", {
-		d: "M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4",
-		key: "fb3tl2"
+		d: "M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742",
+		key: "178tsu"
 	}],
 	["path", {
-		d: "M12 4v6",
-		key: "1dcgq2"
+		d: "m2 2 20 20",
+		key: "1ooewy"
 	}],
 	["path", {
-		d: "M2 18h20",
-		key: "ajqnye"
+		d: "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05",
+		key: "1hqiys"
 	}]
 ]);
 //#endregion
-export { BedDouble as t };
+export { BellOff as t };

@@ -1,0 +1,839 @@
+import { i as __toESM } from "../_runtime.mjs";
+import { B as isListingDeleted, U as money, W as nightsBetween, Y as priceForDate, g as addDays, it as toISODate } from "./ssr.mjs";
+import { t as require_react } from "../_libs/react.mjs";
+import { t as require_jsx_runtime } from "../_libs/react2.mjs";
+import { n as toast } from "../_libs/sonner.mjs";
+import { Bt as setBlockedDatesBatch, C as currentUser, Et as rejectBooking, J as isHostOfRecord, Lt as sendThreadMessage, Vt as setBookingStatus, Wt as setMinNights, Y as isOwnerOfListing, _ as cn, dn as upsertSeasonalPrice, fn as useApp, on as updateHostPaymentStatus, ot as markThreadRead, qt as setSeasonal, t as Button, tn as toggleBlockedDate, y as confirmOwnerStayOutcome, zt as setBasePrice } from "./store-DWIpiy5G.mjs";
+import { t as useI18n } from "./i18n-D2bgXz2x.mjs";
+import { t as Bell } from "../_libs/lucide-react10.mjs";
+import { t as Calendar } from "../_libs/lucide-react15.mjs";
+import { t as ChevronLeft } from "../_libs/lucide-react20.mjs";
+import { t as ChevronRight } from "../_libs/lucide-react21.mjs";
+import { t as LockOpen } from "../_libs/lucide-react44.mjs";
+import { t as Lock } from "../_libs/lucide-react45.mjs";
+import { t as MessageSquare } from "../_libs/lucide-react51.mjs";
+import { t as Send } from "../_libs/lucide-react59.mjs";
+import { t as Trash2 } from "../_libs/lucide-react65.mjs";
+import { h as useBookingDeepLinkParam, m as fmtRange } from "./primitives-BBIk4Aik.mjs";
+import { t as Input } from "./input-RqhA5rkf.mjs";
+import { t as NotificationsView } from "./NotificationsView-C5Eq6qUr.mjs";
+import { n as BookingListCard, r as computeBookingStage, t as BookingDetailView } from "./BookingDetailView-B_3CIaqv.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/HostBookingsAndCalendar-w-S5AAsQ.js
+var import_react = /* @__PURE__ */ __toESM(require_react());
+var import_jsx_runtime = require_jsx_runtime();
+var WEEKDAYS = [
+	"Пн",
+	"Вт",
+	"Ср",
+	"Чт",
+	"Пт",
+	"Сб",
+	"Нд"
+];
+function getMonthGrid(year, month) {
+	const startOffset = (new Date(year, month, 1).getDay() + 6) % 7;
+	const daysInMonth = new Date(year, month + 1, 0).getDate();
+	const cells = [];
+	for (let i = 0; i < startOffset; i += 1) cells.push(null);
+	for (let d = 1; d <= daysInMonth; d += 1) cells.push(toISODate(new Date(year, month, d)));
+	return cells;
+}
+function enumerateRangeDates(from, to) {
+	if (!from || !to || from > to) return [];
+	const count = nightsBetween(from, to);
+	if (count > 366) return [];
+	const dates = [];
+	for (let i = 0; i <= count; i += 1) dates.push(addDays(from, i));
+	return dates;
+}
+function HostCalendarPage() {
+	const app = useApp();
+	const me = currentUser(app);
+	const myListings = (0, import_react.useMemo)(() => app.listings.filter((l) => !isListingDeleted(l) && isOwnerOfListing(l, me)), [app.listings, me]);
+	const [selectedListingId, setSelectedListingId] = (0, import_react.useState)(myListings[0]?.id ?? "");
+	const activeListing = myListings.find((l) => l.id === selectedListingId) ?? myListings[0] ?? null;
+	const nowDate = /* @__PURE__ */ new Date();
+	const [year, setYear] = (0, import_react.useState)(nowDate.getFullYear());
+	const [month, setMonth] = (0, import_react.useState)(nowDate.getMonth());
+	const [priceInput, setPriceInput] = (0, import_react.useState)(String(activeListing?.price ?? ""));
+	const [minNightsInput, setMinNightsInput] = (0, import_react.useState)(String(activeListing?.minNights ?? 1));
+	const [blockFrom, setBlockFrom] = (0, import_react.useState)("");
+	const [blockTo, setBlockTo] = (0, import_react.useState)("");
+	const [blockReason, setBlockReason] = (0, import_react.useState)("");
+	const [seasonFrom, setSeasonFrom] = (0, import_react.useState)("");
+	const [seasonTo, setSeasonTo] = (0, import_react.useState)("");
+	const [seasonPrice, setSeasonPrice] = (0, import_react.useState)("");
+	const [seasonLabel, setSeasonLabel] = (0, import_react.useState)("");
+	(0, import_react.useEffect)(() => {
+		if (!activeListing) return;
+		setSelectedListingId(activeListing.id);
+		setPriceInput(String(activeListing.price));
+		setMinNightsInput(String(activeListing.minNights ?? 1));
+	}, [activeListing]);
+	const bookedDates = (0, import_react.useMemo)(() => {
+		const set = /* @__PURE__ */ new Set();
+		if (!activeListing) return set;
+		for (const b of app.bookings) {
+			if (b.isTest || b.listingId !== activeListing.id) continue;
+			if (![
+				"confirmed",
+				"checked_in",
+				"awaiting_stay_confirmation"
+			].includes(b.status)) continue;
+			for (let i = 0; i < b.nights; i += 1) set.add(addDays(b.from, i));
+		}
+		return set;
+	}, [app.bookings, activeListing]);
+	const blockedSet = (0, import_react.useMemo)(() => new Set(activeListing?.blockedDates ?? []), [activeListing?.blockedDates]);
+	const grid = (0, import_react.useMemo)(() => getMonthGrid(year, month), [year, month]);
+	const monthLabel = new Intl.DateTimeFormat("uk-UA", {
+		month: "long",
+		year: "numeric"
+	}).format(new Date(year, month, 1));
+	const prevMonth = () => {
+		if (month === 0) {
+			setMonth(11);
+			setYear((y) => y - 1);
+		} else setMonth((m) => m - 1);
+	};
+	const nextMonth = () => {
+		if (month === 11) {
+			setMonth(0);
+			setYear((y) => y + 1);
+		} else setMonth((m) => m + 1);
+	};
+	const handleToggleDay = (iso) => {
+		if (!activeListing) return;
+		if (bookedDates.has(iso)) {
+			toast.info("На цю дату вже є підтверджене бронювання");
+			return;
+		}
+		try {
+			toggleBlockedDate(activeListing.id, iso);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося змінити доступність");
+		}
+	};
+	const handleBatchAvailability = (action) => {
+		if (!activeListing) return;
+		const dates = enumerateRangeDates(blockFrom, blockTo);
+		if (dates.length === 0) {
+			toast.error("Вкажіть коректний період дат (початок ≤ кінець)");
+			return;
+		}
+		try {
+			const res = setBlockedDatesBatch(activeListing.id, dates, action, blockReason.trim());
+			if (res.skippedBooked.length > 0) toast.info(`${action === "block" ? "Закрито" : "Відкрито"} дат: ${res.changed.length}. Пропущено зайнятих бронюваннями: ${res.skippedBooked.length}`);
+			else toast.success(`${action === "block" ? "Закрито" : "Відкрито"} ${res.changed.length} дн. у календарі`);
+			setBlockReason("");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося оновити період");
+		}
+	};
+	const handleSavePricing = (e) => {
+		e.preventDefault();
+		if (!activeListing) return;
+		const price = Math.round(Number(priceInput));
+		const minN = Math.max(1, Math.round(Number(minNightsInput) || 1));
+		if (!Number.isFinite(price) || price <= 0) {
+			toast.error("Вкажіть коректну ціну за ніч");
+			return;
+		}
+		try {
+			setBasePrice(activeListing.id, price);
+			setMinNights(activeListing.id, minN);
+			toast.success("Базову ціну та мін. термін оновлено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося зберегти ціну");
+		}
+	};
+	const handleAddSeason = (e) => {
+		e.preventDefault();
+		if (!activeListing) return;
+		const price = Math.round(Number(seasonPrice));
+		if (!seasonFrom || !seasonTo || seasonFrom > seasonTo || !Number.isFinite(price) || price <= 0) {
+			toast.error("Вкажіть коректний період дат та сезонну ціну");
+			return;
+		}
+		try {
+			upsertSeasonalPrice(activeListing.id, {
+				from: seasonFrom,
+				to: seasonTo,
+				price,
+				...seasonLabel.trim() ? { label: seasonLabel.trim() } : {}
+			});
+			setSeasonFrom("");
+			setSeasonTo("");
+			setSeasonPrice("");
+			setSeasonLabel("");
+			toast.success("Сезонну ціну збережено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося додати сезонну ціну");
+		}
+	};
+	const handleDeleteSeason = (ruleId) => {
+		if (!activeListing) return;
+		try {
+			setSeasonal(activeListing.id, activeListing.seasonal.filter((sp) => sp.id !== ruleId));
+			toast.success("Сезонне правило видалено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося видалити правило");
+		}
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "w-full min-w-0 max-w-full space-y-6",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "min-w-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+					className: "font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl",
+					children: "Календар і ціни"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "mt-1 text-sm text-neutral-600",
+					children: "Натискайте на дні для швидкого блокування або закривайте періоди з сезонними цінами."
+				})]
+			}), myListings.length > 1 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+				value: activeListing?.id ?? "",
+				onChange: (e) => setSelectedListingId(e.target.value),
+				"aria-label": "Обрати об'єкт",
+				className: "h-11 w-full max-w-full rounded-xl border border-neutral-300 bg-white px-3.5 text-sm font-medium text-neutral-900 sm:w-auto",
+				children: myListings.map((l) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", {
+					value: l.id,
+					children: [
+						l.title,
+						" (",
+						l.city,
+						")"
+					]
+				}, l.id))
+			}) : activeListing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "max-w-full truncate rounded-xl border border-neutral-200/80 bg-white/85 px-4 py-2 text-sm font-semibold text-neutral-900",
+				children: [
+					activeListing.title,
+					" · ",
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "font-normal text-neutral-500",
+						children: activeListing.city
+					})
+				]
+			}) : null]
+		}), !activeListing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "glass-sheet rounded-3xl p-10 text-center",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Calendar, { className: "mx-auto size-10 text-[#0F4C45]" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "mt-4 font-display text-lg font-semibold text-neutral-950",
+					children: "Спершу додайте об'єкт житла"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "mt-1 text-sm text-neutral-600",
+					children: "Після створення об'єкта тут з'явиться інтерактивний календар доступності та цін."
+				})
+			]
+		}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "grid w-full min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "w-full min-w-0 space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					"data-testid": "host-calendar-card",
+					className: "mx-auto w-full min-w-0 rounded-3xl border border-white/80 bg-white/85 p-3.5 shadow-xs backdrop-blur-md sm:p-6",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "mb-4 flex items-center justify-between gap-2 sm:mb-5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "min-w-0 truncate font-display text-lg font-semibold capitalize text-neutral-950",
+								children: monthLabel
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex shrink-0 items-center gap-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+									type: "button",
+									size: "icon",
+									variant: "outline",
+									onClick: prevMonth,
+									className: "size-9 rounded-xl bg-white",
+									"aria-label": "Попередній місяць",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronLeft, { className: "size-4" })
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+									type: "button",
+									size: "icon",
+									variant: "outline",
+									onClick: nextMonth,
+									className: "size-9 rounded-xl bg-white",
+									"aria-label": "Наступний місяць",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "size-4" })
+								})]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "mx-auto grid w-full grid-cols-7 gap-1 text-center text-xs font-medium text-neutral-500 sm:gap-1.5",
+							children: WEEKDAYS.map((w) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "min-w-0 py-1",
+								children: w
+							}, w))
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							"data-testid": "host-calendar-grid",
+							className: "mx-auto mt-1 grid w-full grid-cols-7 gap-1 sm:gap-1.5",
+							children: grid.map((iso, idx) => {
+								if (!iso) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "min-w-0" }, `empty-${idx}`);
+								const dayNum = Number(iso.slice(-2));
+								const isBooked = bookedDates.has(iso);
+								const isBlocked = blockedSet.has(iso);
+								const dayPrice = priceForDate(activeListing, iso);
+								const isCustomPrice = dayPrice !== activeListing.price;
+								const blockNote = activeListing.blockedReasons?.[iso];
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => handleToggleDay(iso),
+									title: isBooked ? "Заброньовано гостем" : isBlocked ? blockNote || "Закрито власником" : `Вільно · ${money(dayPrice)}`,
+									className: cn("flex min-h-[48px] w-full min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border px-0.5 py-1 text-xs transition-all tabular-nums sm:min-h-[56px] sm:px-1", isBooked ? "border-emerald-300 bg-emerald-100/90 text-emerald-950" : isBlocked ? "border-neutral-300 bg-neutral-200/85 text-neutral-500" : isCustomPrice ? "border-amber-300 bg-amber-50/75 text-neutral-950 hover:border-[#0F4C45]" : "border-neutral-200/80 bg-white text-neutral-900 hover:border-[#0F4C45] hover:bg-[#0F4C45]/5"),
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: cn("font-semibold leading-none", isBlocked && "line-through"),
+										children: dayNum
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "mt-1 max-w-full truncate text-[9px] leading-none opacity-80 sm:text-[10px]",
+										children: isBooked ? "Бронь" : isBlocked ? "Закр." : `${dayPrice}₴`
+									})]
+								}, iso);
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "mt-5 flex flex-wrap items-center gap-4 border-t border-neutral-200/70 pt-4 text-xs text-neutral-600",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "inline-flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "size-3 rounded-sm border border-neutral-300 bg-white" }), " Вільно"]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "inline-flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "size-3 rounded-sm bg-emerald-200" }), " Заброньовано"]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "inline-flex items-center gap-1.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "size-3 rounded-sm bg-neutral-300" }), " Закрито"]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "inline-flex items-center gap-1.5",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "size-3 rounded-sm border border-amber-300 bg-amber-100" }),
+										" ",
+										"Сезонна ціна"
+									]
+								})
+							]
+						})
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "w-full min-w-0 space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+							className: "font-display text-base font-semibold text-neutral-950",
+							children: "Масове закриття або відкриття періоду"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 gap-2.5 sm:grid-cols-3",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+									type: "date",
+									value: blockFrom,
+									onChange: (e) => setBlockFrom(e.target.value),
+									"aria-label": "Початок періоду",
+									className: "h-10 w-full min-w-0 rounded-xl bg-white"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+									type: "date",
+									value: blockTo,
+									onChange: (e) => setBlockTo(e.target.value),
+									"aria-label": "Кінець періоду",
+									className: "h-10 w-full min-w-0 rounded-xl bg-white"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+									value: blockReason,
+									onChange: (e) => setBlockReason(e.target.value),
+									placeholder: "Причина (напр. ремонт)",
+									className: "h-10 w-full min-w-0 rounded-xl bg-white"
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+								type: "button",
+								size: "sm",
+								onClick: () => handleBatchAvailability("block"),
+								className: "h-9 rounded-xl bg-neutral-950 text-white",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "size-3.5" }), " Закрити період"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+								type: "button",
+								size: "sm",
+								variant: "outline",
+								onClick: () => handleBatchAvailability("unblock"),
+								className: "h-9 rounded-xl bg-white",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LockOpen, { className: "size-3.5" }), " Відкрити період"]
+							})]
+						})
+					]
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "w-full min-w-0 space-y-5",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: handleSavePricing,
+					className: "space-y-4 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+							className: "font-display text-base font-semibold text-neutral-950",
+							children: "Базовий тариф"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+							className: "block space-y-1 text-sm",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "font-medium text-neutral-700",
+								children: "Ціна за ніч (UAH)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								type: "number",
+								min: 1,
+								value: priceInput,
+								onChange: (e) => setPriceInput(e.target.value),
+								className: "h-11 rounded-xl bg-white tabular-nums"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+							className: "block space-y-1 text-sm",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "font-medium text-neutral-700",
+								children: "Мінімум ночей"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								type: "number",
+								min: 1,
+								max: 90,
+								value: minNightsInput,
+								onChange: (e) => setMinNightsInput(e.target.value),
+								className: "h-11 rounded-xl bg-white tabular-nums"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+							type: "submit",
+							className: "h-10 w-full rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]",
+							children: "Зберегти тариф"
+						})
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: handleAddSeason,
+					className: "space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+							className: "font-display text-base font-semibold text-neutral-950",
+							children: "Сезонна або святкова ціна"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "grid grid-cols-1 gap-2 sm:grid-cols-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								type: "date",
+								value: seasonFrom,
+								onChange: (e) => setSeasonFrom(e.target.value),
+								className: "h-10 w-full min-w-0 rounded-xl bg-white"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								type: "date",
+								value: seasonTo,
+								onChange: (e) => setSeasonTo(e.target.value),
+								className: "h-10 w-full min-w-0 rounded-xl bg-white"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+							type: "number",
+							min: 1,
+							value: seasonPrice,
+							onChange: (e) => setSeasonPrice(e.target.value),
+							placeholder: "Ціна за ніч (UAH)",
+							className: "h-10 rounded-xl bg-white tabular-nums"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+							value: seasonLabel,
+							onChange: (e) => setSeasonLabel(e.target.value),
+							placeholder: "Назва (напр. Святковий сезон)",
+							className: "h-10 rounded-xl bg-white"
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+							type: "submit",
+							variant: "outline",
+							className: "h-10 w-full rounded-xl bg-white",
+							children: "Додати сезонну ціну"
+						}),
+						activeListing.seasonal.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "space-y-1.5 border-t border-neutral-200/70 pt-3",
+							children: activeListing.seasonal.map((sp) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 rounded-xl bg-neutral-50 px-3 py-2 text-xs tabular-nums",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "min-w-0",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "truncate font-medium text-neutral-900",
+										children: [sp.label ? `${sp.label} · ` : "", fmtRange(sp.from, sp.to)]
+									})
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex shrink-0 items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-semibold text-neutral-950",
+										children: money(sp.price)
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => handleDeleteSeason(sp.id),
+										"aria-label": "Видалити сезонну ціну",
+										className: "text-neutral-400 transition-colors hover:text-red-600",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "size-3.5" })
+									})]
+								})]
+							}, sp.id))
+						})
+					]
+				})]
+			})]
+		})]
+	});
+}
+function HostPricingPage() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HostCalendarPage, {});
+}
+function HostBookingsPage({ defaultSection = "bookings" }) {
+	const app = useApp();
+	const { t } = useI18n();
+	const me = currentUser(app);
+	const deepLinkBookingId = useBookingDeepLinkParam();
+	const todayIso = toISODate(/* @__PURE__ */ new Date());
+	const [section, setSection] = (0, import_react.useState)(defaultSection);
+	const [statusFilter, setStatusFilter] = (0, import_react.useState)("all");
+	const [selectedBookingId, setSelectedBookingId] = (0, import_react.useState)(deepLinkBookingId);
+	(0, import_react.useEffect)(() => {
+		setSection(defaultSection);
+	}, [defaultSection]);
+	const myBookings = (0, import_react.useMemo)(() => app.bookings.filter((b) => !b.isTest && isHostOfRecord(b, me)).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")), [app.bookings, me]);
+	(0, import_react.useEffect)(() => {
+		if (!deepLinkBookingId) return;
+		if (myBookings.some((b) => b.id === deepLinkBookingId)) {
+			setSection("bookings");
+			setStatusFilter("all");
+			setSelectedBookingId(deepLinkBookingId);
+		}
+	}, [deepLinkBookingId, myBookings]);
+	const commissionByBooking = (0, import_react.useMemo)(() => {
+		const map = /* @__PURE__ */ new Map();
+		for (const c of app.commissionEntries ?? []) if (!c.isTest) map.set(c.bookingId, c);
+		return map;
+	}, [app.commissionEntries]);
+	const isAwaitingConfirm = (b) => {
+		const st = computeBookingStage(b, todayIso);
+		return !st.isClosedWithoutStay && st.stageIndex === 4;
+	};
+	const counts = (0, import_react.useMemo)(() => ({
+		all: myBookings.length,
+		pending: myBookings.filter((b) => b.status === "pending").length,
+		active: myBookings.filter((b) => (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b)).length,
+		awaiting_confirm: myBookings.filter(isAwaitingConfirm).length,
+		completed: myBookings.filter((b) => b.status === "completed" || b.status === "early_checkout").length,
+		cancelled: myBookings.filter((b) => [
+			"cancelled",
+			"rejected",
+			"no_show"
+		].includes(b.status)).length
+	}), [myBookings, todayIso]);
+	const shownBookings = (0, import_react.useMemo)(() => myBookings.filter((b) => {
+		if (statusFilter === "pending") return b.status === "pending";
+		if (statusFilter === "active") return (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b);
+		if (statusFilter === "awaiting_confirm") return isAwaitingConfirm(b);
+		if (statusFilter === "completed") return b.status === "completed" || b.status === "early_checkout";
+		if (statusFilter === "cancelled") return [
+			"cancelled",
+			"rejected",
+			"no_show"
+		].includes(b.status);
+		return true;
+	}), [
+		myBookings,
+		statusFilter,
+		todayIso
+	]);
+	const activeDetailBooking = (0, import_react.useMemo)(() => {
+		if (selectedBookingId) {
+			const found = myBookings.find((b) => b.id === selectedBookingId);
+			if (found) return found;
+		}
+		if (shownBookings.length === 1) return shownBookings[0];
+		return null;
+	}, [
+		selectedBookingId,
+		myBookings,
+		shownBookings
+	]);
+	const myThreads = (0, import_react.useMemo)(() => {
+		if (!me) return [];
+		return app.threads.filter((tr) => tr.hostId === me.id || me.uid && tr.hostUid === me.uid).sort((a, b) => (b.messages.at(-1)?.at ?? "").localeCompare(a.messages.at(-1)?.at ?? ""));
+	}, [app.threads, me]);
+	const [selectedThreadId, setSelectedThreadId] = (0, import_react.useState)(null);
+	const [replyDraft, setReplyDraft] = (0, import_react.useState)("");
+	const activeThread = myThreads.find((tr) => tr.id === selectedThreadId) ?? myThreads[0] ?? null;
+	const handleConfirm = (booking) => {
+		try {
+			setBookingStatus(booking.id, "confirmed");
+			toast.success("Заявку на бронювання підтверджено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити");
+		}
+	};
+	const handleReject = (booking, reason) => {
+		try {
+			rejectBooking(booking.id, reason || "Обрані дати недоступні");
+			toast.success("Заявку відхилено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося відхилити");
+		}
+	};
+	const handleStayHappened = (booking) => {
+		try {
+			if (confirmOwnerStayOutcome(booking.id, "completed").idempotent) toast.info("Проживання вже підтверджено раніше");
+			else toast.success(t("bookingUi.hostConfirmedStay"));
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити проживання");
+		}
+	};
+	const handleStayDidNotHappen = (booking, reason) => {
+		try {
+			if (confirmOwnerStayOutcome(booking.id, "no_show", { note: reason }).idempotent) toast.info("Бронювання вже закрито як таке, що не відбулося");
+			else toast.success(t("bookingUi.hostMarkedNoShow"));
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус бронювання");
+		}
+	};
+	const handleToggleOnsitePaid = (booking, paid) => {
+		try {
+			updateHostPaymentStatus(booking.id, paid ? "owner_confirmed" : "awaiting_onsite", paid ? "Власник позначив пряму оплату отриманою" : "Власник зняв позначку про отримання оплати");
+			toast.success(paid ? "Позначено як оплачено на місці" : "Позначку оплати оновлено");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус оплати");
+		}
+	};
+	const handleSendMessage = () => {
+		if (!activeThread || !replyDraft.trim()) return;
+		try {
+			sendThreadMessage(activeThread.id, replyDraft.trim(), "host");
+			setReplyDraft("");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Не вдалося надіслати");
+		}
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "space-y-6",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+				className: "font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl",
+				children: section === "bookings" ? t("host.nav.bookings") : section === "messages" ? t("roleMenu.messages") : t("roleMenu.notifications")
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+				className: "mt-1 text-sm text-slate-600 tabular-nums",
+				children: [
+					"Усього бронювань: ",
+					myBookings.length,
+					" · Очікують підтвердження:",
+					" ",
+					counts.awaiting_confirm,
+					" · Чати: ",
+					myThreads.length
+				]
+			})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "inline-flex rounded-xl border border-slate-200/80 bg-white p-1",
+				children: [
+					{
+						id: "bookings",
+						label: t("host.nav.bookings"),
+						icon: Calendar
+					},
+					{
+						id: "messages",
+						label: t("traveler.nav.chatsShort"),
+						icon: MessageSquare
+					},
+					{
+						id: "notifications",
+						label: t("roleMenu.notifications"),
+						icon: Bell
+					}
+				].map((item) => {
+					const Icon = item.icon;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => setSection(item.id),
+						className: cn("inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-all", section === item.id ? "bg-slate-950 text-white" : "text-slate-600 hover:text-slate-950"),
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { className: "size-4" }),
+							" ",
+							item.label
+						]
+					}, item.id);
+				})
+			})]
+		}), section === "notifications" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NotificationsView, { role: "host" }) : section === "messages" ? myThreads.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "rounded-3xl border border-slate-200/80 bg-white p-10 text-center",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MessageSquare, { className: "mx-auto size-10 text-[#1A6EF5]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+				className: "mt-4 font-display text-lg font-semibold text-slate-950",
+				children: "Повідомлень поки немає"
+			})]
+		}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "grid gap-4 overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-2xs md:grid-cols-[260px_1fr]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("aside", {
+				className: "divide-y divide-slate-200/70 border-b border-slate-200/70 md:border-r md:border-b-0",
+				children: myThreads.map((tr) => {
+					const guest = app.users.find((u) => u.id === tr.travelerId || tr.travelerUid && u.uid === tr.travelerUid);
+					const listing = app.listings.find((l) => l.id === tr.listingId);
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => {
+							setSelectedThreadId(tr.id);
+							markThreadRead(tr.id);
+						},
+						className: cn("w-full p-4 text-left transition-colors", activeThread?.id === tr.id ? "bg-[#EFF6FF]" : "hover:bg-slate-50"),
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "truncate text-sm font-semibold text-slate-950",
+								children: guest?.name ?? "Гість"
+							}),
+							listing && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "truncate text-[11px] text-[#1A6EF5]",
+								children: listing.title
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-0.5 truncate text-xs text-slate-500",
+								children: tr.messages.at(-1)?.text ?? "Немає повідомлень"
+							})
+						]
+					}, tr.id);
+				})
+			}), activeThread && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex min-h-[360px] flex-col",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "flex-1 space-y-3 overflow-y-auto p-5",
+					children: activeThread.messages.map((m, idx) => {
+						const mine = m.from === "host";
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: cn("flex", mine ? "justify-end" : "justify-start"),
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: cn("max-w-[80%] rounded-2xl px-4 py-2.5 text-sm", mine ? "bg-[#1A6EF5] text-white" : "bg-slate-100 text-slate-900"),
+								children: m.text
+							})
+						}, `${m.at}-${idx}`);
+					})
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex gap-2 border-t border-slate-200/70 p-4",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+						value: replyDraft,
+						onChange: (e) => setReplyDraft(e.target.value),
+						onKeyDown: (e) => {
+							if (e.key === "Enter" && !e.shiftKey) {
+								e.preventDefault();
+								handleSendMessage();
+							}
+						},
+						placeholder: "Відповісти гостю…",
+						className: "h-11 rounded-xl bg-white"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+						type: "button",
+						onClick: handleSendMessage,
+						disabled: !replyDraft.trim(),
+						className: "h-11 rounded-xl bg-[#1A6EF5] px-4 text-white hover:bg-[#155AD0]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Send, { className: "size-4" })
+					})]
+				})]
+			})]
+		}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "space-y-4",
+			children: [!activeDetailBooking && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white p-1",
+				children: [
+					{
+						id: "all",
+						label: t("common.all"),
+						count: counts.all
+					},
+					{
+						id: "pending",
+						label: "Заявки",
+						count: counts.pending
+					},
+					{
+						id: "active",
+						label: "Активні",
+						count: counts.active
+					},
+					{
+						id: "awaiting_confirm",
+						label: "Очікують підтвердження",
+						count: counts.awaiting_confirm
+					},
+					{
+						id: "completed",
+						label: "Завершені",
+						count: counts.completed
+					},
+					{
+						id: "cancelled",
+						label: "Скасовані / Не відбулися",
+						count: counts.cancelled
+					}
+				].map((f) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => {
+						setStatusFilter(f.id);
+						setSelectedBookingId(null);
+					},
+					className: cn("inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors", statusFilter === f.id ? "bg-slate-950 text-white" : "text-slate-600 hover:text-slate-950"),
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: f.label }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "tabular-nums text-xs opacity-75",
+						children: f.count
+					})]
+				}, f.id))
+			}), shownBookings.length === 0 && !activeDetailBooking ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "rounded-3xl border border-slate-200/80 bg-white p-10 text-center",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+					className: "font-display text-lg font-semibold text-slate-950",
+					children: "Бронювань у цьому фільтрі немає"
+				})
+			}) : activeDetailBooking ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookingDetailView, {
+				booking: activeDetailBooking,
+				listing: app.listings.find((l) => l.id === activeDetailBooking.listingId),
+				traveler: app.users.find((u) => u.id === activeDetailBooking.travelerId || activeDetailBooking.travelerUid && u.uid === activeDetailBooking.travelerUid),
+				commissionEntry: commissionByBooking.get(activeDetailBooking.id),
+				viewerRole: "host",
+				...myBookings.length > 1 ? { onBack: () => setSelectedBookingId(null) } : {},
+				onAcceptRequest: handleConfirm,
+				onRejectRequest: handleReject,
+				onConfirmStayHappened: handleStayHappened,
+				onConfirmStayDidNotHappen: handleStayDidNotHappen,
+				onToggleOnsitePaid: handleToggleOnsitePaid,
+				onMessage: () => setSection("messages")
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "space-y-3",
+				children: shownBookings.map((b) => {
+					const listing = app.listings.find((l) => l.id === b.listingId);
+					const guest = app.users.find((u) => u.id === b.travelerId || b.travelerUid && u.uid === b.travelerUid);
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookingListCard, {
+						booking: b,
+						listing,
+						counterpartName: guest?.name,
+						counterpartRoleLabel: t("bookingUi.guestLabel"),
+						commissionEntry: commissionByBooking.get(b.id),
+						onSelect: () => setSelectedBookingId(b.id)
+					}, b.id);
+				})
+			})]
+		})]
+	});
+}
+function HostRequestsPage() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HostBookingsPage, { defaultSection: "bookings" });
+}
+function HostGuestsPage() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HostBookingsPage, { defaultSection: "bookings" });
+}
+function HostMessagesPage() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HostBookingsPage, { defaultSection: "messages" });
+}
+//#endregion
+export { HostBookingsPage, HostCalendarPage, HostGuestsPage, HostMessagesPage, HostPricingPage, HostRequestsPage };

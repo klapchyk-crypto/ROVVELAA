@@ -5,26 +5,22 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Bath = createLucideIcon("bath", [
+var BedDouble = createLucideIcon("bed-double", [
 	["path", {
-		d: "M10 4 8 6",
-		key: "1rru8s"
+		d: "M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8",
+		key: "1k78r4"
 	}],
 	["path", {
-		d: "M17 19v2",
-		key: "ts1sot"
+		d: "M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4",
+		key: "fb3tl2"
 	}],
 	["path", {
-		d: "M2 12h20",
-		key: "9i4pu4"
+		d: "M12 4v6",
+		key: "1dcgq2"
 	}],
 	["path", {
-		d: "M7 19v2",
-		key: "12npes"
-	}],
-	["path", {
-		d: "M9 5 7.621 3.621A2.121 2.121 0 0 0 4 5v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5",
-		key: "14ym8i"
+		d: "M2 18h20",
+		key: "ajqnye"
 	}]
 ]);
 /**
@@ -33,40 +29,9 @@ var Bath = createLucideIcon("bath", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Flag = createLucideIcon("flag", [["path", {
-	d: "M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528",
-	key: "1jaruq"
+var Star = createLucideIcon("star", [["path", {
+	d: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z",
+	key: "r04s7s"
 }]]);
-/**
-* @license lucide-react v0.575.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
-var Images = createLucideIcon("images", [
-	["path", {
-		d: "m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16",
-		key: "9kzy35"
-	}],
-	["path", {
-		d: "M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2",
-		key: "1t0f0t"
-	}],
-	["circle", {
-		cx: "13",
-		cy: "7",
-		r: "1",
-		fill: "currentColor",
-		key: "1obus6"
-	}],
-	["rect", {
-		x: "8",
-		y: "2",
-		width: "14",
-		height: "14",
-		rx: "2",
-		key: "1gvhby"
-	}]
-]);
 //#endregion
-export { Flag as n, Bath as r, Images as t };
+export { BedDouble as n, Star as t };

@@ -445,30 +445,14 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     setBookingStatus(b2Id, "rejected", { reason: "Дати вже зайняті" });
     expect(getState().bookings.find((b) => b.id === b2Id)?.status).toBe("rejected");
 
-    // 3. Host confirms stay -> awaiting traveler confirmation (no commission yet)
-    const hostConfirm = submitStayConfirmation(b1Id, "host", "confirmed");
-    expect(hostConfirm.status).toBe("awaiting_stay_confirmation");
-    expect(hostConfirm.commissionAccrued).toBe(false);
+    // 3. Before checkout date, owner stay confirmation is blocked with zero commission
+    expect(() => submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: "2027-07-12" })).toThrow();
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b1Id)).toBe(false);
 
-    // 4. Traveler confirms stay -> completed + commission accrues at admin-configured rate
-    setState((s) => ({ ...s, role: "traveler" }));
-    setAuthSessionForTests({
-      uid: DEMO_ACCOUNT.traveler,
-      email: "traveler@rovvela.test",
-      displayName: "Олена",
-      photoURL: null,
-      emailVerified: true,
-      isAdmin: false,
-      accountRole: "traveler",
-      canHost: false,
-      authReady: true,
-      syncing: false,
-    });
-
-    const travelerConfirm = submitStayConfirmation(b1Id, "traveler", "confirmed");
-    expect(travelerConfirm.status).toBe("completed");
-    expect(travelerConfirm.commissionAccrued).toBe(true);
+    // 4. On checkout date, owner confirms stay -> completed + commission accrues once at admin-configured rate
+    const hostConfirm = submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: "2027-07-13" });
+    expect(hostConfirm.status).toBe("completed");
+    expect(hostConfirm.commissionAccrued).toBe(true);
 
     const finalState = getState();
     const accrued = (finalState.commissionEntries ?? []).find((c) => c.bookingId === b1Id);

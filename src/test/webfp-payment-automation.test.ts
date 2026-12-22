@@ -38,6 +38,7 @@ import {
   saveHostPayoutSettings,
   setBookingStatus,
   setRole,
+  submitStayConfirmation,
   updateListingCommissionOverride,
   updateSettings,
 } from "@/modules/shared/store";
@@ -1037,7 +1038,7 @@ describe("WebFP (WayForPay) Full Payment Automation — 13 Required Scenarios", 
     const bId = createBooking(hostListing.id, from, to, 2, { initialStatus: "awaiting_payment" });
     recordBookingPaymentConfirmed(bId, "ORD-PAYOUT-1", "wayforpay", "test", "AUTH-900");
     setRole("host");
-    setBookingStatus(bId, "completed");
+    submitStayConfirmation(bId, "host", "confirmed", { referenceDate: to });
 
     const myBookings = getState().bookings.filter((b) => isHostOfRecord(b, hostUser));
     const myBookingIds = new Set(myBookings.map((b) => b.id));

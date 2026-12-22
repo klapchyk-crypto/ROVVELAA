@@ -477,28 +477,21 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b3Id)).toBe(false);
 
     // =========================================================================
-    // PHASE C: 10% DIRECT-TO-OWNER COMMISSION DUAL-CONFIRMATION LIFECYCLE
+    // PHASE C: 10% DIRECT-TO-OWNER POST-CHECKOUT OWNER STAY CONFIRMATION
     // =========================================================================
-    // Host marks check-in for B1
-    markBookingCheckedIn(b1Id);
-    expect(getState().bookings.find((b) => b.id === b1Id)?.status).toBe("checked_in");
-
-    // Step 3: Traveler confirms direct payment to host & stay (ONLY 1 side so far!)
+    // Traveler cannot confirm stay; Owner cannot confirm before checkout date
     loginAs(travelerUser);
-    const travConfirm = submitStayConfirmation(b1Id, "traveler", "confirmed", {
-      note: "Оплатив власнику готівкою на місці, все чудово",
-    });
-    expect(travConfirm.status).toBe("awaiting_stay_confirmation");
-    expect(travConfirm.commissionAccrued).toBe(false);
-    // CRITICAL: Single-side confirmation MUST NOT accrue commission!
+    expect(() => submitStayConfirmation(b1Id, "traveler", "confirmed", { referenceDate: b1To })).toThrow();
+    loginAs(hostUser);
+    expect(() => submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: b1From })).toThrow();
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === b1Id)).toHaveLength(
       0,
     );
 
-    // Step 4 & 5: Host ALSO confirms receiving direct payment & stay -> Paid + Completed + 10% Commission!
-    loginAs(hostUser);
+    // On/after checkout date, owner confirms «Проживання відбулося» -> Completed + 10% Commission!
     const hostConfirm = submitStayConfirmation(b1Id, "host", "confirmed", {
-      note: "Отримав повну оплату на місці",
+      note: "Проживання відбулося",
+      referenceDate: b1To,
     });
     expect(hostConfirm.status).toBe("completed");
     expect(hostConfirm.commissionAccrued).toBe(true);
@@ -524,25 +517,25 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     expect(entry.paidAmount).toBe(0);
     expect(entry.status).toBe("unpaid");
 
-    // Anti-duplication check: trying to re-complete MUST NOT duplicate commission
+    // Anti-duplication check: repeat confirmation or admin re-complete MUST NOT duplicate commission
+    submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: addDays(b1To, 1) });
     loginAs(adminUser);
     setBookingStatus(b1Id, "completed");
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === b1Id)).toHaveLength(
       1,
     );
 
-    // Verify no-show (B4) accrues 0 commission
+    // Verify no-show (B4) on/after checkout date accrues 0 commission
     loginAs(hostUser);
-    submitStayConfirmation(b4Id, "host", "no_show", { note: "Гість не заїхав" });
-    loginAs(travelerUser);
-    submitStayConfirmation(b4Id, "traveler", "no_show", { note: "Не зміг приїхати" });
+    submitStayConfirmation(b4Id, "host", "no_show", {
+      note: "Гість не заїхав",
+      referenceDate: b4To,
+    });
     expect(getState().bookings.find((b) => b.id === b4Id)?.status).toBe("no_show");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b4Id)).toBe(false);
 
-    // Verify disputed booking accrues 0 automatic commission
+    // Verify future booking accrues 0 automatic commission
     const b5Id = createBooking(apartmentId, addDays(today, 40), addDays(today, 42), 2);
-    openBookingDispute(b5Id, "payment", "Неузгоджена сума");
-    expect(getState().bookings.find((b) => b.id === b5Id)?.status).toBe("needs_review");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b5Id)).toBe(false);
 
     // Step 7: Host sees commission debt = 1,050 UAH & notifies transfer
@@ -639,10 +632,10 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
 
     loginAs(travelerUser);
     const today = toISODate(new Date());
-    const bookingId = createBooking(listingId, addDays(today, 10), addDays(today, 13), 2);
-    submitStayConfirmation(bookingId, "traveler", "confirmed");
+    const uiCheckout = addDays(today, 13);
+    const bookingId = createBooking(listingId, addDays(today, 10), uiCheckout, 2);
     loginAs(hostUser);
-    submitStayConfirmation(bookingId, "host", "confirmed");
+    submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: uiCheckout });
 
     // 1. Traveler Cabinet UI (/account/bookings)
     loginAs(travelerUser);
@@ -650,9 +643,8 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     loginAs(travelerUser);
     await waitFor(() => {
       expect(screen.getByText(/Вілла Карпатський Світанок/i)).toBeTruthy();
-      expect(
-        screen.getByText(/Обидві сторони підтвердили проживання та пряму оплату/i),
-      ).toBeTruthy();
+      expect(screen.getByTestId(`booking-detail-${bookingId}`)).toBeTruthy();
+      expect(screen.getByTestId(`booking-stepper-${bookingId}`)).toBeTruthy();
       expect(screen.getByTestId("traveler-mobile-bottom-nav")).toBeTruthy();
     });
     cleanup();

@@ -238,7 +238,7 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(getState().bookings.find((b) => b.id === bid)?.hostPaymentStatus).toBe("disputed");
   });
 
-  it("3. completes stay only after dual-side confirmation, accrues commission strictly once, and prevents duplicate accruals", () => {
+  it("3. completes stay only on/after checkout by owner, accrues commission strictly once, and prevents duplicate accruals", () => {
     const host = getState().users.find((u) => u.role === "host")!;
     const listing = getState().listings.find((l) => l.status === "published" && l.hostId === host.id)!;
     const from = addDays(toISODate(new Date()), 30);
@@ -247,23 +247,21 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     setRole("traveler");
     const bid = createBooking(listing.id, from, to, 2);
 
-    // Host confirms check-in and confirms stay completed (only 1 side so far -> awaiting_stay_confirmation, NO commission yet)
+    // Traveler cannot confirm stay outcome; Owner cannot confirm before checkout date
+    expect(() => submitStayConfirmation(bid, "traveler", "confirmed", { referenceDate: to })).toThrow();
     setRole("host");
-    markBookingCheckedIn(bid);
-    const hostRes = submitStayConfirmation(bid, "host", "confirmed", {
-      note: "Гості виїхали вчасно, зауважень немає",
-    });
-    expect(hostRes.status).toBe("awaiting_stay_confirmation");
-    expect(hostRes.commissionAccrued).toBe(false);
+    expect(() =>
+      submitStayConfirmation(bid, "host", "confirmed", { referenceDate: addDays(to, -1) }),
+    ).toThrow();
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bid)).toBe(false);
 
-    // Traveler also confirms stay -> status becomes completed & commission accrued ONCE
-    setRole("traveler");
-    const travRes = submitStayConfirmation(bid, "traveler", "confirmed", {
-      note: "Все пройшло чудово!",
+    // On checkout date, owner confirms «Проживання відбулося» -> completed & commission accrued ONCE
+    const hostRes = submitStayConfirmation(bid, "host", "confirmed", {
+      note: "Гості виїхали вчасно, зауважень немає",
+      referenceDate: to,
     });
-    expect(travRes.status).toBe("completed");
-    expect(travRes.commissionAccrued).toBe(true);
+    expect(hostRes.status).toBe("completed");
+    expect(hostRes.commissionAccrued).toBe(true);
 
     const entries = (getState().commissionEntries ?? []).filter((c) => c.bookingId === bid);
     expect(entries).toHaveLength(1);
@@ -272,58 +270,48 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(entry.commissionAmount).toBe(completedBooking.commission);
     expect(entry.status).toBe("unpaid");
     expect(entry.paidAmount).toBe(0);
+    // Direct-to-owner payment must NOT be auto-marked paid
+    expect(completedBooking.hostPaymentStatus).toBe("awaiting_onsite");
+    expect(completedBooking.paymentStatus).not.toBe("paid");
 
-    // Anti-duplication guard: admin re-setting status to completed cannot create a 2nd commission entry
+    // Anti-duplication guard: repeat owner confirmation and admin re-setting status cannot create a 2nd commission entry
+    const repeatRes = submitStayConfirmation(bid, "host", "confirmed", { referenceDate: addDays(to, 1) });
+    expect(repeatRes.idempotent).toBe(true);
     setRole("admin");
     setBookingStatus(bid, "completed");
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === bid)).toHaveLength(1);
   });
 
-  it("4. escalates disagreements, early checkout, and silence past deadline to needs_review without auto-completing or accruing commission", () => {
+  it("4. keeps unanswered post-checkout bookings in awaiting_stay_confirmation without auto-completing, accruing commission, or escalating to disputes", () => {
     const host = getState().users.find((u) => u.role === "host")!;
     const listing = getState().listings.find((l) => l.status === "published" && l.hostId === host.id)!;
 
-    // Case A: Disagreement (host says confirmed, traveler reports issue) -> needs_review, zero commission
-    setRole("traveler");
-    const bDispute = createBooking(listing.id, addDays(toISODate(new Date()), 40), addDays(toISODate(new Date()), 43), 2);
-    setRole("host");
-    submitStayConfirmation(bDispute, "host", "confirmed");
-    setRole("traveler");
-    const issueRes = submitStayConfirmation(bDispute, "traveler", "issue", {
-      note: "Не було води першу добу",
-    });
-    expect(issueRes.status).toBe("needs_review");
-    expect(issueRes.commissionAccrued).toBe(false);
-    expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bDispute)).toBe(false);
-
-    // Case B: Early checkout -> needs_review, zero automatic commission
-    const bEarly = createBooking(listing.id, addDays(toISODate(new Date()), 45), addDays(toISODate(new Date()), 49), 2);
-    setRole("host");
-    const earlyRes = submitStayConfirmation(bEarly, "host", "early_checkout", {
-      note: "Гості виїхали на 2 дні раніше",
-      actualNights: 2,
-    });
-    expect(earlyRes.status).toBe("needs_review");
-    expect(earlyRes.commissionAccrued).toBe(false);
-    expect(getState().bookings.find((b) => b.id === bEarly)?.actualNights).toBe(2);
-
-    // Case C: Silence past checkout + confirmation window -> NEVER auto-completes, escalates to needs_review
     setRole("traveler");
     const fromSilent = addDays(toISODate(new Date()), 55);
     const toSilent = addDays(toISODate(new Date()), 57);
     const bSilent = createBooking(listing.id, fromSilent, toSilent, 2);
 
-    // Run automation right after checkout -> transitions to awaiting_stay_confirmation & requests confirmation
+    // Run automation on checkout date -> transitions to awaiting_stay_confirmation & notifies owner only
     const afterCheckout = runStayAndCommissionAutomation(toSilent);
     expect(afterCheckout.stayConfirmationRequested).toBeGreaterThanOrEqual(1);
     expect(getState().bookings.find((b) => b.id === bSilent)?.status).toBe("awaiting_stay_confirmation");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bSilent)).toBe(false);
+    expect(
+      getState().notifications.some(
+        (n) => n.bookingId === bSilent && n.role === "host" && n.event === "stay_confirmation_request",
+      ),
+    ).toBe(true);
+    expect(
+      getState().notifications.some(
+        (n) => n.bookingId === bSilent && n.role === "traveler" && n.event === "stay_confirmation_request",
+      ),
+    ).toBe(false);
 
-    // Run automation strictly past stayConfirmationWindowDays (default 5 days -> +6 days after checkout)
+    // Run automation past deadline -> stays awaiting_stay_confirmation (NO auto-commission, NO needs_review dispute)
     const pastWindowDate = addDays(toSilent, 6);
     const afterDeadline = runStayAndCommissionAutomation(pastWindowDate);
-    expect(afterDeadline.escalatedToReview).toBeGreaterThanOrEqual(1);
-    expect(getState().bookings.find((b) => b.id === bSilent)?.status).toBe("needs_review");
+    expect(afterDeadline.escalatedToReview).toBe(0);
+    expect(getState().bookings.find((b) => b.id === bSilent)?.status).toBe("awaiting_stay_confirmation");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bSilent)).toBe(false);
   });
 
@@ -395,11 +383,9 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     const b1 = createBooking(listing.id, addDays(today, 10), addDays(today, 14), 2);
     const b2 = createBooking(listing.id, addDays(today, 80), addDays(today, 83), 2);
 
-    // Complete B1 via dual confirmation -> accrues unpaid commission
+    // Complete B1 via post-checkout owner confirmation -> accrues unpaid commission
     setRole("host");
-    submitStayConfirmation(b1, "host", "confirmed");
-    setRole("traveler");
-    submitStayConfirmation(b1, "traveler", "confirmed");
+    submitStayConfirmation(b1, "host", "confirmed", { referenceDate: addDays(today, 14) });
 
     const entry = (getState().commissionEntries ?? []).find((c) => c.bookingId === b1)!;
     expect(entry.status).toBe("unpaid");
@@ -505,14 +491,15 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(bookingIssue(listing, getState().bookings, f1, t1, 2)).toBe("");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bCancel)).toBe(false);
 
-    // B. No-show confirmed by both sides -> frees calendar, zero commission
+    // B. Post-checkout no-show confirmed by owner -> frees calendar, zero commission
     const f2 = addDays(today, 105);
     const t2 = addDays(today, 107);
     const bNoShow = createBooking(listing.id, f2, t2, 2);
     setRole("host");
-    submitStayConfirmation(bNoShow, "host", "no_show", { note: "Гість не приїхав і не вийшов на зв'язок" });
-    setRole("traveler");
-    submitStayConfirmation(bNoShow, "traveler", "no_show", { note: "Не зміг приїхати" });
+    submitStayConfirmation(bNoShow, "host", "no_show", {
+      note: "Гість не приїхав і не вийшов на зв'язок",
+      referenceDate: t2,
+    });
     expect(getState().bookings.find((b) => b.id === bNoShow)?.status).toBe("no_show");
     expect(bookingIssue(listing, getState().bookings, f2, t2, 2)).toBe("");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bNoShow)).toBe(false);

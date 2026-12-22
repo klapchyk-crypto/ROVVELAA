@@ -264,16 +264,11 @@ describe("ROVVELA Cabinets Overhaul E2E — 4-tier commissions, RBAC, calendar, 
     loginAs(TRAVELER_USER);
     const bookingId = createBooking(listingId, "2027-05-01", "2027-05-04", 2);
 
-    // Host confirms booking, checks guest in, confirms direct payment & stay
+    // Host confirms booking, marks onsite payment, and confirms stay on checkout date
     loginAs(HOST_USER);
     setBookingStatus(bookingId, "confirmed");
-    markBookingCheckedIn(bookingId);
     updateHostPaymentStatus(bookingId, "owner_confirmed", "Оплачено готівкою при заїзді");
-    submitStayConfirmation(bookingId, "host", "confirmed");
-
-    // Traveler confirms stay -> completes booking & accrues commission entry
-    loginAs(TRAVELER_USER);
-    submitStayConfirmation(bookingId, "traveler", "confirmed");
+    submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: "2027-05-04" });
 
     let s = getState();
     expect(s.bookings.find((b) => b.id === bookingId)?.status).toBe("completed");
@@ -283,6 +278,7 @@ describe("ROVVELA Cabinets Overhaul E2E — 4-tier commissions, RBAC, calendar, 
     expect(entry.commissionAmount).toBeGreaterThan(0);
 
     // Traveler leaves a review on the completed stay
+    loginAs(TRAVELER_USER);
     addReview(listingId, 5, "Чудове шале, ідеальна чистота та краєвид!");
     expect(getState().reviews.some((r) => r.listingId === listingId && r.rating === 5)).toBe(true);
 
@@ -496,7 +492,7 @@ describe("ROVVELA Cabinets Overhaul E2E — 4-tier commissions, RBAC, calendar, 
     await renderAt("/account/profile");
     loginAs(TRAVELER_USER);
     await waitFor(() => {
-      expect(screen.getByText(/Мій профіль/i)).toBeTruthy();
+      expect(screen.getByRole("heading", { name: /Мій профіль/i })).toBeTruthy();
       expect(screen.getByText(/Стати власником/i)).toBeTruthy();
     });
   });
