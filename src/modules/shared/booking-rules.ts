@@ -117,7 +117,7 @@ export function isValidStayRange(
 
 /** One availability check for catalogue, form and browser-store writes. */
 export function bookingIssue(
-  listing: Pick<Listing, "id" | "minNights" | "guests" | "blockedDates">,
+  listing: Pick<Listing, "id" | "minNights" | "guests" | "blockedDates" | "icalBlocks">,
   bookings: Pick<Booking, "listingId" | "status" | "from" | "to">[],
   from: string,
   to: string,
@@ -134,12 +134,33 @@ export function bookingIssue(
   if (hasBlockedNight(listing.blockedDates, from, to)) {
     return "Частина цих дат закрита власником";
   }
+  // External iCal blocks (Airbnb, Booking.com, other synced calendars)
+  if (listing.icalBlocks && listing.icalBlocks.length > 0) {
+    const conflict = listing.icalBlocks.find(
+      (blk) =>
+        isValidISODate(blk.startDate) &&
+        isValidISODate(blk.endDate) &&
+        from < blk.endDate &&
+        to > blk.startDate,
+    );
+    if (conflict) {
+      const sourceLabel =
+        conflict.sourcePlatform === "airbnb"
+          ? "Airbnb"
+          : conflict.sourcePlatform === "booking"
+            ? "Booking.com"
+            : "зовнішньому календарі";
+      return `Обрані дати зайняті в синхронізованому календарі (${sourceLabel})`;
+    }
+  }
   // Half-open interval [from, to): allows check-out day === next check-in day!
   if (
     bookings.some(
       (b) =>
         b.listingId === listing.id &&
-        (b.status === "confirmed" || b.status === "checked_in") &&
+        (b.status === "confirmed" ||
+          b.status === "checked_in" ||
+          b.status === "awaiting_stay_confirmation") &&
         from < b.to &&
         to > b.from,
     )

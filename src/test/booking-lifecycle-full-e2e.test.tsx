@@ -576,29 +576,29 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
       }),
     }));
 
-    // 1. Guest UI: opens future booking -> sees 5-step stepper & direct-payment info, ZERO check-in/stay/dispute buttons
+    // 1. Guest UI: opens future booking -> sees 5-step stepper & direct-payment info, ZERO commission card & ZERO check-in/stay/dispute buttons
     const guestView = await renderAtPath(`/account/bookings?booking=${futureId}`, () =>
       actAs("traveler", travelerId),
     );
     expect(await screen.findByTestId(`booking-detail-${futureId}`)).toBeTruthy();
     expect(screen.getByTestId(`booking-stepper-${futureId}`)).toBeTruthy();
-    expect(screen.getByTestId(`booking-commission-card-${futureId}`)).toBeTruthy();
+    expect(screen.queryByTestId(`booking-commission-card-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`host-stay-happened-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`host-stay-not-happened-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`traveler-confirm-checkin-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`traveler-confirm-stay-btn-${futureId}`)).toBeNull();
     expect(screen.queryByText(/Відкрити спір/i)).toBeNull();
 
-    // Verify RU and EN translations render cleanly on the live booking detail card
+    // Verify RU and EN translations render cleanly on the live booking detail card without showing commission to traveler
     act(() => setLocale("ru"));
     await waitFor(() => {
       expect(screen.getByText("Важная информация")).toBeTruthy();
-      expect(screen.getByText("Комиссия ROVVELA")).toBeTruthy();
+      expect(screen.queryByText("Комиссия ROVVELA")).toBeNull();
     });
     act(() => setLocale("en"));
     await waitFor(() => {
       expect(screen.getByText("Important information")).toBeTruthy();
-      expect(screen.getByText("ROVVELA Commission")).toBeTruthy();
+      expect(screen.queryByText("ROVVELA Commission")).toBeNull();
     });
     act(() => setLocale("uk"));
     guestView.unmount();

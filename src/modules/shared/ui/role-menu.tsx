@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
   CalendarCheck,
@@ -56,6 +56,8 @@ export function RoleMenu({
   const { t } = useI18n();
   const session = useAuthSession();
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isInsideHostCabinet = pathname === "/host" || pathname.startsWith("/host/");
   const user = currentUser(app);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -292,35 +294,40 @@ export function RoleMenu({
               </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuSeparator />
+            {!isInsideHostCabinet && <DropdownMenuSeparator />}
 
-            {/* Hosting section: either Become a Host (same account) or open Host Cabinet */}
-            {isHost || session.isAdmin ? (
-              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
-                <Link
-                  to="/host"
-                  onClick={() => {
-                    if (!session.isAdmin) setRole("host");
-                    setOpen(false);
-                  }}
+            {/* Hosting section: either Become a Host (same account) or open Host Cabinet (hidden when already in /host/*) */}
+            {!isInsideHostCabinet &&
+              (isHost || session.isAdmin ? (
+                <DropdownMenuItem
+                  asChild
+                  data-testid="role-menu-host-cabinet"
+                  className="min-h-[44px] cursor-pointer rounded-xl px-2.5"
                 >
-                  <KeyRound className="size-4 text-[#0F4C45]" />
-                  <span className="flex-1 font-medium">
-                    {t("roleMenu.hostTitle")}
-                    <span className="block text-[11px] font-normal text-neutral-600">
-                      {t("roleMenu.hostSettlements")}
+                  <Link
+                    to="/host"
+                    onClick={() => {
+                      if (!session.isAdmin) setRole("host");
+                      setOpen(false);
+                    }}
+                  >
+                    <KeyRound className="size-4 text-[#0F4C45]" />
+                    <span className="flex-1 font-medium">
+                      {t("roleMenu.hostTitle")}
+                      <span className="block text-[11px] font-normal text-neutral-600">
+                        {t("roleMenu.hostSettlements")}
+                      </span>
                     </span>
-                  </span>
-                </Link>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
-                <Link to="/host" onClick={() => setOpen(false)}>
-                  <Home className="size-4 text-[#0F4C45]" />
-                  <span className="flex-1 font-medium">{t("roleMenu.becomeHostFull")}</span>
-                </Link>
-              </DropdownMenuItem>
-            )}
+                  </Link>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+                  <Link to="/host" onClick={() => setOpen(false)}>
+                    <Home className="size-4 text-[#0F4C45]" />
+                    <span className="flex-1 font-medium">{t("roleMenu.becomeHostFull")}</span>
+                  </Link>
+                </DropdownMenuItem>
+              ))}
 
             {session.isAdmin && (
               <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">

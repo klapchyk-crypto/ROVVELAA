@@ -1,0 +1,5 @@
+import { n as lazyRoute } from "./lazy-route-D3f_qVF7.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/legal.index-C8bFqY8w.js
+var LegalIndexPage = lazyRoute(() => import("./LegalPages-BD8gqRKF.mjs"), "LegalIndexPage");
+//#endregion
+export { LegalIndexPage as component };

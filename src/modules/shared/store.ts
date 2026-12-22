@@ -56,6 +56,13 @@ import {
   findBookedConflictsInDates,
   isValidISODate,
 } from "./booking-rules";
+import {
+  buildBlocksFromIcsEvents,
+  detectIcalSourcePlatform,
+  generateIcalExportToken,
+  parseIcsEvents,
+  validateIcalFeedUrl,
+} from "./ical";
 import { buildSeed, isDemoEmail, isLegacyDemoListingId, STATE_VERSION } from "./seed";
 import { CANONICAL_UKRAINE_REGIONS } from "./ukraine-geo";
 import {
@@ -118,6 +125,7 @@ import type {
   BookingLock,
   BookingStatus,
   CategoryId,
+  CommissionClaimAllocation,
   CommissionClaimStatus,
   CommissionEntry,
   CommissionPayment,
@@ -131,12 +139,16 @@ import type {
   HostPaymentStatus,
   HostPayoutSettings,
   HostStayConfirmation,
+  IcalCalendarBlock,
+  IcalFeed,
+  IcalSourcePlatform,
   LegalDocSlug,
   LegalDocument,
   LegalDocumentVersion,
   Listing,
   ListingForm,
   ListingStatus,
+  OperatorRequisitesSnapshot,
   NotificationPushStatus,
   Payment,
   PayoutRequest,
@@ -2270,6 +2282,10 @@ export function editListingAsDraft(id: string, initialStep = 1) {
       history: _hi,
       commissionOverridePct: _co,
       deletedAt: _del,
+      icalExportToken: _iet,
+      icalExportTokenRotatedAt: _ietr,
+      icalFeeds: _ifd,
+      icalBlocks: _iblk,
       ...form
     } = l;
     const clampedStep = Math.max(1, Math.min(9, Math.round(initialStep)));
@@ -2371,7 +2387,14 @@ function executeSubmitDraft(options?: {
         existing!.status === "needs_fixes" ||
         (existing!.status === "paused" && existing!.pausedBy === "admin"));
 
-    const status: ListingStatus = requiresAdminRecheck ? "moderation" : safety.status;
+    const status: ListingStatus =
+      adminActor && existing
+        ? existing.status === "published" || existing.status === "paused" || existing.status === "archived"
+          ? existing.status
+          : "published"
+        : requiresAdminRecheck
+          ? "moderation"
+          : safety.status;
     const noteParts: string[] = [];
     if (!safety.passed && safety.reasons.length > 0) {
       noteParts.push(`Автоматична перевірка безпеки: ${safety.reasons.join("; ")}`);
@@ -2384,11 +2407,13 @@ function executeSubmitDraft(options?: {
     }
     const moderationNote = status === "moderation" ? noteParts.join(". ") : "";
 
+    const isAdminEditingOtherListing = Boolean(adminActor && existing);
     const entry = {
       at: now(),
-      actor: me?.name ?? "Власник",
-      action:
-        status === "published"
+      actor: adminActor ? (me?.name ?? "Адміністратор") : (me?.name ?? "Власник"),
+      action: isAdminEditingOtherListing
+        ? "Адміністратор відредагував параметри об'єкта"
+        : status === "published"
           ? d.listingId
             ? "Оновлено та автоматично опубліковано"
             : "Об'єкт створено та автоматично опубліковано"
@@ -2412,9 +2437,13 @@ function executeSubmitDraft(options?: {
         savedListing = {
           ...l,
           ...form,
+          // Strictly preserve original owner & listing identity
+          id: l.id,
+          hostId: l.hostId,
+          ...(l.hostUid ? { hostUid: l.hostUid } : {}),
           category: form.category as CategoryId,
           status,
-          pausedBy: "",
+          pausedBy: status === "paused" ? l.pausedBy : "",
           moderationNote,
           updatedAt: now(),
           history: [...(Array.isArray(l.history) ? l.history : []), entry],
@@ -2443,17 +2472,29 @@ function executeSubmitDraft(options?: {
       listings = [savedListing, ...s.listings];
     }
 
-    const noticeText =
-      status === "published"
+    const targetHostId = existing ? existing.hostId : hostId;
+    const targetHostUid = existing ? (existing.hostUid ?? existing.hostId) : hostUid;
+    const noticeText = isAdminEditingOtherListing
+      ? `Адміністратор оновив дані об'єкта «${form.title}»`
+      : status === "published"
         ? `«${form.title}» автоматично опубліковано та доступне в каталозі`
         : `«${form.title}» направлено на перевірку безпеки${safety.reasons[0] ? `: ${safety.reasons[0]}` : ""}`;
-    createdNotice = createNoticeRecord(hostId, hostUid, noticeText);
-    return notify(
+    createdNotice = createNoticeRecord(targetHostId, targetHostUid, noticeText);
+    const baseNext = notify(
       { ...s, listings, ...(options?.deferClearDraft ? {} : { draft: null }) },
-      hostId,
+      targetHostId,
       createdNotice.text,
       createdNotice,
     );
+    if (isAdminEditingOtherListing) {
+      return audit(
+        baseNext,
+        `Адміністратор відредагував об'єкт «${form.title}»`,
+        listingId,
+        "success",
+      );
+    }
+    return baseNext;
   });
 
   return { listingId, savedListing, isNew, createdNotice, previousState };
@@ -3831,6 +3872,18 @@ export const updateSettings = (patch: Partial<Settings>, reason = "") => {
       ...patch,
       operatorPaymentChannels: validChannels.length > 0 ? validChannels : ["bank_transfer"],
     };
+  }
+  if (patch.operatorActivePaymentMethod !== undefined) {
+    const allowed =
+      patch.operatorActivePaymentMethod === "bank_transfer" ||
+      patch.operatorActivePaymentMethod === "card_transfer" ||
+      patch.operatorActivePaymentMethod === "both"
+        ? patch.operatorActivePaymentMethod
+        : "both";
+    patch = { ...patch, operatorActivePaymentMethod: allowed };
+  }
+  if (patch.operatorPaymentNote !== undefined) {
+    patch = { ...patch, operatorPaymentNote: patch.operatorPaymentNote.trim().slice(0, 600) };
   }
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
@@ -5324,7 +5377,10 @@ export function updateLegalDocument(
         version: patch.version.trim() || d.version,
         effectiveDate: (patch.effectiveDate ?? d.effectiveDate ?? ts.slice(0, 10)).trim(),
         isMandatory: patch.isMandatory ?? d.isMandatory ?? true,
-        requiresLawyerReview: false,
+        requiresLawyerReview:
+          typeof patch.requiresLawyerReview === "boolean"
+            ? patch.requiresLawyerReview
+            : d.requiresLawyerReview,
         updatedAt: ts,
         updatedBy: actor,
       };
@@ -5341,7 +5397,7 @@ export function updateLegalDocument(
       summary: savedDoc.summary,
       content: savedDoc.content,
       isMandatory: savedDoc.isMandatory !== false,
-      requiresLawyerReview: false,
+      requiresLawyerReview: savedDoc.requiresLawyerReview,
       audience: savedDoc.audience ?? "all",
       publishedAt: ts,
       publishedBy: actor,
@@ -6584,6 +6640,20 @@ export function parseSettlementClaim(
     const currency =
       raw["currency"] === "EUR" || raw["currency"] === "USD" ? raw["currency"] : "UAH";
 
+    const rawAllocations = Array.isArray(raw["allocations"])
+      ? (raw["allocations"] as Array<Record<string, unknown>>)
+          .map((item) => ({
+            commissionEntryId: String(item["commissionEntryId"] ?? "").trim(),
+            bookingId: String(item["bookingId"] ?? "").trim(),
+            allocatedAmount: Math.round(Number(item["allocatedAmount"] ?? 0)),
+          }))
+          .filter((a) => a.commissionEntryId && a.bookingId && a.allocatedAmount > 0)
+      : undefined;
+    const rawRequisites =
+      raw["requisitesSnapshot"] && typeof raw["requisitesSnapshot"] === "object"
+        ? (raw["requisitesSnapshot"] as OperatorRequisitesSnapshot)
+        : undefined;
+
     return {
       id: ticket.id,
       ticketId: ticket.id,
@@ -6603,10 +6673,55 @@ export function parseSettlementClaim(
       ...(reviewedAt ? { reviewedAt } : {}),
       ...(reviewedBy ? { reviewedBy } : {}),
       ...(rejectionReason ? { rejectionReason } : {}),
+      ...(raw["isBatch"] === true ? { isBatch: true } : {}),
+      ...(rawAllocations && rawAllocations.length > 0 ? { allocations: rawAllocations } : {}),
+      ...(rawRequisites ? { requisitesSnapshot: rawRequisites } : {}),
     };
   } catch {
     return null;
   }
+}
+
+function buildOperatorRequisitesSnapshot(
+  settings: Settings,
+  method: CommissionPaymentMethod,
+  capturedAt: string,
+): OperatorRequisitesSnapshot {
+  return {
+    capturedAt,
+    method,
+    ...(settings.operatorIban ? { iban: settings.operatorIban } : {}),
+    ...(settings.operatorBankCard ? { bankCard: settings.operatorBankCard } : {}),
+    ...(settings.operatorCardHolder ? { cardHolder: settings.operatorCardHolder } : {}),
+    ...(settings.operatorBankName ? { bankName: settings.operatorBankName } : {}),
+    ...(settings.operatorMfo ? { mfo: settings.operatorMfo } : {}),
+    ...(settings.operatorLegalName ? { legalName: settings.operatorLegalName } : {}),
+    ...(settings.operatorEdrpou ? { edrpou: settings.operatorEdrpou } : {}),
+    ...(settings.operatorPaymentPurposeTemplate
+      ? { purposeTemplate: settings.operatorPaymentPurposeTemplate }
+      : {}),
+    ...(settings.operatorPaymentNote ? { paymentNote: settings.operatorPaymentNote } : {}),
+    ...(settings.operatorCommissionPaymentUrl
+      ? { commissionPaymentUrl: settings.operatorCommissionPaymentUrl }
+      : {}),
+  };
+}
+
+/** Computes total amount already locked by pending_review claims (both single & batch) for a given commission entry. */
+export function getPendingClaimAmountForEntry(s: AppState, entryId: string): number {
+  const claims = getCommissionSettlementClaims(s);
+  let sum = 0;
+  for (const cl of claims) {
+    if (cl.status !== "pending_review") continue;
+    if (cl.allocations && cl.allocations.length > 0) {
+      for (const al of cl.allocations) {
+        if (al.commissionEntryId === entryId) sum += al.allocatedAmount;
+      }
+    } else if (cl.commissionEntryId === entryId) {
+      sum += cl.amount;
+    }
+  }
+  return sum;
 }
 
 /** Returns all host commission payment claims (dedicated table + legacy channel), sorted newest-first. */
@@ -6700,18 +6815,21 @@ export function submitHostCommissionPaymentClaim(
     }
 
     const existingClaims = getCommissionSettlementClaims(s).filter(
-      (cl) => cl.commissionEntryId === entry.id && cl.status === "pending_review",
+      (cl) => cl.status === "pending_review",
     );
     if (
       existingClaims.some(
-        (cl) => cl.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+        (cl) =>
+          (cl.commissionEntryId === entry.id ||
+            cl.allocations?.some((a) => a.commissionEntryId === entry.id)) &&
+          cl.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
       )
     ) {
       throw new Error(
         `Заявка з референсом «${cleanRef}» вже надіслана та очікує підтвердження адміністратора.`,
       );
     }
-    const pendingSum = existingClaims.reduce((acc, cl) => acc + cl.amount, 0);
+    const pendingSum = getPendingClaimAmountForEntry(s, entry.id);
     if (pendingSum + amount > remaining) {
       throw new Error(
         `За цим нарахуванням уже є заявка на ${pendingSum} ${entry.currency} на перевірці. Неможливо подати повторну оплату понад залишок (${remaining} ${entry.currency}).`,
@@ -6722,6 +6840,10 @@ export function submitHostCommissionPaymentClaim(
     hostName = me.name;
     const ts = now();
     const claimId = `SET-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+    const requisitesSnapshot = buildOperatorRequisitesSnapshot(s.settings, input.method, ts);
+    const allocations: CommissionClaimAllocation[] = [
+      { commissionEntryId: entry.id, bookingId: entry.bookingId, allocatedAmount: amount },
+    ];
 
     const resolvedHostUid = me.uid ?? entry.hostUid;
     const newClaim: CommissionSettlementClaim = {
@@ -6740,6 +6862,9 @@ export function submitHostCommissionPaymentClaim(
       note: cleanNote,
       status: "pending_review",
       submittedAt: ts,
+      isBatch: false,
+      allocations,
+      requisitesSnapshot,
     };
     createdClaim = newClaim;
 
@@ -6754,6 +6879,9 @@ export function submitHostCommissionPaymentClaim(
       paymentDate,
       reference: cleanRef,
       note: cleanNote,
+      isBatch: false,
+      allocations,
+      requisitesSnapshot,
     };
 
     if (!useDedicated) {
@@ -6833,9 +6961,263 @@ export function submitHostCommissionPaymentClaim(
 }
 
 /**
- * Admin approves a host's pending commission payment claim:
- * atomically records the verified payment in commission_payments & updates commission_entries,
- * marks the claim approved, and notifies the host.
+ * Host submits ONE combined (batch) commission payment covering all (or selected)
+ * unpaid/partial/overdue commission accruals in a single transfer.
+ * - Allocates oldest-due accruals first (supports full total debt OR partial payment with accurate remainder)
+ * - Blocks double-paying accruals already covered by pending claims or already paid
+ * - Snapshots current platform requisites so future requisite changes never mutate historical records
+ */
+export function submitCombinedCommissionPaymentClaim(input: {
+  amount?: number;
+  entryIds?: string[];
+  paymentDate: string;
+  reference: string;
+  method: CommissionPaymentMethod;
+  note?: string;
+}): string {
+  assertCommercialWriteAllowed();
+  const cleanRef = input.reference.trim();
+  if (cleanRef.length < 3) {
+    throw new Error("Вкажіть номер платіжного доручення або референс (мін. 3 символи).");
+  }
+  const paymentDate = isValidISODate(input.paymentDate)
+    ? input.paymentDate
+    : toISODate(new Date());
+  const cleanNote = (input.note ?? "").trim();
+
+  let createdClaim: CommissionSettlementClaim | null = null;
+  let createdTicket: Ticket | null = null;
+  let createdAudit: AuditEntry | undefined;
+  let hostName = "";
+  let coveredCount = 0;
+  let finalAmount = 0;
+  const useDedicated = canWriteSupabase() && isDedicatedSettlementClaimsTableAvailable();
+
+  setState((s) => {
+    const me = currentUser(s);
+    if (!me) throw new Error("Увійдіть у профіль власника для оплати комісії.");
+
+    const hostEntries = (s.commissionEntries ?? [])
+      .filter((c) => {
+        if (c.isTest) return false;
+        const owned =
+          c.hostId === me.id ||
+          (Boolean(me.uid) && (c.hostUid === me.uid || c.hostId === me.uid));
+        if (!owned && !authSession.isAdmin && s.role !== "admin") return false;
+        if (input.entryIds && input.entryIds.length > 0 && !input.entryIds.includes(c.id)) {
+          return false;
+        }
+        return !["paid", "waived", "cancelled"].includes(c.status);
+      })
+      .sort(
+        (a, b) =>
+          (a.dueAt || a.createdAt).localeCompare(b.dueAt || b.createdAt) ||
+          (a.createdAt || "").localeCompare(b.createdAt || "") ||
+          a.id.localeCompare(b.id),
+      );
+
+    if (hostEntries.length === 0) {
+      throw new Error("Відсутні відкриті нарахування комісії для зведеної оплати.");
+    }
+
+    const hostId = hostEntries[0]!.hostId;
+    if (hostEntries.some((c) => c.hostId !== hostId)) {
+      throw new Error("Зведений платіж може об'єднувати лише нарахування одного власника.");
+    }
+
+    const allClaims = getCommissionSettlementClaims(s);
+    if (
+      allClaims.some(
+        (cl) =>
+          cl.hostId === hostId &&
+          cl.status !== "rejected" &&
+          cl.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+      ) ||
+      (s.commissionPayments ?? []).some(
+        (p) =>
+          p.hostId === hostId &&
+          p.reference.trim().toLowerCase() === cleanRef.toLowerCase(),
+      )
+    ) {
+      throw new Error(`Переказ із референсом «${cleanRef}» вже зареєстровано раніше.`);
+    }
+
+    const availablePerEntry = hostEntries
+      .map((entry) => {
+        const remaining = Math.max(0, entry.commissionAmount - entry.paidAmount);
+        const pendingLocked = getPendingClaimAmountForEntry(s, entry.id);
+        const available = Math.max(0, remaining - pendingLocked);
+        return { entry, available };
+      })
+      .filter((item) => item.available > 0);
+
+    const totalAvailable = availablePerEntry.reduce((acc, item) => acc + item.available, 0);
+    if (totalAvailable <= 0) {
+      throw new Error(
+        "Усі відкриті нарахування вже очікують підтвердження адміністратора. Повторна подача заблокована.",
+      );
+    }
+
+    const requestedAmount =
+      input.amount !== undefined ? Math.round(Number(input.amount)) : totalAvailable;
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+      throw new Error("Сума оплати повинна бути більшою за 0.");
+    }
+    if (requestedAmount > totalAvailable) {
+      throw new Error(
+        `Сума (${requestedAmount} UAH) перевищує доступний до сплати залишок заборгованості (${totalAvailable} UAH).`,
+      );
+    }
+
+    let toAllocate = requestedAmount;
+    const allocations: CommissionClaimAllocation[] = [];
+    for (const { entry, available } of availablePerEntry) {
+      if (toAllocate <= 0) break;
+      const alloc = Math.min(available, toAllocate);
+      if (alloc > 0) {
+        allocations.push({
+          commissionEntryId: entry.id,
+          bookingId: entry.bookingId,
+          allocatedAmount: alloc,
+        });
+        toAllocate -= alloc;
+      }
+    }
+
+    if (allocations.length === 0 || toAllocate > 0) {
+      throw new Error("Не вдалося розподілити суму між відкритими нарахуваннями.");
+    }
+
+    const ts = now();
+    const claimId = `BATCH-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
+    const primary = allocations[0]!;
+    const currency = hostEntries[0]!.currency;
+    const requisitesSnapshot = buildOperatorRequisitesSnapshot(s.settings, input.method, ts);
+    const resolvedHostUid = me.uid ?? hostEntries[0]!.hostUid;
+
+    hostName = me.name;
+    coveredCount = allocations.length;
+    finalAmount = requestedAmount;
+
+    const newClaim: CommissionSettlementClaim = {
+      id: claimId,
+      ticketId: claimId,
+      commissionEntryId: primary.commissionEntryId,
+      bookingId:
+        allocations.length > 1
+          ? `Зведений (${allocations.length} бронювань)`
+          : primary.bookingId,
+      hostId,
+      ...(resolvedHostUid ? { hostUid: resolvedHostUid } : {}),
+      hostName: me.name,
+      amount: requestedAmount,
+      currency,
+      method: input.method,
+      paymentDate,
+      reference: cleanRef,
+      note: cleanNote,
+      status: "pending_review",
+      submittedAt: ts,
+      isBatch: allocations.length > 1,
+      allocations,
+      requisitesSnapshot,
+    };
+    createdClaim = newClaim;
+
+    const payload = {
+      commissionEntryId: newClaim.commissionEntryId,
+      bookingId: newClaim.bookingId,
+      hostId,
+      hostName: me.name,
+      amount: requestedAmount,
+      currency,
+      method: input.method,
+      paymentDate,
+      reference: cleanRef,
+      note: cleanNote,
+      isBatch: newClaim.isBatch,
+      allocations,
+      requisitesSnapshot,
+    };
+
+    if (!useDedicated) {
+      createdTicket = {
+        id: claimId,
+        userId: me.id,
+        userUid: me.uid ?? me.id,
+        from: "host",
+        subject: `${SETTLEMENT_CLAIM_PREFIX} Зведений платіж (${allocations.length}) · ${requestedAmount} ${currency}`,
+        status: "open",
+        updatedAt: ts,
+        messages: [
+          {
+            from: "user",
+            text: `${SETTLEMENT_PAYLOAD_PREFIX}${JSON.stringify(payload)}`,
+            at: ts,
+          },
+        ],
+      };
+    }
+
+    const nextState: AppState = {
+      ...s,
+      settlementClaims: [newClaim, ...(s.settlementClaims ?? [])],
+      tickets: createdTicket ? [createdTicket, ...s.tickets] : s.tickets,
+    };
+    const auditRec = makeAuditEntry(
+      nextState,
+      `Власник подав зведений платіж комісії (${allocations.length} бронювань): ${requestedAmount} ${currency}`,
+      `${allocations.map((a) => a.bookingId).join(", ")} (ref: ${cleanRef})`,
+    );
+    createdAudit = auditRec;
+    return audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
+  });
+
+  if (canWriteSupabase() && createdClaim !== null) {
+    const claimSnap = createdClaim as CommissionSettlementClaim;
+    if (useDedicated) {
+      void persistNewSettlementClaim(claimSnap, createdAudit, authSession.uid ?? undefined)
+        .then((savedDedicated) => {
+          if (!savedDedicated && createdTicket) {
+            return persistNewTicket(createdTicket);
+          }
+          return undefined;
+        })
+        .catch((err) => {
+          reportAsyncError(err, "Не вдалося зберегти зведений платіж комісії");
+          void refreshFromSupabase();
+        });
+    } else if (createdTicket) {
+      void persistNewTicket(createdTicket).catch((err) => {
+        reportAsyncError(err, "Не вдалося зберегти зведений платіж комісії");
+        void refreshFromSupabase();
+      });
+    }
+  }
+
+  if (createdClaim) {
+    const admins = getState().users.filter((u) => u.role === "admin");
+    for (const adm of admins) {
+      void emitCommercialNotification({
+        userId: adm.id,
+        userUid: adm.uid ?? adm.id,
+        role: "admin",
+        event: "commission_claim_submitted",
+        title: `Зведений платіж комісії очікує перевірки (${coveredCount} бронювань)`,
+        body: `Власник ${hostName} повідомив про зведений переказ ${finalAmount} UAH (референс: ${cleanRef}). Перевірте надходження в розділі «Взаєморозрахунки».`,
+        emailTo: adm.email,
+        link: "/control/commissions",
+      });
+    }
+  }
+
+  return (createdClaim as CommissionSettlementClaim | null)?.id ?? "";
+}
+
+/**
+ * Admin approves a host's pending commission payment claim (single OR combined batch):
+ * atomically validates all covered accruals, records verified payments in commission_payments
+ * & updates commission_entries without double-closing, marks claim approved, and notifies host.
  */
 export function approveCommissionSettlementClaim(claimId: string, adminNote = ""): string {
   assertCommercialWriteAllowed({ adminOnly: true });
@@ -6846,19 +7228,63 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
     throw new Error("Цю заявку вже оброблено.");
   }
 
+  const allocations: CommissionClaimAllocation[] =
+    claim.allocations && claim.allocations.length > 0
+      ? claim.allocations
+      : [
+          {
+            commissionEntryId: claim.commissionEntryId,
+            bookingId: claim.bookingId,
+            allocatedAmount: claim.amount,
+          },
+        ];
+
+  // Pre-validate every covered accrual BEFORE recording any payment (all-or-nothing safety)
+  for (const item of allocations) {
+    const entry = (snap.commissionEntries ?? []).find((c) => c.id === item.commissionEntryId);
+    if (!entry) {
+      throw new Error(`Нарахування ${item.commissionEntryId} не знайдено.`);
+    }
+    if (entry.status === "paid" || entry.status === "waived" || entry.status === "cancelled") {
+      throw new Error(
+        `Нарахування за бронюванням ${entry.bookingId} вже закрито. Повторне списання заблоковано.`,
+      );
+    }
+    const remaining = Math.max(0, entry.commissionAmount - entry.paidAmount);
+    if (item.allocatedAmount > remaining) {
+      throw new Error(
+        `Розподілена сума (${item.allocatedAmount} ${entry.currency}) перевищує залишок (${remaining} ${entry.currency}) за бронюванням ${entry.bookingId}.`,
+      );
+    }
+  }
+
   const combinedNote = [claim.note, adminNote.trim()].filter(Boolean).join(" · ");
-  const paymentId = recordCommissionPayment(claim.commissionEntryId, {
-    amount: claim.amount,
-    paymentDate: claim.paymentDate,
-    reference: claim.reference,
-    note:
-      combinedNote ||
-      (claim.method === "hosted_link"
-        ? "Онлайн-оплата комісії"
-        : claim.method === "card_transfer"
-          ? "Переказ на банківську картку"
-          : "Банківський переказ IBAN"),
-  });
+  const defaultMethodNote =
+    claim.method === "hosted_link"
+      ? claim.isBatch
+        ? "Зведена онлайн-оплата комісії"
+        : "Онлайн-оплата комісії"
+      : claim.method === "card_transfer"
+        ? claim.isBatch
+          ? "Зведений переказ комісії на банківську картку"
+          : "Переказ на банківську картку"
+        : claim.isBatch
+          ? "Зведений банківський переказ комісії (IBAN)"
+          : "Банківський переказ IBAN";
+
+  const paymentIds: string[] = [];
+  const updatedAllocations: CommissionClaimAllocation[] = [];
+  for (const item of allocations) {
+    const pid = recordCommissionPayment(item.commissionEntryId, {
+      amount: item.allocatedAmount,
+      paymentDate: claim.paymentDate,
+      reference: claim.reference,
+      note: combinedNote || defaultMethodNote,
+    });
+    paymentIds.push(pid);
+    updatedAllocations.push({ ...item, paymentId: pid });
+  }
+  const paymentId = paymentIds[0] ?? "";
 
   const hasLegacyTicket = snap.tickets.some((t) => t.id === claimId);
   let nextPatch:
@@ -6878,6 +7304,7 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
       text: `${SETTLEMENT_REVIEW_PREFIX}${JSON.stringify({
         status: "approved",
         paymentId,
+        paymentIds,
         reviewedBy: actor,
         reviewedAt: ts,
       })}`,
@@ -6885,7 +7312,15 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
     };
     const nextClaims = (s.settlementClaims ?? []).map((cl) =>
       cl.id === claimId
-        ? { ...cl, status: "approved" as const, paymentId, reviewedBy: actor, reviewedAt: ts }
+        ? {
+            ...cl,
+            status: "approved" as const,
+            paymentId,
+            paymentIds,
+            allocations: updatedAllocations,
+            reviewedBy: actor,
+            reviewedAt: ts,
+          }
         : cl,
     );
     const nextTickets = s.tickets.map((t) => {
@@ -6897,8 +7332,10 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
     const nextState: AppState = { ...s, settlementClaims: nextClaims, tickets: nextTickets };
     auditEntry = makeAuditEntry(
       nextState,
-      `Підтверджено заявку на оплату комісії ${claim.amount} ${claim.currency}`,
-      `${claim.bookingId} (ref: ${claim.reference})`,
+      claim.isBatch
+        ? `Підтверджено зведений платіж комісії ${claim.amount} ${claim.currency} (${allocations.length} бронювань)`
+        : `Підтверджено заявку на оплату комісії ${claim.amount} ${claim.currency}`,
+      `${allocations.map((a) => a.bookingId).join(", ")} (ref: ${claim.reference})`,
     );
     return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
   });
@@ -6930,6 +7367,268 @@ export function approveCommissionSettlementClaim(claimId: string, adminNote = ""
   }
 
   return paymentId;
+}
+
+// =============================================================================
+// iCal Calendar Sync Store Actions (Tokens, External Feeds, Imported Blocks)
+// =============================================================================
+
+export function getOrCreateListingIcalToken(listingId: string): string {
+  assertCommercialWriteAllowed();
+  let token = "";
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) throw new Error("Об'єкт не знайдено");
+    assertCanManageListing(s, target);
+    if (target.icalExportToken) {
+      token = target.icalExportToken;
+      return s;
+    }
+    token = generateIcalExportToken();
+    const ts = now();
+    return patchListing(s, listingId, (l) => ({
+      ...l,
+      icalExportToken: token,
+      icalExportTokenRotatedAt: ts,
+      updatedAt: ts,
+    }));
+  });
+  return token;
+}
+
+export function rotateListingIcalToken(listingId: string): string {
+  assertCommercialWriteAllowed();
+  let nextToken = "";
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) throw new Error("Об'єкт не знайдено");
+    assertCanManageListing(s, target);
+    nextToken = generateIcalExportToken();
+    const ts = now();
+    const next = patchListing(s, listingId, (l) => ({
+      ...l,
+      icalExportToken: nextToken,
+      icalExportTokenRotatedAt: ts,
+      updatedAt: ts,
+    }));
+    return audit(next, "Оновлено (відкликано) секретний iCal-токен експорту", listingId, "success");
+  });
+  return nextToken;
+}
+
+export function addListingIcalFeed(
+  listingId: string,
+  input: { feedUrl: string; label?: string; sourcePlatform?: IcalSourcePlatform },
+): IcalFeed {
+  assertCommercialWriteAllowed();
+  const checked = validateIcalFeedUrl(input.feedUrl);
+  if (!checked.ok || !checked.normalizedUrl) {
+    throw new Error(checked.error ?? "Невалідний URL iCal-календаря");
+  }
+  const normalizedUrl = checked.normalizedUrl;
+  let createdFeed: IcalFeed | null = null;
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) throw new Error("Об'єкт не знайдено");
+    assertCanManageListing(s, target);
+    const existing = target.icalFeeds ?? [];
+    if (existing.some((f) => f.feedUrl.toLowerCase() === normalizedUrl.toLowerCase())) {
+      throw new Error("Цей iCal URL вже додано до об'єкта.");
+    }
+    const ts = now();
+    const platform = input.sourcePlatform ?? detectIcalSourcePlatform(normalizedUrl);
+    const defaultLabel =
+      platform === "airbnb" ? "Airbnb" : platform === "booking" ? "Booking.com" : "Зовнішній календар";
+    const feed: IcalFeed = {
+      id: uid("ical"),
+      listingId,
+      sourcePlatform: platform,
+      label: input.label?.trim() || defaultLabel,
+      feedUrl: normalizedUrl,
+      enabled: true,
+      lastSyncStatus: "idle",
+      eventsCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    createdFeed = feed;
+    return patchListing(s, listingId, (l) => ({
+      ...l,
+      icalFeeds: [...(l.icalFeeds ?? []), feed],
+      updatedAt: ts,
+    }));
+  });
+  return createdFeed!;
+}
+
+export function updateListingIcalFeed(
+  listingId: string,
+  feedId: string,
+  patch: { feedUrl?: string; label?: string; sourcePlatform?: IcalSourcePlatform; enabled?: boolean },
+): void {
+  assertCommercialWriteAllowed();
+  let normalizedUrl: string | undefined;
+  if (patch.feedUrl !== undefined) {
+    const checked = validateIcalFeedUrl(patch.feedUrl);
+    if (!checked.ok || !checked.normalizedUrl) {
+      throw new Error(checked.error ?? "Невалідний URL iCal-календаря");
+    }
+    normalizedUrl = checked.normalizedUrl;
+  }
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) throw new Error("Об'єкт не знайдено");
+    assertCanManageListing(s, target);
+    const ts = now();
+    return patchListing(s, listingId, (l) => ({
+      ...l,
+      icalFeeds: (l.icalFeeds ?? []).map((f) =>
+        f.id === feedId
+          ? {
+              ...f,
+              ...(normalizedUrl !== undefined ? { feedUrl: normalizedUrl } : {}),
+              ...(patch.label !== undefined ? { label: patch.label.trim() || f.label } : {}),
+              ...(patch.sourcePlatform !== undefined ? { sourcePlatform: patch.sourcePlatform } : {}),
+              ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+              updatedAt: ts,
+            }
+          : f,
+      ),
+      updatedAt: ts,
+    }));
+  });
+}
+
+export function deleteListingIcalFeed(listingId: string, feedId: string): void {
+  assertCommercialWriteAllowed();
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) throw new Error("Об'єкт не знайдено");
+    assertCanManageListing(s, target);
+    const ts = now();
+    return patchListing(s, listingId, (l) => ({
+      ...l,
+      icalFeeds: (l.icalFeeds ?? []).filter((f) => f.id !== feedId),
+      icalBlocks: (l.icalBlocks ?? []).filter((b) => b.feedId !== feedId),
+      updatedAt: ts,
+    }));
+  });
+}
+
+export function applyListingIcalSyncResult(
+  listingId: string,
+  feedId: string,
+  result:
+    | { ok: true; blocks: IcalCalendarBlock[]; syncedAt?: string }
+    | { ok: false; error: string; syncedAt?: string },
+): void {
+  const ts = result.syncedAt ?? now();
+  setState((s) => {
+    const target = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+    if (!target) return s;
+    return patchListing(s, listingId, (l) => {
+      const otherBlocks = (l.icalBlocks ?? []).filter((b) => b.feedId !== feedId);
+      const nextBlocks = result.ok ? [...otherBlocks, ...result.blocks] : (l.icalBlocks ?? []);
+      return {
+        ...l,
+        icalBlocks: nextBlocks,
+        icalFeeds: (l.icalFeeds ?? []).map((f) =>
+          f.id === feedId
+            ? {
+                ...f,
+                lastSyncedAt: ts,
+                lastSyncStatus: result.ok ? "ok" : "error",
+                lastSyncError: result.ok ? "" : result.error,
+                eventsCount: result.ok ? result.blocks.length : f.eventsCount,
+                updatedAt: ts,
+              }
+            : f,
+        ),
+        updatedAt: ts,
+      };
+    });
+  });
+}
+
+/**
+ * Syncs an external iCal feed via `/api/ical/sync` (or directly parses `rawIcsText` when provided).
+ * Replaces blocks for that feed cleanly without duplicates and records last sync timestamp / errors.
+ */
+export async function syncListingIcalFeed(
+  listingId: string,
+  feedId: string,
+  opts?: { rawIcsText?: string; accessToken?: string },
+): Promise<{ ok: boolean; eventsCount: number; error?: string }> {
+  assertCommercialWriteAllowed();
+  const s = getState();
+  const listing = s.listings.find((l) => l.id === listingId && !isListingDeleted(l));
+  if (!listing) throw new Error("Об'єкт не знайдено");
+  assertCanManageListing(s, listing);
+  const feed = (listing.icalFeeds ?? []).find((f) => f.id === feedId);
+  if (!feed) throw new Error("Зовнішній календар не знайдено");
+
+  const syncedAt = now();
+  if (typeof opts?.rawIcsText === "string") {
+    try {
+      if (!/BEGIN:VCALENDAR/i.test(opts.rawIcsText)) {
+        throw new Error("Некоректний формат iCal (відсутній BEGIN:VCALENDAR).");
+      }
+      const events = parseIcsEvents(opts.rawIcsText);
+      const blocks = buildBlocksFromIcsEvents(
+        listingId,
+        feedId,
+        feed.sourcePlatform,
+        events,
+        syncedAt,
+      );
+      applyListingIcalSyncResult(listingId, feedId, { ok: true, blocks, syncedAt });
+      return { ok: true, eventsCount: blocks.length };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Помилка імпорту iCal";
+      applyListingIcalSyncResult(listingId, feedId, { ok: false, error: msg, syncedAt });
+      return { ok: false, eventsCount: 0, error: msg };
+    }
+  }
+
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (opts?.accessToken) {
+      headers["authorization"] = `Bearer ${opts.accessToken}`;
+    }
+    const res = await fetch("/api/ical/sync", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        listingId,
+        feedId,
+        feedUrl: feed.feedUrl,
+        sourcePlatform: feed.sourcePlatform,
+      }),
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      blocks?: IcalCalendarBlock[];
+      eventsCount?: number;
+      syncedAt?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      const msg = data.error || `Помилка синхронізації (HTTP ${res.status})`;
+      applyListingIcalSyncResult(listingId, feedId, { ok: false, error: msg, syncedAt });
+      return { ok: false, eventsCount: 0, error: msg };
+    }
+    const blocks = Array.isArray(data.blocks) ? data.blocks : [];
+    applyListingIcalSyncResult(listingId, feedId, {
+      ok: true,
+      blocks,
+      syncedAt: data.syncedAt ?? syncedAt,
+    });
+    return { ok: true, eventsCount: blocks.length };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Не вдалося виконати запит синхронізації";
+    applyListingIcalSyncResult(listingId, feedId, { ok: false, error: msg, syncedAt });
+    return { ok: false, eventsCount: 0, error: msg };
+  }
 }
 
 /**

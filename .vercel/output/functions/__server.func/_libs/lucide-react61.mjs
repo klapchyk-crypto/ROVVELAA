@@ -5,37 +5,23 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Share = createLucideIcon("share", [
+var ScrollText = createLucideIcon("scroll-text", [
 	["path", {
-		d: "M12 2v13",
-		key: "1km8f5"
+		d: "M15 12h-5",
+		key: "r7krc0"
 	}],
 	["path", {
-		d: "m16 6-4-4-4 4",
-		key: "13yo43"
+		d: "M15 8h-5",
+		key: "1khuty"
 	}],
 	["path", {
-		d: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
-		key: "1b2hhj"
+		d: "M19 17V5a2 2 0 0 0-2-2H4",
+		key: "zz82l3"
+	}],
+	["path", {
+		d: "M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3",
+		key: "1ph1d7"
 	}]
 ]);
-/**
-* @license lucide-react v0.575.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
-var Smartphone = createLucideIcon("smartphone", [["rect", {
-	width: "14",
-	height: "20",
-	x: "5",
-	y: "2",
-	rx: "2",
-	ry: "2",
-	key: "1yt0o3"
-}], ["path", {
-	d: "M12 18h.01",
-	key: "mhygvu"
-}]]);
 //#endregion
-export { Share as n, Smartphone as t };
+export { ScrollText as t };

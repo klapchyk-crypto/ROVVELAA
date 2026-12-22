@@ -1,5 +1,6 @@
 import { Link, useParams } from "@tanstack/react-router";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
@@ -48,8 +49,27 @@ export function LegalIndexPage() {
       <div className="space-y-6">
         <PageHeader
           title="Юридичні документи ROVVELA"
-          description={`Офіційний пакет із ${docs.length} правил, політик конфіденційності та умов співпраці платформи ROVVELA.`}
+          description={`Пакет із ${docs.length} правил, політик конфіденційності та умов співпраці платформи ROVVELA.`}
         />
+
+        {docs.some((d) => d.requiresLawyerReview) && (
+          <div
+            data-testid="legal-draft-notice"
+            className="flex items-start gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-xs leading-relaxed text-amber-950"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold">
+                Проєкти документів — підготовлено до перевірки українським юристом
+              </p>
+              <p className="mt-0.5 text-amber-900/90">
+                Поточні тексти відображають фактичну модель роботи платформи ROVVELA (прямі
+                розрахунки між гостем та власником, комісія з власників, синхронізація iCal) і
+                позначені як проєкти до фінальної юридичної верифікації юристом в Україні.
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="space-y-6">
           {categories.map((cat) => {
@@ -164,6 +184,19 @@ export function LegalDocPage() {
                 </div>
               </div>
 
+              {current.requiresLawyerReview && (
+                <div
+                  data-testid="legal-doc-draft-banner"
+                  className="flex items-start gap-2.5 rounded-xl border border-amber-300/80 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+                  <span>
+                    <strong>Проєкт документа:</strong> підготовлено до перевірки українським
+                    юристом перед фінальним затвердженням.
+                  </span>
+                </div>
+              )}
+
               <div className="whitespace-pre-line text-sm leading-7 text-foreground/90">
                 {renderedContent}
               </div>
@@ -191,6 +224,9 @@ export function ControlLegalPage() {
     selected?.effectiveDate ?? new Date().toISOString().slice(0, 10),
   );
   const [isMandatory, setIsMandatory] = useState(selected?.isMandatory !== false);
+  const [requiresLawyerReview, setRequiresLawyerReview] = useState(
+    selected?.requiresLawyerReview ?? true,
+  );
   const [notifyUsersOnUpdate, setNotifyUsersOnUpdate] = useState(false);
   const [content, setContent] = useState(selected?.content ?? "");
 
@@ -201,6 +237,7 @@ export function ControlLegalPage() {
     setVersion(selected.version);
     setEffectiveDate(selected.effectiveDate ?? new Date().toISOString().slice(0, 10));
     setIsMandatory(selected.isMandatory !== false);
+    setRequiresLawyerReview(Boolean(selected.requiresLawyerReview));
     setNotifyUsersOnUpdate(false);
     setContent(selected.content);
   }, [selected]);
@@ -297,7 +334,7 @@ export function ControlLegalPage() {
                       version,
                       effectiveDate,
                       isMandatory,
-                      requiresLawyerReview: false,
+                      requiresLawyerReview,
                       notifyUsersOnUpdate,
                       content,
                     });
@@ -361,7 +398,16 @@ export function ControlLegalPage() {
                       onChange={(e) => setIsMandatory(e.target.checked)}
                       className="size-4 accent-primary"
                     />
-                    <span>Обов'язковий документ платформи</span>
+                    <span>Обов&apos;язковий документ платформи</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={requiresLawyerReview}
+                      onChange={(e) => setRequiresLawyerReview(e.target.checked)}
+                      className="size-4 accent-primary"
+                    />
+                    <span>Позначка проєкту (очікує перевірки українським юристом)</span>
                   </label>
                   <label className="flex cursor-pointer items-center gap-2 text-sm">
                     <input

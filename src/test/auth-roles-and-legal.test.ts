@@ -75,16 +75,14 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
       "utf8",
     );
 
-    // No AlertTriangle, no lawyer disclaimer, no template/draft warning labels in legal UI
-    expect(legalPagesSrc).not.toContain("AlertTriangle");
-    expect(legalPagesSrc).not.toContain("LEGAL_REVIEW_DISCLAIMER");
-    expect(legalPagesSrc).not.toMatch(/кваліфікованим юристом|перевірки юристом|Базовий шаблон/i);
-    expect(legalDefaultsSrc).not.toContain("LEGAL_REVIEW_DISCLAIMER");
-    expect(legalDefaultsSrc).not.toMatch(/кваліфікованим юристом/i);
+    // Public legal UI displays draft review banner for Ukrainian lawyer review (no fake finalized claim)
+    expect(legalPagesSrc).toContain("legal-draft-notice");
+    expect(legalPagesSrc).toContain("legal-doc-draft-banner");
+    expect(legalDefaultsSrc).toMatch(/перевірки українським юристом/i);
 
-    // All 15 legal documents remain intact with requiresLawyerReview = false
+    // All 15 legal documents remain intact and are marked as drafts pending review by a Ukrainian lawyer
     expect(DEFAULT_LEGAL_DOCS).toHaveLength(15);
-    expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === false)).toBe(true);
+    expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === true)).toBe(true);
     expect(MANDATORY_REGISTRATION_SLUGS).toEqual([
       "terms",
       "public-offer",
@@ -93,9 +91,9 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     ]);
     expect(MANDATORY_HOST_SLUGS).toEqual(["host-terms", "listing-rules"]);
 
-    // Even if legacy stored legalDocs had requiresLawyerReview: true, getLegalDocList normalizes it to false
-    const legacySaved = DEFAULT_LEGAL_DOCS.map((d) => ({ ...d, requiresLawyerReview: true }));
-    expect(getLegalDocList(legacySaved).every((d) => d.requiresLawyerReview === false)).toBe(true);
+    // getLegalDocList preserves stored requiresLawyerReview status (true for drafts, false once lawyer-approved)
+    const approvedSaved = DEFAULT_LEGAL_DOCS.map((d) => ({ ...d, requiresLawyerReview: false }));
+    expect(getLegalDocList(approvedSaved).every((d) => d.requiresLawyerReview === false)).toBe(true);
 
     // Consent logging & admin document editing continue working cleanly
     setRole("traveler");
@@ -107,12 +105,13 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
       title: "Угода користувача",
       summary: "Оновлена версія",
       content: "Актуальний текст угоди користувача ROVVELA.",
-      version: "2.1",
-      effectiveDate: "2026-12-13",
+      version: "2.2",
+      effectiveDate: "2026-12-22",
       isMandatory: true,
+      requiresLawyerReview: false,
     });
     const updatedDoc = getState().legalDocs.find((d) => d.slug === "terms");
-    expect(updatedDoc?.version).toBe("2.1");
+    expect(updatedDoc?.version).toBe("2.2");
     expect(updatedDoc?.requiresLawyerReview).toBe(false);
   });
 

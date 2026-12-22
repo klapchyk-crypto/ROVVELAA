@@ -527,7 +527,11 @@ export function BookingDetailView({
             <ul className="mt-3 space-y-2 pl-5 text-sm leading-relaxed text-slate-700 list-disc">
               <li>{t("bookingUi.importantBullet1")}</li>
               <li>{t("bookingUi.importantBullet2")}</li>
-              <li>{t("bookingUi.importantBullet3")}</li>
+              <li>
+                {viewerRole === "traveler"
+                  ? "Після завершення проживання власник підтверджує факт проживання, після чого ви зможете залишити відгук."
+                  : t("bookingUi.importantBullet3")}
+              </li>
             </ul>
           </div>
 
@@ -579,49 +583,51 @@ export function BookingDetailView({
           <BookingLifecycleTimeline booking={booking} defaultOpen={false} />
         </div>
 
-        {/* RIGHT COLUMN: Commission card + Direct payment + Owner Actions */}
+        {/* RIGHT COLUMN: Commission card (Host & Admin ONLY) + Direct payment + Owner Actions */}
         <div className="space-y-4">
-          {/* ROVVELA Commission Card */}
-          <div
-            data-testid={`booking-commission-card-${booking.id}`}
-            className="rounded-2xl border border-[#DBEAFE] bg-[#EFF6FF] p-5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-slate-950">
-                <Coins className="size-5 shrink-0 text-[#1A6EF5]" />
-                <h3 className="font-display text-sm font-bold">{t("bookingUi.commissionTitle")}</h3>
+          {/* ROVVELA Commission Card — strictly hidden from travelers (including hosts booking as travelers) */}
+          {(viewerRole === "host" || viewerRole === "admin") && (
+            <div
+              data-testid={`booking-commission-card-${booking.id}`}
+              className="rounded-2xl border border-[#DBEAFE] bg-[#EFF6FF] p-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-950">
+                  <Coins className="size-5 shrink-0 text-[#1A6EF5]" />
+                  <h3 className="font-display text-sm font-bold">{t("bookingUi.commissionTitle")}</h3>
+                </div>
+                {commissionEntry && <CommissionStatusLabel status={commissionEntry.status} />}
               </div>
-              {commissionEntry && <CommissionStatusLabel status={commissionEntry.status} />}
+
+              <p className="mt-2.5 font-display text-2xl font-bold tracking-tight text-slate-950 tabular-nums">
+                {money(displayCommissionAmount)}{" "}
+                <span className="text-lg font-semibold text-slate-700">
+                  ({effectiveCommissionPct}%)
+                </span>
+              </p>
+
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                {stage.isClosedWithoutStay
+                  ? t("bookingUi.commissionZero")
+                  : commissionEntry
+                    ? commissionEntry.status === "paid"
+                      ? t("bookingUi.commissionPaid")
+                      : t("bookingUi.commissionAccrued", { date: fmtDate(commissionEntry.dueAt) })
+                    : t("bookingUi.commissionPending")}
+              </p>
+
+              {commissionEntry && (
+                <Link
+                  to={settlementsLink}
+                  data-testid={`booking-settlements-link-${booking.id}`}
+                  className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1A6EF5] shadow-2xs ring-1 ring-[#BFDBFE] transition-colors hover:bg-[#DBEAFE]/40"
+                >
+                  <span>{t("bookingUi.openSettlements")}</span>
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              )}
             </div>
-
-            <p className="mt-2.5 font-display text-2xl font-bold tracking-tight text-slate-950 tabular-nums">
-              {money(displayCommissionAmount)}{" "}
-              <span className="text-lg font-semibold text-slate-700">
-                ({effectiveCommissionPct}%)
-              </span>
-            </p>
-
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              {stage.isClosedWithoutStay
-                ? t("bookingUi.commissionZero")
-                : commissionEntry
-                  ? commissionEntry.status === "paid"
-                    ? t("bookingUi.commissionPaid")
-                    : t("bookingUi.commissionAccrued", { date: fmtDate(commissionEntry.dueAt) })
-                  : t("bookingUi.commissionPending")}
-            </p>
-
-            {commissionEntry && (viewerRole === "host" || viewerRole === "admin") && (
-              <Link
-                to={settlementsLink}
-                data-testid={`booking-settlements-link-${booking.id}`}
-                className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1A6EF5] shadow-2xs ring-1 ring-[#BFDBFE] transition-colors hover:bg-[#DBEAFE]/40"
-              >
-                <span>{t("bookingUi.openSettlements")}</span>
-                <ArrowRight className="size-3.5" />
-              </Link>
-            )}
-          </div>
+          )}
 
           {/* Direct payment info card */}
           <div className="rounded-2xl border border-slate-200/90 bg-white p-4">
@@ -852,6 +858,7 @@ export function BookingListCard({
   counterpartName,
   counterpartRoleLabel,
   commissionEntry,
+  viewerRole = "host",
   selected = false,
   referenceDateIso,
   onSelect,
@@ -861,6 +868,7 @@ export function BookingListCard({
   counterpartName?: string | undefined;
   counterpartRoleLabel?: string | undefined;
   commissionEntry?: CommissionEntry | undefined;
+  viewerRole?: "traveler" | "host" | "admin";
   selected?: boolean;
   referenceDateIso?: string;
   onSelect: () => void;
@@ -916,7 +924,7 @@ export function BookingListCard({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
           <span className="text-slate-500">
             {counterpartName ? `${counterpartRoleLabel ?? ""}: ${counterpartName}` : ""}
-            {commissionEntry && (
+            {viewerRole !== "traveler" && commissionEntry && (
               <span className="ml-2 font-medium text-[#1A6EF5]">
                 · {t("bookingUi.commissionTitle")}: {money(commissionEntry.commissionAmount)}
               </span>

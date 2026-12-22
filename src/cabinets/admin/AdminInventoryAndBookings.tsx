@@ -2,10 +2,12 @@ import { Link } from "@tanstack/react-router";
 import {
   BellRing,
   Building2,
+  Calendar,
   Check,
   ChevronRight,
   ExternalLink,
   EyeOff,
+  Pencil,
   Percent,
   RotateCcw,
   ShieldCheck,
@@ -15,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ListingWizard } from "@/cabinets/host/ListingWizard";
 import { BookingDetailView, computeBookingStage } from "@/cabinets/shared/BookingDetailView";
 import {
   BookingStatusLabel,
@@ -28,12 +31,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { money, toISODate } from "@/modules/shared/format";
-import { resolveEffectiveCommissionPct } from "@/modules/shared/pricing";
+import {
+  calcControlCommissionMetrics,
+  calcHostCommissionSummary,
+  resolveEffectiveCommissionPct,
+} from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
 import type { CommissionEntry } from "@/modules/shared/types";
 import {
   adminDeleteBooking,
+  clearDraft,
   deleteListing,
+  editListingAsDraft,
   moderate,
   runStayAndCommissionAutomation,
   setBookingStatus,
@@ -64,6 +73,18 @@ function AdminListingsConsole({
   const [editingRateId, setEditingRateId] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState("");
   const [rateReason, setRateReason] = useState("");
+
+  // Admin full listing editing state
+  const [editingListingId, setEditingListingId] = useState<string | null>(null);
+
+  const handleOpenAdminEdit = (listingId: string) => {
+    try {
+      editListingAsDraft(listingId);
+      setEditingListingId(listingId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося відкрити форму редагування");
+    }
+  };
 
   const allListings = useMemo(
     () => app.listings.filter((l) => !isListingDeleted(l)),
@@ -138,6 +159,23 @@ function AdminListingsConsole({
       toast.error(err instanceof Error ? err.message : "Не вдалося видалити об'єкт");
     }
   };
+
+  if (editingListingId) {
+    return (
+      <ListingWizard
+        expectedListingId={editingListingId}
+        adminMode
+        returnTo={null}
+        onSaved={() => {
+          setEditingListingId(null);
+        }}
+        onExit={() => {
+          clearDraft();
+          setEditingListingId(null);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -268,6 +306,17 @@ function AdminListingsConsole({
                           : "Схвалити"}
                       </Button>
                     )}
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid={`admin-edit-listing-${l.id}`}
+                      onClick={() => handleOpenAdminEdit(l.id)}
+                      className="h-9 rounded-xl bg-white"
+                    >
+                      <Pencil className="size-3.5" /> Редагувати
+                    </Button>
 
                     {l.status === "published" && (
                       <Button
@@ -505,6 +554,7 @@ export function AdminBookingsPage() {
   const deepLinkBookingId = useBookingDeepLinkParam();
   const todayIso = toISODate(new Date());
 
+  const [sectionTab, setSectionTab] = useState<"bookings" | "commissions">("bookings");
   const [filter, setFilter] = useState<
     "all" | "pending" | "active" | "awaiting_confirm" | "completed" | "cancelled"
   >("all");
@@ -531,6 +581,44 @@ export function AdminBookingsPage() {
     }
     return map;
   }, [app.commissionEntries]);
+
+  const realCommissionEntries = useMemo(
+    () =>
+      (app.commissionEntries ?? [])
+        .filter((c) => !c.isTest)
+        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")),
+    [app.commissionEntries],
+  );
+
+  const commissionMetrics = useMemo(
+    () =>
+      calcControlCommissionMetrics(
+        app.bookings.filter((b) => !b.isTest),
+        realCommissionEntries,
+        app.commissionPayments ?? [],
+      ),
+    [app.bookings, realCommissionEntries, app.commissionPayments],
+  );
+
+  const hostDebtSummaries = useMemo(() => {
+    const hostUsers = app.users.filter((u) => u.canHost || u.role === "host");
+    return hostUsers
+      .map((host) => {
+        const hb = app.bookings.filter(
+          (b) => !b.isTest && (b.hostId === host.id || (host.uid && b.hostUid === host.uid)),
+        );
+        const hc = realCommissionEntries.filter(
+          (c) => c.hostId === host.id || (host.uid && c.hostUid === host.uid),
+        );
+        return {
+          host,
+          accrualsCount: hc.length,
+          summary: calcHostCommissionSummary(hb, hc),
+        };
+      })
+      .filter((row) => row.accrualsCount > 0 || row.summary.currentDebt > 0)
+      .sort((a, b) => b.summary.currentDebt - a.summary.currentDebt);
+  }, [app.users, app.bookings, realCommissionEntries]);
 
   const isAwaitingOwner = (b: (typeof app.bookings)[number]) => {
     const st = computeBookingStage(b, todayIso);
@@ -665,6 +753,34 @@ export function AdminBookingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1">
+            <button
+              type="button"
+              data-testid="admin-bookings-tab-bookings"
+              onClick={() => setSectionTab("bookings")}
+              className={cn(
+                "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
+                sectionTab === "bookings"
+                  ? "bg-slate-950 text-white"
+                  : "text-slate-600 hover:text-slate-950",
+              )}
+            >
+              <Calendar className="size-4" /> Бронювання
+            </button>
+            <button
+              type="button"
+              data-testid="admin-bookings-tab-commissions"
+              onClick={() => setSectionTab("commissions")}
+              className={cn(
+                "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
+                sectionTab === "commissions"
+                  ? "bg-slate-950 text-white"
+                  : "text-slate-600 hover:text-slate-950",
+              )}
+            >
+              <Percent className="size-4" /> Комісії ({realCommissionEntries.length})
+            </button>
+          </div>
           <Button
             type="button"
             size="sm"
@@ -676,10 +792,197 @@ export function AdminBookingsPage() {
             <BellRing className="size-4 text-[#1A6EF5]" /> Запустити перевірку статусів
           </Button>
           <Button asChild size="sm" className="h-10 rounded-xl bg-slate-950 text-white">
-            <Link to="/control/commissions">Комісії та взаєморозрахунки →</Link>
+            <Link to="/control/commissions">Взаєморозрахунки та реквізити →</Link>
           </Button>
         </div>
       </div>
+
+      {sectionTab === "commissions" ? (
+        <div data-testid="admin-bookings-commissions-view" className="space-y-6">
+          {/* Summary KPIs */}
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Нараховано комісії ROVVELA</p>
+              <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
+                {money(commissionMetrics.totalAccrued)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Нарахувань: {realCommissionEntries.length}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Сплачено власниками</p>
+              <p className="mt-2 font-display text-2xl font-bold text-emerald-700 tabular-nums">
+                {money(commissionMetrics.totalReceived)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Підтверджених оплат: {commissionMetrics.receiptsCount}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Поточна заборгованість</p>
+              <p className="mt-2 font-display text-2xl font-bold text-amber-700 tabular-nums">
+                {money(commissionMetrics.totalDebt)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Власників із боргом: {commissionMetrics.hostsWithDebtCount}
+              </p>
+            </div>
+            <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
+              <p className="text-xs font-medium text-slate-500">Прострочений борг</p>
+              <p
+                className={cn(
+                  "mt-2 font-display text-2xl font-bold tabular-nums",
+                  commissionMetrics.totalOverdue > 0 ? "text-red-700" : "text-slate-950",
+                )}
+              >
+                {money(commissionMetrics.totalOverdue)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Прострочених: {commissionMetrics.overdueEntriesCount}
+              </p>
+            </div>
+          </div>
+
+          {/* Per-host aggregated debt table */}
+          <section
+            data-testid="admin-commissions-host-debt-table"
+            className="space-y-3 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-950">
+                  Загальний борг по власниках
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Вартість проживання оплачується гостями напряму власнику; у цьому блоці відображено
+                  лише взаєморозрахунки за комісією ROVVELA.
+                </p>
+              </div>
+              <Button asChild size="sm" variant="outline" className="h-9 rounded-xl bg-white">
+                <Link to="/control/commissions">Підтвердити заявки на оплату →</Link>
+              </Button>
+            </div>
+            {hostDebtSummaries.length === 0 ? (
+              <p className="py-4 text-sm text-slate-500">Нарахувань комісії поки немає.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="py-2.5 pr-4">Власник</th>
+                      <th className="px-3 py-2.5">Нарахувань</th>
+                      <th className="px-3 py-2.5">Нараховано</th>
+                      <th className="px-3 py-2.5">Сплачено</th>
+                      <th className="px-3 py-2.5">Поточний борг</th>
+                      <th className="py-2.5 pl-3 text-right">Прострочено</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 tabular-nums">
+                    {hostDebtSummaries.map(({ host, accrualsCount, summary }) => (
+                      <tr key={host.id}>
+                        <td className="py-3 pr-4">
+                          <p className="font-semibold text-slate-950">{host.name}</p>
+                          <p className="text-[11px] text-slate-500">{host.email}</p>
+                        </td>
+                        <td className="px-3 py-3 text-slate-700">{accrualsCount}</td>
+                        <td className="px-3 py-3 font-medium text-slate-900">
+                          {money(summary.totalAccrued)}
+                        </td>
+                        <td className="px-3 py-3 font-medium text-emerald-700">
+                          {money(summary.totalPaid)}
+                        </td>
+                        <td className="px-3 py-3 font-semibold text-amber-700">
+                          {money(summary.currentDebt)}
+                        </td>
+                        <td
+                          className={cn(
+                            "py-3 pl-3 text-right font-semibold",
+                            summary.overdueDebt > 0 ? "text-red-700" : "text-slate-500",
+                          )}
+                        >
+                          {money(summary.overdueDebt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Per-booking commission accruals table */}
+          <section className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-2xs">
+            <div className="border-b border-slate-200/80 px-5 py-4">
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Нарахування комісії по кожному бронюванню ({realCommissionEntries.length})
+              </h2>
+            </div>
+            {realCommissionEntries.length === 0 ? (
+              <p className="p-8 text-center text-sm text-slate-500">
+                Нарахованих комісій ще немає.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Бронювання / Об&apos;єкт</th>
+                      <th className="px-4 py-3">Власник</th>
+                      <th className="px-4 py-3">Проживання (пряма оплата)</th>
+                      <th className="px-4 py-3">Комісія ROVVELA</th>
+                      <th className="px-4 py-3">Сплачено / Залишок</th>
+                      <th className="px-4 py-3">Термін сплати</th>
+                      <th className="px-4 py-3 text-right">Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 tabular-nums">
+                    {realCommissionEntries.map((c) => {
+                      const listing = app.listings.find((l) => l.id === c.listingId);
+                      const host = app.users.find(
+                        (u) => u.id === c.hostId || (c.hostUid && u.uid === c.hostUid),
+                      );
+                      const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+                      return (
+                        <tr key={c.id} data-testid={`admin-commission-accrual-${c.bookingId}`}>
+                          <td className="px-4 py-3">
+                            <p className="font-mono font-semibold text-slate-950">{c.bookingId}</p>
+                            <p className="truncate text-slate-600">{listing?.title ?? c.listingId}</p>
+                          </td>
+                          <td className="px-4 py-3 text-slate-900">{host?.name ?? c.hostId}</td>
+                          <td className="px-4 py-3 font-medium text-slate-800">
+                            {money(c.bookingTotal)}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#0F4C45]">
+                            {money(c.commissionAmount)} ({c.commissionPct}%)
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="text-emerald-700">{money(c.paidAmount)}</span>
+                            <span className="text-slate-400"> / </span>
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                remaining > 0 ? "text-amber-700" : "text-slate-500",
+                              )}
+                            >
+                              {money(remaining)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-600">{c.dueAt.slice(0, 10)}</td>
+                          <td className="px-4 py-3 text-right">
+                            <CommissionStatusLabel status={c.status} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <>
 
       {/* Filters & Search */}
       <div className="space-y-3">
@@ -849,9 +1152,10 @@ export function AdminBookingsPage() {
                     <th className="px-4 py-3">Бронювання / Дати</th>
                     <th className="px-4 py-3">Об&apos;єкт</th>
                     <th className="px-4 py-3">Власник / Гість</th>
+                    <th className="px-4 py-3">Проживання (пряма оплата)</th>
                     <th className="px-4 py-3">Статус</th>
                     <th className="px-4 py-3">Підтвердження власника</th>
-                    <th className="px-4 py-3">Комісія (UAH)</th>
+                    <th className="px-4 py-3">Комісія ROVVELA</th>
                     <th className="px-4 py-3 text-right">Дії</th>
                   </tr>
                 </thead>
@@ -881,9 +1185,7 @@ export function AdminBookingsPage() {
                         <td className="px-4 py-3 align-top">
                           <p className="font-mono font-semibold text-slate-950">{b.id}</p>
                           <p className="mt-0.5 text-slate-600">{fmtRange(b.from, b.to)}</p>
-                          <p className="text-[11px] font-semibold text-slate-900">
-                            {money(b.actualTotal ?? b.actualTotalAmount ?? b.total)} · {b.nights} ноч.
-                          </p>
+                          <p className="text-[11px] text-slate-500">{b.nights} ноч.</p>
                         </td>
                         <td className="max-w-[200px] px-4 py-3 align-top">
                           <p className="truncate font-semibold text-slate-950">
@@ -899,16 +1201,28 @@ export function AdminBookingsPage() {
                             <span className="text-slate-500">Гість:</span> {guest?.name ?? "Гість"}
                           </p>
                         </td>
+                        <td
+                          data-testid={`admin-booking-stay-total-${b.id}`}
+                          className="px-4 py-3 align-top"
+                        >
+                          <p className="font-semibold text-slate-950">
+                            {money(b.actualTotal ?? b.actualTotalAmount ?? b.total)}
+                          </p>
+                          <p className="text-[11px] text-slate-500">Напряму власнику</p>
+                        </td>
                         <td className="px-4 py-3 align-top">
                           <BookingStatusLabel status={b.status} />
                         </td>
                         <td className="px-4 py-3 align-top">
                           <span className={hostMark.cls}>{hostMark.label}</span>
                         </td>
-                        <td className="px-4 py-3 align-top space-y-0.5">
+                        <td
+                          data-testid={`admin-booking-commission-cell-${b.id}`}
+                          className="px-4 py-3 align-top space-y-0.5"
+                        >
                           {comm ? (
                             <>
-                              <p className="font-semibold text-slate-950">
+                              <p className="font-semibold text-[#0F4C45]">
                                 {money(comm.commissionAmount)} ({comm.commissionPct}%)
                               </p>
                               <CommissionStatusLabel status={comm.status} />
@@ -1046,6 +1360,8 @@ export function AdminBookingsPage() {
           </>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

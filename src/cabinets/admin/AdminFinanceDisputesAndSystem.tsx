@@ -151,6 +151,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [channelHosted, setChannelHosted] = useState(
     app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false,
   );
+  const [opActiveMethod, setOpActiveMethod] = useState<"both" | "bank_transfer" | "card_transfer">(
+    app.settings.operatorActivePaymentMethod ?? "both",
+  );
+  const [opPaymentNote, setOpPaymentNote] = useState(app.settings.operatorPaymentNote ?? "");
   const [premoderation, setPremoderation] = useState(app.settings.premoderation);
   const [minPhotos, setMinPhotos] = useState(String(app.settings.minPhotos ?? 3));
 
@@ -197,6 +201,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         Boolean(app.settings.operatorBankCard),
     );
     setChannelHosted(app.settings.operatorPaymentChannels?.includes("hosted_link") ?? false);
+    setOpActiveMethod(app.settings.operatorActivePaymentMethod ?? "both");
+    setOpPaymentNote(app.settings.operatorPaymentNote ?? "");
     setPremoderation(app.settings.premoderation);
     setMinPhotos(String(app.settings.minPhotos ?? 3));
     const nextCats: Partial<Record<CategoryId, string>> = {};
@@ -576,6 +582,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
           operatorPaymentPurposeTemplate:
             opPurposeTpl.trim() || "Оплата комісії ROVVELA за бронюванням {bookingId}",
           operatorPaymentChannels: channels,
+          operatorActivePaymentMethod: opActiveMethod,
+          operatorPaymentNote: opPaymentNote.trim(),
           operatorCommissionPaymentUrl: cleanUrl,
           hostCommissionOnlinePayEnabled: Boolean(channelHosted && cleanUrl),
         },
@@ -765,35 +773,95 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </p>
             ) : (
               <div className="divide-y divide-emerald-200/70 overflow-hidden rounded-2xl border border-emerald-200/80 bg-white">
-                {pendingClaims.map((cl) => (
-                  <div key={cl.id} className="space-y-3 p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 space-y-1">
-                        <p className="font-semibold text-slate-950">
-                          {cl.hostName} ·{" "}
-                          <span className="font-mono text-xs text-slate-600">{cl.bookingId}</span>
-                        </p>
-                        <p className="text-sm text-slate-700 tabular-nums">
-                          Сума:{" "}
-                          <strong className="text-[#0F4C45]">{money(cl.amount)}</strong> ·
-                          Референс:{" "}
-                          <span className="font-mono font-semibold text-slate-950">
-                            {cl.reference}
-                          </span>{" "}
-                          · Дата: {cl.paymentDate}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Спосіб:{" "}
-                          {cl.method === "hosted_link"
-                            ? t("settlements.host.payMethodOnline")
-                            : cl.method === "card_transfer"
-                              ? t("settlements.host.payMethodCard")
-                              : t("settlements.host.payMethodBank")}
-                          {cl.note ? ` · ${cl.note}` : ""}
-                        </p>
-                      </div>
+                {pendingClaims.map((cl) => {
+                  const allocations = cl.allocations ?? [];
+                  const isBatchClaim = Boolean(cl.isBatch || allocations.length > 1);
+                  const snap = cl.requisitesSnapshot;
+                  return (
+                    <div
+                      key={cl.id}
+                      data-testid={`admin-claim-row-${cl.id}`}
+                      className="space-y-3 p-4"
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-slate-950">
+                              {cl.hostName}
+                            </p>
+                            {isBatchClaim ? (
+                              <span
+                                data-testid={`admin-batch-claim-badge-${cl.id}`}
+                                className="rounded-md bg-[#0F4C45]/10 px-2 py-0.5 text-xs font-semibold text-[#0F4C45]"
+                              >
+                                Зведений платіж ({allocations.length} бронювань)
+                              </span>
+                            ) : (
+                              <span className="font-mono text-xs text-slate-600">
+                                {cl.bookingId}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-slate-700 tabular-nums">
+                            Сума:{" "}
+                            <strong className="text-[#0F4C45]">{money(cl.amount)}</strong> ·
+                            Референс:{" "}
+                            <span className="font-mono font-semibold text-slate-950">
+                              {cl.reference}
+                            </span>{" "}
+                            · Дата: {cl.paymentDate}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Спосіб:{" "}
+                            {cl.method === "hosted_link"
+                              ? t("settlements.host.payMethodOnline")
+                              : cl.method === "card_transfer"
+                                ? t("settlements.host.payMethodCard")
+                                : t("settlements.host.payMethodBank")}
+                            {cl.note ? ` · ${cl.note}` : ""}
+                          </p>
+                          {allocations.length > 0 && (
+                            <div
+                              data-testid={`admin-claim-allocations-${cl.id}`}
+                              className="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/75 p-2.5 text-xs"
+                            >
+                              <p className="font-medium text-slate-700">
+                                Покриті нарахування ({allocations.length}):
+                              </p>
+                              <ul className="mt-1 space-y-1 text-slate-600 tabular-nums">
+                                {allocations.map((alloc) => (
+                                  <li
+                                    key={`${cl.id}-${alloc.commissionEntryId}`}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <span className="font-mono text-[11px] text-slate-700">
+                                      {alloc.bookingId}
+                                    </span>
+                                    <span className="font-semibold text-slate-900">
+                                      {money(alloc.allocatedAmount)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {snap && (snap.iban || snap.bankCard || snap.legalName) && (
+                            <p
+                              data-testid={`admin-claim-snapshot-${cl.id}`}
+                              className="text-[11px] text-slate-500"
+                            >
+                              Реквізити на момент оплати:{" "}
+                              <span className="font-mono">
+                                {cl.method === "card_transfer"
+                                  ? snap.bankCard || snap.iban || "—"
+                                  : snap.iban || snap.bankCard || "—"}
+                              </span>
+                              {snap.legalName ? ` (${snap.legalName})` : ""}
+                            </p>
+                          )}
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                         <Button
                           type="button"
                           size="sm"
@@ -855,7 +923,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -1000,6 +1069,39 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </label>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">
+                  Активний / пріоритетний спосіб отримання комісії
+                </span>
+                <select
+                  value={opActiveMethod}
+                  onChange={(e) =>
+                    setOpActiveMethod(e.target.value as "both" | "bank_transfer" | "card_transfer")
+                  }
+                  data-testid="admin-active-method-select"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900"
+                >
+                  <option value="both">Обидва способи (IBAN та банківська картка)</option>
+                  <option value="bank_transfer">Пріоритетно — переказ за IBAN</option>
+                  <option value="card_transfer">Пріоритетно — переказ на картку</option>
+                </select>
+              </label>
+
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-slate-700">
+                  Примітка / інструкція з оплати для власників
+                </span>
+                <Input
+                  value={opPaymentNote}
+                  onChange={(e) => setOpPaymentNote(e.target.value)}
+                  placeholder="Напр.: Вкажіть номер бронювання або e-mail акаунта у коментарі до переказу"
+                  data-testid="admin-payment-note-input"
+                  className="h-10 rounded-xl bg-white"
+                />
+              </label>
+            </div>
+
             {channelHosted && (
               <label className="block space-y-1 text-xs">
                 <span className="font-medium text-slate-700">
@@ -1016,11 +1118,15 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </label>
             )}
 
-            <div className="flex justify-end">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-slate-500">
+                Зміна реквізитів діє лише для майбутніх переказів і не змінює вже подані заявки та
+                історію платежів.
+              </p>
               <Button
                 type="submit"
                 data-testid="admin-save-requisites-btn"
-                className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
+                className="h-10 shrink-0 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
               >
                 {t("settlements.admin.saveRequisites")}
               </Button>

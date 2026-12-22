@@ -5,9 +5,9 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Mountain = createLucideIcon("mountain", [["path", {
-	d: "m8 3 4 8 5-5 5 15H2L8 3z",
-	key: "otkl63"
+var Minus = createLucideIcon("minus", [["path", {
+	d: "M5 12h14",
+	key: "1ays0h"
 }]]);
 //#endregion
-export { Mountain as t };
+export { Minus as t };

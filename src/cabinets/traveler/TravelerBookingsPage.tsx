@@ -21,7 +21,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import type { Booking, CommissionEntry } from "@/modules/shared/types";
+import type { Booking } from "@/modules/shared/types";
 
 type BookingFilter = "all" | "active" | "completed" | "cancelled";
 
@@ -80,14 +80,6 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           : cancelledList;
 
   const listingMap = useMemo(() => new Map(app.listings.map((l) => [l.id, l])), [app.listings]);
-
-  const commissionByBooking = useMemo(() => {
-    const map = new Map<string, CommissionEntry>();
-    for (const c of app.commissionEntries ?? []) {
-      map.set(c.bookingId, c);
-    }
-    return map;
-  }, [app.commissionEntries]);
 
   const myReviewedListingIds = useMemo(() => {
     if (!me) return new Set<string>();
@@ -238,7 +230,8 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
         <div className="flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-medium text-rose-900">
             Підтвердіть скасування бронювання {confirmCancelBooking.id} (
-            {fmtRange(confirmCancelBooking.from, confirmCancelBooking.to)}). Комісія не нараховується.
+            {fmtRange(confirmCancelBooking.from, confirmCancelBooking.to)}). Обрані дати одразу
+            звільняться в календарі.
           </p>
           <div className="flex shrink-0 gap-2">
             <Button
@@ -354,7 +347,6 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
               u.id === activeDetailBooking.hostId ||
               (activeDetailBooking.hostUid && u.uid === activeDetailBooking.hostUid),
           )}
-          commissionEntry={commissionByBooking.get(activeDetailBooking.id)}
           viewerRole="traveler"
           {...(myBookings.length > 1 ? { onBack: () => setSelectedId(null) } : {})}
           onMessage={handleMessageHost}
@@ -380,7 +372,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                 listing={listing}
                 counterpartName={host?.name}
                 counterpartRoleLabel={t("bookingUi.hostLabel")}
-                commissionEntry={commissionByBooking.get(b.id)}
+                viewerRole="traveler"
                 onSelect={() => setSelectedId(b.id)}
               />
             );

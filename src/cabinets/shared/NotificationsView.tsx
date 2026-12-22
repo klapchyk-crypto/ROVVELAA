@@ -65,6 +65,7 @@ export function NotificationsView({ role }: { role: Role }) {
   const items = useMemo(() => {
     const list = app.notifications.filter((n) => {
       if (role === "admin") return n.role === "admin" || !n.userId;
+      if (n.isTest) return false;
       if (!me) return false;
       const matchesUser = n.userId === me.id || (me.uid && n.userUid === me.uid);
       return Boolean(matchesUser && (!n.role || n.role === role));
@@ -122,11 +123,21 @@ export function NotificationsView({ role }: { role: Role }) {
     }
   };
 
+  const subtitleText =
+    role === "traveler"
+      ? "Оперативні оновлення щодо ваших бронювань та повідомлень від власників."
+      : "Оперативні оновлення щодо заявок на бронювання, завершення проживання та комісій ROVVELA.";
+
+  const emptyDescription =
+    role === "traveler"
+      ? "Тут з'являться сповіщення про статуси ваших бронювань та повідомлення від власників."
+      : "Тут з'являться сповіщення про нові заявки на бронювання, завершення проживання та комісії ROVVELA.";
+
   return (
     <div className="space-y-6">
       <CabinetHeader
         title="Сповіщення"
-        subtitle="Оперативні оновлення бронювань, підтверджень заселення, проживання та комісій ROVVELA."
+        subtitle={subtitleText}
         actions={
           unreadCount > 0 && me ? (
             <Button
@@ -166,10 +177,14 @@ export function NotificationsView({ role }: { role: Role }) {
               </p>
               <p className="text-xs text-neutral-600">
                 {pushPermission === "granted"
-                  ? "Ви отримуватимете нагадування про заявки, заселення та завершення проживання в один клік."
+                  ? role === "traveler"
+                    ? "Ви отримуватимете оновлення щодо ваших бронювань та повідомлень від власників."
+                    : "Ви отримуватимете нагадування про нові заявки та підтвердження проживання."
                   : pushPermission === "denied"
                     ? "Дозвольте сповіщення для rovvela у налаштуваннях браузера, щоб отримувати нагадування."
-                    : "Отримуйте миттєві сповіщення про нові заявки, день заселення та підтвердження проживання."}
+                    : role === "traveler"
+                      ? "Отримуйте миттєві оновлення про підтвердження бронювань та повідомлення."
+                      : "Отримуйте миттєві сповіщення про нові заявки та завершення проживання."}
               </p>
             </div>
           </div>
@@ -216,7 +231,7 @@ export function NotificationsView({ role }: { role: Role }) {
           <EmptyState
             icon={Bell}
             title={tab === "unread" ? "Немає непрочитаних сповіщень" : "Сповіщень поки немає"}
-            description="Тут з'являться сповіщення про нові бронювання, підтвердження заселення, завершення проживання та комісії."
+            description={emptyDescription}
           />
         ) : (
           <div className="divide-y divide-neutral-100">

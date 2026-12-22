@@ -681,6 +681,15 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
                 ),
               }
             : {}),
+          ...(typeof req["operatorActivePaymentMethod"] === "string" &&
+          (req["operatorActivePaymentMethod"] === "both" ||
+            req["operatorActivePaymentMethod"] === "bank_transfer" ||
+            req["operatorActivePaymentMethod"] === "card_transfer")
+            ? { operatorActivePaymentMethod: req["operatorActivePaymentMethod"] }
+            : {}),
+          ...(typeof req["operatorPaymentNote"] === "string"
+            ? { operatorPaymentNote: req["operatorPaymentNote"] }
+            : {}),
           ...(typeof req["operatorCommissionPaymentUrl"] === "string" &&
           /^https:\/\/[^\s]+$/i.test(req["operatorCommissionPaymentUrl"].trim())
             ? { operatorCommissionPaymentUrl: req["operatorCommissionPaymentUrl"].trim() }
@@ -712,7 +721,10 @@ function mapLegalVersionRow(row: Record<string, unknown>): LegalDocumentVersion 
     summary: String(row["summary"] ?? ""),
     content: String(row["content"] ?? ""),
     isMandatory: Boolean(row["is_mandatory"]),
-    requiresLawyerReview: false,
+    requiresLawyerReview:
+      typeof row["requires_lawyer_review"] === "boolean"
+        ? Boolean(row["requires_lawyer_review"])
+        : true,
     audience:
       row["audience"] === "host" || row["audience"] === "traveler"
         ? (row["audience"] as "host" | "traveler")
@@ -2218,6 +2230,8 @@ export async function persistPlatformSettings(
         settings.operatorPaymentChannels && settings.operatorPaymentChannels.length > 0
           ? settings.operatorPaymentChannels
           : ["bank_transfer"],
+      operatorActivePaymentMethod: settings.operatorActivePaymentMethod ?? "both",
+      operatorPaymentNote: settings.operatorPaymentNote ?? "",
       operatorCommissionPaymentUrl:
         settings.operatorCommissionPaymentUrl &&
         /^https:\/\/[^\s]+$/i.test(settings.operatorCommissionPaymentUrl.trim())
@@ -2562,6 +2576,23 @@ function mapSettlementClaimRow(row: Record<string, unknown>): CommissionSettleme
     ...(row["reviewed_by"] ? { reviewedBy: String(row["reviewed_by"]) } : {}),
     ...(row["rejection_reason"] ? { rejectionReason: String(row["rejection_reason"]) } : {}),
     ...(row["payment_id"] ? { paymentId: String(row["payment_id"]) } : {}),
+    ...(row["is_batch"] === true ? { isBatch: true } : {}),
+    ...(Array.isArray(row["covered_entries"]) && row["covered_entries"].length > 0
+      ? {
+          allocations: row["covered_entries"] as NonNullable<
+            CommissionSettlementClaim["allocations"]
+          >,
+        }
+      : {}),
+    ...(row["requisites_snapshot"] &&
+    typeof row["requisites_snapshot"] === "object" &&
+    Object.keys(row["requisites_snapshot"] as Record<string, unknown>).length > 0
+      ? {
+          requisitesSnapshot: row["requisites_snapshot"] as NonNullable<
+            CommissionSettlementClaim["requisitesSnapshot"]
+          >,
+        }
+      : {}),
   };
 }
 
@@ -2577,7 +2608,7 @@ export async function persistNewSettlementClaim(
 ): Promise<boolean> {
   if (!dedicatedSettlementClaimsTableAvailable) return false;
   const client = getClient();
-  const { error } = await client.from("commission_settlement_claims").insert({
+  const basePayload = {
     id: claim.id,
     commission_entry_id: claim.commissionEntryId,
     booking_id: claim.bookingId,
@@ -2592,7 +2623,18 @@ export async function persistNewSettlementClaim(
     note: claim.note,
     status: "pending_review",
     submitted_at: claim.submittedAt || new Date().toISOString(),
+  };
+  let { error } = await client.from("commission_settlement_claims").insert({
+    ...basePayload,
+    is_batch: Boolean(claim.isBatch),
+    covered_entries: claim.allocations ?? [],
+    requisites_snapshot: claim.requisitesSnapshot ?? {},
   });
+  if (error && /is_batch|covered_entries|requisites_snapshot|schema cache|column/i.test(error.message)) {
+    // Graceful fallback if Migration 0017 has not yet been applied in Supabase
+    const retry = await client.from("commission_settlement_claims").insert(basePayload);
+    error = retry.error;
+  }
   if (error) {
     if (isMissingTableError(error)) {
       dedicatedSettlementClaimsTableAvailable = false;

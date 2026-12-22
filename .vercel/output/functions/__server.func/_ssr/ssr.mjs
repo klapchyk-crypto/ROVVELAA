@@ -7,66 +7,75 @@ import os from "node:os";
 import path from "node:path";
 //#region node_modules/.nitro/vite/services/ssr/index.js
 var ssr_exports = /* @__PURE__ */ __exportAll({
-	$: () => getAppBasePath,
-	A: () => calcFinancialBreakdown,
-	B: () => addDays,
+	$: () => money,
+	A: () => generateIcalExportToken,
+	B: () => calcFinancialBreakdown,
 	C: () => haversineKm,
 	D: () => settlementShortType,
 	E: () => searchUkraineLocations,
-	F: () => priceForDate,
-	G: () => nightsBetween,
-	H: () => fmtDateTime,
-	I: () => resolveEffectiveCommissionPct,
-	J: () => toISODate,
-	K: () => nightsLabel,
-	L: () => resolveProviderFeePct,
-	M: () => calcPrice,
-	N: () => calcRefundQuote,
-	O: () => buildFinancialReportCsv,
-	P: () => hasBlockedNight,
-	Q: () => buildCanonicalUrl,
-	R: () => validatePayoutRequisites,
+	F: () => getMonthDates,
+	G: () => resolveEffectiveCommissionPct,
+	H: () => calcPrice,
+	I: () => isValidISODate,
+	J: () => MONTHS_FULL,
+	K: () => resolveProviderFeePct,
+	L: () => isValidStayRange,
+	M: () => validateIcalFeedUrl,
+	N: () => bookingIssue,
+	O: () => buildBlocksFromIcsEvents,
+	P: () => findBookedConflictsInDates,
+	Q: () => guestsLabel,
+	R: () => buildFinancialReportCsv,
 	S: () => getLoadedUkraineGeo,
 	T: () => resolveLocationTarget,
-	U: () => guestsLabel,
-	V: () => fmtDate,
-	W: () => money,
-	X: () => SITE_EMAILS,
-	Y: () => SITE_BRAND,
-	Z: () => SITE_PRODUCTION_AUTH_ORIGIN,
+	U: () => calcRefundQuote,
+	V: () => calcHostCommissionSummary,
+	W: () => priceForDate,
+	X: () => fmtDate,
+	Y: () => addDays,
+	Z: () => fmtDateTime,
 	_: () => defaultRadiusForSettlement,
 	a: () => pickBestProfileRow,
-	at: () => renderErrorPage,
+	at: () => SITE_EMAILS,
 	b: () => findNearestSettlement,
 	c: () => CANCELLATION,
+	ct: () => getAppBasePath,
 	d: () => DEMO_ACCOUNT,
 	default: () => server_default,
-	et: () => getAuthRedirectUrl,
+	dt: () => hasAuthCallbackParams,
+	et: () => nightsBetween,
 	f: () => DIRECT_PAYMENT_METHODS,
+	ft: () => normalizeSpaInitialPath,
 	g: () => CANONICAL_UKRAINE_REGIONS,
 	h: () => STATUS_LABELS,
 	i: () => isVisibleToTravelers,
-	it: () => resolvePublicAssetUrl,
-	j: () => calcHostCommissionSummary,
-	k: () => calcControlCommissionMetrics,
+	it: () => SITE_BRAND,
+	j: () => parseIcsEvents,
+	k: () => detectIcalSourcePlatform,
 	l: () => CATEGORIES,
+	lt: () => getAuthRedirectUrl,
 	m: () => HOST_PAYMENT_STATUS_LABELS,
+	mt: () => renderErrorPage,
 	n: () => evaluateListingSafety,
-	nt: () => hasAuthCallbackParams,
+	nt: () => plural,
 	o: () => validateForm,
+	ot: () => SITE_PRODUCTION_AUTH_ORIGIN,
 	p: () => DIRECT_PAYMENT_METHOD_LABELS,
-	q: () => plural,
+	pt: () => resolvePublicAssetUrl,
+	q: () => validatePayoutRequisites,
 	r: () => isListingDeleted,
-	rt: () => normalizeSpaInitialPath,
+	rt: () => toISODate,
 	s: () => AMENITY_LABELS,
+	st: () => buildCanonicalUrl,
 	t: () => DECISIONS,
-	tt: () => getCanonicalProductionRedirectUrl,
+	tt: () => nightsLabel,
 	u: () => CATEGORY_MAP,
+	ut: () => getCanonicalProductionRedirectUrl,
 	v: () => defaultZoomForTarget,
 	w: () => loadUkraineGeoCatalog,
 	x: () => foldCyrillic,
 	y: () => findNearbySettlements,
-	z: () => MONTHS_FULL
+	z: () => calcControlCommissionMetrics
 });
 var lastCapturedError;
 var TTL_MS = 5e3;
@@ -727,6 +736,325 @@ function calcControlCommissionMetrics(bookings, entries, payments, referenceIsoD
 		completedStaysTurnover: Math.round(completedStaysTurnover),
 		receiptsCount: payments.length
 	};
+}
+var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function isValidISODate(value) {
+	if (!ISO_DATE_RE.test(value)) return false;
+	const parsed = Date.parse(value);
+	if (!Number.isFinite(parsed)) return false;
+	return new Date(parsed).toISOString().slice(0, 10) === value;
+}
+/** Returns every ISO YYYY-MM-DD date in a calendar month (month is 0-indexed: 0 = Jan, 11 = Dec). */
+function getMonthDates(year, monthIndex) {
+	const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+	const out = [];
+	for (let d = 1; d <= daysInMonth; d += 1) out.push(toISODate(new Date(year, monthIndex, d)));
+	return out;
+}
+/**
+* Collects all occupied nights (`[checkIn, checkOut)`) for confirmed bookings of a listing.
+* Checkout day itself is NOT occupied — a new guest can check in on the previous guest's check-out date.
+*/
+function getBookedDatesForListing(listingId, bookings, opts) {
+	const dates = /* @__PURE__ */ new Set();
+	const byDate = /* @__PURE__ */ new Map();
+	for (const b of bookings) {
+		if (b.listingId !== listingId) continue;
+		if (b.status !== "confirmed" && b.status !== "checked_in") continue;
+		if (!opts?.includeTest && b.isTest) continue;
+		const nights = nightsBetween(b.from, b.to);
+		for (let i = 0; i < nights; i += 1) {
+			const iso = addDays(b.from, i);
+			dates.add(iso);
+			byDate.set(iso, b);
+		}
+	}
+	return {
+		dates,
+		byDate
+	};
+}
+/** Finds any dates in `candidateDates` that already belong to a confirmed booking night. */
+function findBookedConflictsInDates(listingId, bookings, candidateDates, opts) {
+	const { dates } = getBookedDatesForListing(listingId, bookings, opts);
+	return candidateDates.filter((d) => dates.has(d));
+}
+/**
+* Checks whether `candidateTo` is a valid check-out date for `selectedFrom`
+* given `bookedDates` and `blockedDates` sets.
+*
+* Rule: Every NIGHT in `[selectedFrom, candidateTo)` must be free (neither booked nor owner-blocked).
+* The check-out date `candidateTo` itself MAY be booked or blocked (another guest checking in that afternoon).
+*/
+function isValidStayRange(selectedFrom, candidateTo, bookedDates, blockedDates) {
+	if (!isValidISODate(selectedFrom) || !isValidISODate(candidateTo)) return false;
+	if (candidateTo <= selectedFrom) return false;
+	const nights = nightsBetween(selectedFrom, candidateTo);
+	for (let i = 0; i < nights; i += 1) {
+		const night = addDays(selectedFrom, i);
+		if (bookedDates.has(night) || blockedDates.has(night)) return false;
+	}
+	return true;
+}
+/** One availability check for catalogue, form and browser-store writes. */
+function bookingIssue(listing, bookings, from, to, guests, today = toISODate(/* @__PURE__ */ new Date())) {
+	if (!isValidISODate(from) || !isValidISODate(to)) return "Оберіть коректні дати";
+	if (from < today) return "Дата заїзду не може бути в минулому";
+	if (nightsBetween(from, to) < listing.minNights) return `Мінімальний термін — ${listing.minNights} ночей`;
+	if (!Number.isInteger(guests) || guests < 1 || guests > listing.guests) return "Перевищено кількість гостей";
+	if (hasBlockedNight(listing.blockedDates, from, to)) return "Частина цих дат закрита власником";
+	if (listing.icalBlocks && listing.icalBlocks.length > 0) {
+		const conflict = listing.icalBlocks.find((blk) => isValidISODate(blk.startDate) && isValidISODate(blk.endDate) && from < blk.endDate && to > blk.startDate);
+		if (conflict) return `Обрані дати зайняті в синхронізованому календарі (${conflict.sourcePlatform === "airbnb" ? "Airbnb" : conflict.sourcePlatform === "booking" ? "Booking.com" : "зовнішньому календарі"})`;
+	}
+	if (bookings.some((b) => b.listingId === listing.id && (b.status === "confirmed" || b.status === "checked_in" || b.status === "awaiting_stay_confirmation") && from < b.to && to > b.from)) return "Ці дати вже заброньовано";
+	return "";
+}
+var PRIVATE_HOST_PATTERNS = [
+	/^localhost$/i,
+	/\.localhost$/i,
+	/\.local$/i,
+	/\.internal$/i,
+	/\.home\.arpa$/i,
+	/^127\./,
+	/^10\./,
+	/^0\./,
+	/^169\.254\./,
+	/^172\.(1[6-9]|2\d|3[01])\./,
+	/^192\.168\./,
+	/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
+	/^198\.(18|19)\./,
+	/^22[4-9]\.|^2[3-5]\d\./
+];
+function isPrivateOrLocalIpv6(host) {
+	const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
+	if (!clean.includes(":")) return false;
+	if (clean === "::1" || clean === "::") return true;
+	if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) return true;
+	if (clean.startsWith("::ffff:")) {
+		const v4 = clean.slice(7);
+		return PRIVATE_HOST_PATTERNS.some((re) => re.test(v4));
+	}
+	return false;
+}
+/**
+* Validates an external iCal URL with strict SSRF defenses:
+* - HTTPS only (no file://, http://, ftp://, data:, etc.)
+* - No embedded credentials
+* - Standard port 443 only
+* - Blocks localhost, loopback, RFC1918, CGNAT, cloud metadata (169.254.169.254), and IPv6 local addresses
+*/
+function validateIcalFeedUrl(rawUrl) {
+	const trimmed = String(rawUrl ?? "").trim();
+	if (!trimmed) return {
+		ok: false,
+		error: "Вкажіть URL зовнішнього iCal-календаря (.ics)."
+	};
+	if (trimmed.length > 2048) return {
+		ok: false,
+		error: "URL календаря занадто довгий (макс. 2048 символів)."
+	};
+	let parsed;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return {
+			ok: false,
+			error: "Некоректний формат URL. Використовуйте повне HTTPS-посилання."
+		};
+	}
+	if (parsed.protocol !== "https:") return {
+		ok: false,
+		error: "З міркувань безпеки підтримуються лише захищені посилання HTTPS (https://...)."
+	};
+	if (parsed.username || parsed.password) return {
+		ok: false,
+		error: "URL календаря не може містити логін або пароль."
+	};
+	if (parsed.port && parsed.port !== "443") return {
+		ok: false,
+		error: "Дозволено лише стандартний HTTPS-порт (443)."
+	};
+	const hostname = parsed.hostname.toLowerCase();
+	if (!hostname || !hostname.includes(".")) return {
+		ok: false,
+		error: "Вкажіть коректне публічне доменне ім'я календаря."
+	};
+	if (PRIVATE_HOST_PATTERNS.some((re) => re.test(hostname)) || isPrivateOrLocalIpv6(hostname) || /^\d+$/.test(hostname)) return {
+		ok: false,
+		error: "Посилання на локальні або внутрішні мережеві адреси заборонені."
+	};
+	return {
+		ok: true,
+		normalizedUrl: parsed.toString()
+	};
+}
+function detectIcalSourcePlatform(rawUrl) {
+	const lower = String(rawUrl ?? "").toLowerCase();
+	if (lower.includes("airbnb.")) return "airbnb";
+	if (lower.includes("booking.com")) return "booking";
+	return "other";
+}
+function parseIcsDateValue(rawValue) {
+	const m = rawValue.trim().match(/^(\d{4})(\d{2})(\d{2})/);
+	if (!m) return null;
+	const iso = `${m[1]}-${m[2]}-${m[3]}`;
+	return isValidISODate(iso) ? iso : null;
+}
+function unescapeIcsText(value) {
+	return value.replace(/\\n/gi, " ").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\").trim();
+}
+function escapeIcsText(value) {
+	return value.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+}
+function toIcsDateCompact(iso) {
+	return iso.replaceAll("-", "");
+}
+function formatUtcStamp(date = /* @__PURE__ */ new Date()) {
+	return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+/**
+* Parses an RFC 5545 iCalendar (.ics) string into deduplicated date ranges.
+* - Unfolds folded lines (CRLF/LF followed by space or tab)
+* - Skips STATUS:CANCELLED events
+* - Handles DATE and DATE-TIME values
+* - Guarantees endDate > startDate (for single-day events without DTEND, uses startDate + 1 day)
+*/
+function parseIcsEvents(icsText) {
+	if (!icsText || typeof icsText !== "string") return [];
+	const lines = icsText.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
+	const events = [];
+	const seenKeys = /* @__PURE__ */ new Set();
+	let inEvent = false;
+	let uid = "";
+	let dtStart = "";
+	let dtEnd = "";
+	let summary = "";
+	let status = "";
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		if (line.toUpperCase() === "BEGIN:VEVENT") {
+			inEvent = true;
+			uid = "";
+			dtStart = "";
+			dtEnd = "";
+			summary = "";
+			status = "";
+			continue;
+		}
+		if (line.toUpperCase() === "END:VEVENT") {
+			if (inEvent) {
+				const startIso = parseIcsDateValue(dtStart);
+				let endIso = parseIcsDateValue(dtEnd);
+				if (startIso) {
+					if (!endIso || endIso <= startIso) endIso = addDays(startIso, 1);
+					if (status.toUpperCase() !== "CANCELLED") {
+						const cleanUid = uid.trim() || `${startIso}_${endIso}`;
+						const dedupeKey = `${cleanUid}::${startIso}::${endIso}`;
+						if (!seenKeys.has(dedupeKey)) {
+							seenKeys.add(dedupeKey);
+							events.push({
+								uid: cleanUid.slice(0, 180),
+								startDate: startIso,
+								endDate: endIso,
+								summary: unescapeIcsText(summary || "Зайнято (зовнішній календар)").slice(0, 120),
+								...status ? { status: status.toUpperCase() } : {}
+							});
+						}
+					}
+				}
+			}
+			inEvent = false;
+			continue;
+		}
+		if (!inEvent) continue;
+		const colonIdx = line.indexOf(":");
+		if (colonIdx <= 0) continue;
+		const rawProp = line.slice(0, colonIdx).toUpperCase();
+		const value = line.slice(colonIdx + 1);
+		const propName = rawProp.split(";")[0] ?? "";
+		if (propName === "UID") uid = value;
+		else if (propName === "DTSTART") dtStart = value;
+		else if (propName === "DTEND") dtEnd = value;
+		else if (propName === "SUMMARY") summary = value;
+		else if (propName === "STATUS") status = value;
+	}
+	return events.sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+/** Converts parsed ICS events into normalized IcalCalendarBlock objects for a specific feed. */
+function buildBlocksFromIcsEvents(listingId, feedId, sourcePlatform, events, syncedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+	return events.map((ev, idx) => ({
+		id: `icb-${feedId}-${idx + 1}-${ev.startDate.replaceAll("-", "")}`,
+		listingId,
+		feedId,
+		sourceType: "ical_import",
+		sourcePlatform,
+		externalUid: ev.uid,
+		summary: ev.summary || "Зайнято (зовнішній календар)",
+		startDate: ev.startDate,
+		endDate: ev.endDate,
+		updatedAt: syncedAt
+	}));
+}
+/** Collapses sorted individual ISO dates (e.g. manual host blockedDates) into contiguous [start, end) ranges. */
+function collapseIsoDatesToRanges(dates) {
+	const uniqueSorted = Array.from(new Set(dates.filter(isValidISODate))).sort();
+	if (uniqueSorted.length === 0) return [];
+	const ranges = [];
+	let rangeStart = uniqueSorted[0];
+	let prev = rangeStart;
+	for (let i = 1; i < uniqueSorted.length; i += 1) {
+		const cur = uniqueSorted[i];
+		if (addDays(prev, 1) === cur) prev = cur;
+		else {
+			ranges.push({
+				startDate: rangeStart,
+				endDate: addDays(prev, 1)
+			});
+			rangeStart = cur;
+			prev = cur;
+		}
+	}
+	ranges.push({
+		startDate: rangeStart,
+		endDate: addDays(prev, 1)
+	});
+	return ranges;
+}
+/**
+* Generates an RFC 5545 iCalendar (.ics) feed for a listing.
+* PRIVACY GUARANTEE: NEVER includes guest names, phones, emails, booking totals, or commissions!
+* Exports only confirmed/active ROVVELA bookings and manual host blocks with generic summaries.
+*/
+function buildListingIcsFeed(params) {
+	const stamp = formatUtcStamp(params.generatedAt ?? /* @__PURE__ */ new Date());
+	const lines = [
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"PRODID:-//ROVVELA//Calendar Sync 1.0//UK",
+		"CALSCALE:GREGORIAN",
+		"METHOD:PUBLISH",
+		`X-WR-CALNAME:${escapeIcsText(`ROVVELA — ${params.listing.title || params.listing.id}`)}`
+	];
+	const activeBookingStatuses = /* @__PURE__ */ new Set([
+		"confirmed",
+		"checked_in",
+		"awaiting_stay_confirmation"
+	]);
+	const activeBookings = params.bookings.filter((b) => b.listingId === params.listing.id && !b.isTest && activeBookingStatuses.has(b.status) && isValidISODate(b.from) && isValidISODate(b.to) && b.to > b.from).sort((a, b) => a.from.localeCompare(b.from));
+	for (const b of activeBookings) lines.push("BEGIN:VEVENT", `UID:rovvela-booking-${b.id}@rovvela.com`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${toIcsDateCompact(b.from)}`, `DTEND;VALUE=DATE:${toIcsDateCompact(b.to)}`, "SUMMARY:ROVVELA — Reserved", "DESCRIPTION:Unavailable dates synced from ROVVELA.", "STATUS:CONFIRMED", "TRANSP:OPAQUE", "END:VEVENT");
+	const manualRanges = collapseIsoDatesToRanges(params.listing.blockedDates ?? []);
+	for (const range of manualRanges) lines.push("BEGIN:VEVENT", `UID:rovvela-block-${params.listing.id}-${toIcsDateCompact(range.startDate)}-${toIcsDateCompact(range.endDate)}@rovvela.com`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${toIcsDateCompact(range.startDate)}`, `DTEND;VALUE=DATE:${toIcsDateCompact(range.endDate)}`, "SUMMARY:ROVVELA — Blocked", "DESCRIPTION:Host unavailable dates on ROVVELA.", "STATUS:CONFIRMED", "TRANSP:OPAQUE", "END:VEVENT");
+	lines.push("END:VCALENDAR");
+	return `${lines.join("\r\n")}\r\n`;
+}
+/** Generates a browser/Node-safe random secret token (48 hex characters) for iCal export URLs. */
+function generateIcalExportToken() {
+	const bytes = /* @__PURE__ */ new Uint8Array(24);
+	if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.getRandomValues === "function") globalThis.crypto.getRandomValues(bytes);
+	else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 /** All 25 Ukrainian regions (stable IDs backward-compatible with existing ROVELA Supabase listings). */
 var CANONICAL_UKRAINE_REGIONS = [
@@ -3494,6 +3822,122 @@ function safeHexEqual(aHex, bHex) {
 	if (a.length === 0 || a.length !== b.length) return false;
 	return timingSafeEqual(a, b);
 }
+var icalExportMemoryRegistry = /* @__PURE__ */ new Map();
+async function fetchExternalIcsSafe(feedUrl) {
+	const checked = validateIcalFeedUrl(feedUrl);
+	if (!checked.ok || !checked.normalizedUrl) throw new Error(checked.error || "Невалідний URL iCal-календаря");
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), 8e3);
+	try {
+		const res = await fetch(checked.normalizedUrl, {
+			method: "GET",
+			redirect: "follow",
+			signal: controller.signal,
+			headers: {
+				accept: "text/calendar, text/plain;q=0.9, */*;q=0.1",
+				"user-agent": "ROVVELA-iCal-Sync/1.0"
+			}
+		});
+		if (res.url) {
+			if (!validateIcalFeedUrl(res.url).ok) throw new Error("Перенаправлення на заборонену внутрішню або незахищену адресу заблоковано.");
+		}
+		if (!res.ok) throw new Error(`Зовнішній сервер календаря повернув HTTP ${res.status}`);
+		const text = await res.text();
+		if (text.length > 15e5) throw new Error("Файл iCal перевищує допустимий розмір (1.5 МБ).");
+		if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error("Відповідь за посиланням не є валідним файлом iCalendar (відсутній BEGIN:VCALENDAR).");
+		return text;
+	} catch (err) {
+		if (err instanceof Error && err.name === "AbortError") throw new Error("Перевищено час очікування відповіді зовнішнього календаря (8 с).");
+		throw err;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+async function runScheduledIcalFeedsSync() {
+	const stats = {
+		feedsChecked: 0,
+		feedsSynced: 0,
+		feedsFailed: 0,
+		eventsImported: 0,
+		conflictsDetected: 0
+	};
+	const sql = getPgAdmin();
+	const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+	if (!sql && !sb) return stats;
+	let feeds = [];
+	try {
+		if (sql) feeds = await sql`
+        select id, listing_id, source_platform, feed_url
+        from public.listing_ical_feeds
+        where enabled = true
+        order by coalesce(last_synced_at, '1970-01-01'::timestamptz) asc
+        limit 40
+      `;
+		else if (sb) {
+			const { data } = await sb.from("listing_ical_feeds").select("id, listing_id, source_platform, feed_url").eq("enabled", true).limit(40);
+			feeds = data ?? [];
+		}
+	} catch {
+		return stats;
+	}
+	for (const feed of feeds) {
+		stats.feedsChecked += 1;
+		const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
+		try {
+			const events = parseIcsEvents(await fetchExternalIcsSafe(feed.feed_url));
+			const platform = feed.source_platform === "airbnb" || feed.source_platform === "booking" ? feed.source_platform : detectIcalSourcePlatform(feed.feed_url);
+			const blocks = buildBlocksFromIcsEvents(feed.listing_id, feed.id, platform, events, syncedAt);
+			const rpcBlocksPayload = blocks.map((blk) => ({
+				id: blk.id,
+				external_uid: blk.externalUid,
+				summary: blk.summary,
+				start_date: blk.startDate,
+				end_date: blk.endDate
+			}));
+			let importedCount = blocks.length;
+			let conflictsCount = 0;
+			if (sql) {
+				const [rpcRow] = await sql`
+          select public.sync_listing_ical_feed_blocks_atomic(
+            ${feed.id},
+            ${JSON.stringify(rpcBlocksPayload)}::jsonb
+          ) as result
+        `;
+				importedCount = Number(rpcRow?.result?.imported_count ?? 0);
+				conflictsCount = Number(rpcRow?.result?.conflicts_count ?? 0);
+			} else if (sb) {
+				const { data: rpcData, error: rpcErr } = await sb.rpc("sync_listing_ical_feed_blocks_atomic", {
+					p_feed_id: feed.id,
+					p_blocks: rpcBlocksPayload
+				});
+				if (rpcErr) throw new Error(rpcErr.message);
+				const parsed = rpcData ?? {};
+				importedCount = Number(parsed.imported_count ?? 0);
+				conflictsCount = Number(parsed.conflicts_count ?? 0);
+			}
+			stats.feedsSynced += 1;
+			stats.eventsImported += importedCount;
+			stats.conflictsDetected += conflictsCount;
+		} catch (err) {
+			stats.feedsFailed += 1;
+			const errMsg = err instanceof Error ? err.message.slice(0, 300) : "Помилка синхронізації";
+			try {
+				if (sql) await sql`
+            update public.listing_ical_feeds
+            set last_synced_at = now(), last_sync_status = 'error', last_sync_error = ${errMsg}, updated_at = now()
+            where id = ${feed.id}
+          `;
+				else if (sb) await sb.from("listing_ical_feeds").update({
+					last_synced_at: syncedAt,
+					last_sync_status: "error",
+					last_sync_error: errMsg,
+					updated_at: syncedAt
+				}).eq("id", feed.id);
+			} catch {}
+		}
+	}
+	return stats;
+}
 function getDefaultProviderFeePct() {
 	const raw = Number(process.env["PAYMENT_PROVIDER_FEE_PCT"]);
 	if (Number.isFinite(raw) && raw >= 0 && raw <= 15) return Math.round(raw * 100) / 100;
@@ -4776,6 +5220,226 @@ async function handleCommercialApi(request) {
 	} catch {
 		return json({ error: "Невірний JSON у запиті розрахунку комісії" }, 400);
 	}
+	if (path.startsWith("/api/ical/export/") && method === "GET") {
+		let rawListingSegment = "";
+		try {
+			rawListingSegment = decodeURIComponent(path.slice(17)).trim();
+		} catch {
+			return json({ error: "Некоректний ідентифікатор об'єкта" }, 400);
+		}
+		const listingId = rawListingSegment.replace(/\.ics$/i, "").trim();
+		const token = (url.searchParams.get("token") ?? "").trim();
+		if (!listingId || listingId.length > 128 || /[\r\n\0/]/.test(listingId)) return json({ error: "Некоректний ідентифікатор об'єкта" }, 400);
+		if (!token || token.length < 16) return json({ error: "Відсутній або недійсний токен експорту iCal" }, 403);
+		const mem = icalExportMemoryRegistry.get(listingId);
+		if (mem) {
+			if (!safeHexEqual(mem.token, token)) return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+			const icsBody = buildListingIcsFeed({
+				listing: {
+					id: mem.listingId,
+					title: mem.title,
+					blockedDates: mem.blockedDates
+				},
+				bookings: mem.bookings
+			});
+			return new Response(icsBody, {
+				status: 200,
+				headers: {
+					"content-type": "text/calendar; charset=utf-8",
+					"content-disposition": `inline; filename="rovvela-${listingId.replace(/[^a-zA-Z0-9_-]/g, "")}.ics"`,
+					"cache-control": "no-store, max-age=0"
+				}
+			});
+		}
+		try {
+			const sql = getPgAdmin();
+			const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+			let storedToken = "";
+			let listingTitle = listingId;
+			let blockedDates = [];
+			let bookings = [];
+			if (sql) {
+				const [tokRow] = await sql`
+          select export_token from public.listing_ical_tokens where listing_id = ${listingId} limit 1
+        `;
+				storedToken = tokRow?.export_token ?? "";
+				if (!storedToken || !safeHexEqual(storedToken, token)) return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+				const [lRow] = await sql`
+          select title from public.listings where id = ${listingId} limit 1
+        `;
+				listingTitle = lRow?.title ?? listingId;
+				bookings = (await sql`
+          select id, status, check_in::text as check_in, check_out::text as check_out, coalesce(is_test, false) as is_test
+          from public.bookings
+          where listing_id = ${listingId}
+            and coalesce(is_test, false) = false
+            and status in ('confirmed', 'checked_in', 'awaiting_stay_confirmation')
+        `).map((r) => ({
+					id: r.id,
+					listingId,
+					status: r.status,
+					from: r.check_in.slice(0, 10),
+					to: r.check_out.slice(0, 10),
+					isTest: r.is_test
+				}));
+				blockedDates = (await sql`
+          select day::text as day from public.availability
+          where listing_id = ${listingId} and status = 'blocked'
+        `).map((r) => r.day.slice(0, 10));
+			} else if (sb) {
+				const { data: tokData } = await sb.from("listing_ical_tokens").select("export_token").eq("listing_id", listingId).maybeSingle();
+				storedToken = String(tokData?.export_token ?? "");
+				if (!storedToken || !safeHexEqual(storedToken, token)) return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+				const { data: lData } = await sb.from("listings").select("title").eq("id", listingId).maybeSingle();
+				listingTitle = String(lData?.title ?? listingId);
+				const { data: bData } = await sb.from("bookings").select("id, status, check_in, check_out, is_test").eq("listing_id", listingId).in("status", [
+					"confirmed",
+					"checked_in",
+					"awaiting_stay_confirmation"
+				]);
+				bookings = (bData ?? []).filter((r) => !r["is_test"]).map((r) => ({
+					id: String(r["id"]),
+					listingId,
+					status: String(r["status"]),
+					from: String(r["check_in"]).slice(0, 10),
+					to: String(r["check_out"]).slice(0, 10)
+				}));
+				const { data: avData } = await sb.from("availability").select("day").eq("listing_id", listingId).eq("status", "blocked");
+				blockedDates = (avData ?? []).map((r) => String(r.day).slice(0, 10));
+			} else return json({ error: "Серверний експорт iCal потребує підключеної бази даних" }, 503);
+			const icsBody = buildListingIcsFeed({
+				listing: {
+					id: listingId,
+					title: listingTitle,
+					blockedDates
+				},
+				bookings
+			});
+			return new Response(icsBody, {
+				status: 200,
+				headers: {
+					"content-type": "text/calendar; charset=utf-8",
+					"content-disposition": `inline; filename="rovvela-${listingId.replace(/[^a-zA-Z0-9_-]/g, "")}.ics"`,
+					"cache-control": "no-store, max-age=0"
+				}
+			});
+		} catch (err) {
+			return json({ error: err instanceof Error ? err.message : "Помилка генерації iCal-експорту" }, 500);
+		}
+	}
+	if (path === "/api/ical/sync" && method === "POST") {
+		const caller = await verifyBearerAuth(request);
+		if (!caller) return json({ error: "Потрібна авторизація для синхронізації зовнішнього календаря" }, 401);
+		try {
+			const body = await request.json();
+			const listingId = String(body.listingId ?? "").trim();
+			const feedId = String(body.feedId ?? "").trim() || `feed-${Date.now().toString(36)}`;
+			const feedUrl = String(body.feedUrl ?? "").trim();
+			if (!listingId) return json({ error: "Вкажіть ідентифікатор об'єкта (listingId)" }, 400);
+			const urlCheck = validateIcalFeedUrl(feedUrl);
+			if (!urlCheck.ok || !urlCheck.normalizedUrl) return json({ error: urlCheck.error ?? "Невалідний URL iCal-календаря" }, 400);
+			const sql = getPgAdmin();
+			const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+			if (!caller.isAdmin && (sql || sb)) {
+				let isOwner = false;
+				if (sql) {
+					const [row] = await sql`
+            select exists (
+              select 1
+              from public.listings l
+              where l.id = ${listingId}
+                and l.deleted_at is null
+                and l.status <> 'deleted'
+                and (
+                  l.host_auth_uid = ${caller.uid}::uuid
+                  or exists (
+                    select 1
+                    from public.profiles p
+                    where p.id = l.host_id
+                      and p.auth_user_id = ${caller.uid}::uuid
+                      and p.status = 'active'
+                  )
+                )
+            ) as is_owner
+          `;
+					isOwner = Boolean(row?.is_owner);
+				} else if (sb) {
+					const { data: listingRow } = await sb.from("listings").select("host_id, host_auth_uid, deleted_at, status").eq("id", listingId).maybeSingle();
+					const typedListing = listingRow;
+					if (typedListing && !typedListing.deleted_at && typedListing.status !== "deleted") {
+						if (typedListing.host_auth_uid === caller.uid) isOwner = true;
+						else if (typedListing.host_id) {
+							const { data: profileRow } = await sb.from("profiles").select("id").eq("id", typedListing.host_id).eq("auth_user_id", caller.uid).eq("status", "active").maybeSingle();
+							isOwner = Boolean(profileRow);
+						}
+					}
+				}
+				if (!isOwner) return json({ error: "Ви можете синхронізувати календарі лише власних об'єктів" }, 403);
+			}
+			if (sql || sb) try {
+				let existingFeedListingId = null;
+				if (sql) {
+					const [feedRow] = await sql`
+              select listing_id from public.listing_ical_feeds where id = ${feedId} limit 1
+            `;
+					existingFeedListingId = feedRow?.listing_id ?? null;
+				} else if (sb) {
+					const { data: feedRow } = await sb.from("listing_ical_feeds").select("listing_id").eq("id", feedId).maybeSingle();
+					existingFeedListingId = feedRow?.listing_id ?? null;
+				}
+				if (existingFeedListingId && existingFeedListingId !== listingId) return json({ error: "iCal-фід належить іншому об'єкту та не може бути прив'язаний сюди" }, 403);
+			} catch {}
+			const events = parseIcsEvents(await fetchExternalIcsSafe(urlCheck.normalizedUrl));
+			const platform = body.sourcePlatform === "airbnb" || body.sourcePlatform === "booking" ? body.sourcePlatform : detectIcalSourcePlatform(urlCheck.normalizedUrl);
+			const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
+			const blocks = buildBlocksFromIcsEvents(listingId, feedId, platform, events, syncedAt);
+			const rpcBlocksPayload = blocks.map((blk) => ({
+				id: blk.id,
+				external_uid: blk.externalUid,
+				summary: blk.summary,
+				start_date: blk.startDate,
+				end_date: blk.endDate
+			}));
+			let conflictsCount = 0;
+			let conflicts = [];
+			try {
+				if (sql) {
+					const [rpcRow] = await sql`
+            select public.sync_listing_ical_feed_blocks_atomic(
+              ${feedId},
+              ${JSON.stringify(rpcBlocksPayload)}::jsonb
+            ) as result
+          `;
+					conflictsCount = Number(rpcRow?.result?.conflicts_count ?? 0);
+					conflicts = Array.isArray(rpcRow?.result?.conflicts) ? rpcRow.result.conflicts : [];
+				} else if (sb) {
+					const { data: rpcData } = await sb.rpc("sync_listing_ical_feed_blocks_atomic", {
+						p_feed_id: feedId,
+						p_blocks: rpcBlocksPayload
+					});
+					const parsed = rpcData ?? {};
+					conflictsCount = Number(parsed.conflicts_count ?? 0);
+					conflicts = Array.isArray(parsed.conflicts) ? parsed.conflicts : [];
+				}
+			} catch {}
+			return json({
+				ok: true,
+				listingId,
+				feedId,
+				sourcePlatform: platform,
+				syncedAt,
+				eventsCount: blocks.length,
+				conflictsCount,
+				conflicts,
+				blocks
+			});
+		} catch (err) {
+			return json({
+				ok: false,
+				error: err instanceof Error ? err.message : "Не вдалося завантажити або розпарсити зовнішній iCal-календар"
+			}, 400);
+		}
+	}
 	if (path === "/api/automation/run" && (method === "GET" || method === "POST")) {
 		const authHeader = request.headers.get("authorization") ?? "";
 		const cronHeader = request.headers.get("x-cron-secret")?.trim() ?? "";
@@ -4811,11 +5475,13 @@ async function handleCommercialApi(request) {
 				if (sb) {
 					const { data, error } = await sb.rpc("run_stay_and_commission_automation", { p_reference_date: referenceDate });
 					if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
+					const [pushDispatch, icalSync] = await Promise.all([dispatchPendingAutomationPushNotifications(startedAtIso), runScheduledIcalFeedsSync()]);
 					return json({
 						ok: true,
 						mode: "supabase_rpc",
 						result: data,
-						pushDispatch: await dispatchPendingAutomationPushNotifications(startedAtIso)
+						pushDispatch,
+						icalSync
 					}, 200, { "cache-control": "no-store" });
 				}
 			}
@@ -4824,12 +5490,13 @@ async function handleCommercialApi(request) {
 				const [row] = await sql`
           select public.run_stay_and_commission_automation(${referenceDate}::date) as result
         `;
-				const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
+				const [pushDispatch, icalSync] = await Promise.all([dispatchPendingAutomationPushNotifications(startedAtIso), runScheduledIcalFeedsSync()]);
 				return json({
 					ok: true,
 					mode: "postgres_rpc",
 					result: row?.result ?? {},
-					pushDispatch
+					pushDispatch,
+					icalSync
 				}, 200, { "cache-control": "no-store" });
 			}
 			return json({
@@ -4845,7 +5512,7 @@ async function handleCommercialApi(request) {
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-CVxTOqgj.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-C4B5sR60.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {
@@ -4935,4 +5602,4 @@ var server_default = { async fetch(request, env, ctx) {
 	}
 } };
 //#endregion
-export { resolveProviderFeePct as $, fmtDateTime as A, isListingDeleted as B, calcRefundQuote as C, findNearbySettlements as D, evaluateListingSafety as E, getLoadedUkraineGeo as F, nightsLabel as G, loadUkraineGeoCatalog as H, guestsLabel as I, plural as J, normalizeSpaInitialPath as K, hasAuthCallbackParams as L, getAppBasePath as M, getAuthRedirectUrl as N, findNearestSettlement as O, getCanonicalProductionRedirectUrl as P, resolveLocationTarget as Q, hasBlockedNight as R, calcPrice as S, defaultZoomForTarget as T, money as U, isVisibleToTravelers as V, nightsBetween as W, renderErrorPage as X, priceForDate as Y, resolveEffectiveCommissionPct as Z, buildCanonicalUrl as _, CATEGORY_MAP as a, validateForm as at, calcFinancialBreakdown as b, DIRECT_PAYMENT_METHODS as c, MONTHS_FULL as d, resolvePublicAssetUrl as et, SITE_BRAND as f, addDays as g, STATUS_LABELS as h, CATEGORIES as i, toISODate as it, foldCyrillic as j, fmtDate as k, DIRECT_PAYMENT_METHOD_LABELS as l, SITE_PRODUCTION_AUTH_ORIGIN as m, CANCELLATION as n, settlementShortType as nt, DECISIONS as o, validatePayoutRequisites as ot, SITE_EMAILS as p, pickBestProfileRow as q, CANONICAL_UKRAINE_REGIONS as r, ssr_exports as rt, DEMO_ACCOUNT as s, AMENITY_LABELS as t, searchUkraineLocations as tt, HOST_PAYMENT_STATUS_LABELS as u, buildFinancialReportCsv as v, defaultRadiusForSettlement as w, calcHostCommissionSummary as x, calcControlCommissionMetrics as y, haversineKm as z };
+export { normalizeSpaInitialPath as $, findBookedConflictsInDates as A, getLoadedUkraineGeo as B, calcHostCommissionSummary as C, defaultZoomForTarget as D, defaultRadiusForSettlement as E, foldCyrillic as F, isListingDeleted as G, guestsLabel as H, generateIcalExportToken as I, isVisibleToTravelers as J, isValidISODate as K, getAppBasePath as L, findNearestSettlement as M, fmtDate as N, detectIcalSourcePlatform as O, fmtDateTime as P, nightsLabel as Q, getAuthRedirectUrl as R, calcFinancialBreakdown as S, calcRefundQuote as T, hasAuthCallbackParams as U, getMonthDates as V, haversineKm as W, money as X, loadUkraineGeoCatalog as Y, nightsBetween as Z, bookingIssue as _, CATEGORY_MAP as a, resolveEffectiveCommissionPct as at, buildFinancialReportCsv as b, DIRECT_PAYMENT_METHODS as c, resolvePublicAssetUrl as ct, MONTHS_FULL as d, ssr_exports as dt, parseIcsEvents as et, SITE_BRAND as f, toISODate as ft, addDays as g, STATUS_LABELS as h, validatePayoutRequisites as ht, CATEGORIES as i, renderErrorPage as it, findNearbySettlements as j, evaluateListingSafety as k, DIRECT_PAYMENT_METHOD_LABELS as l, searchUkraineLocations as lt, SITE_PRODUCTION_AUTH_ORIGIN as m, validateIcalFeedUrl as mt, CANCELLATION as n, plural as nt, DECISIONS as o, resolveLocationTarget as ot, SITE_EMAILS as p, validateForm as pt, isValidStayRange as q, CANONICAL_UKRAINE_REGIONS as r, priceForDate as rt, DEMO_ACCOUNT as s, resolveProviderFeePct as st, AMENITY_LABELS as t, pickBestProfileRow as tt, HOST_PAYMENT_STATUS_LABELS as u, settlementShortType as ut, buildBlocksFromIcsEvents as v, calcPrice as w, calcControlCommissionMetrics as x, buildCanonicalUrl as y, getCanonicalProductionRedirectUrl as z };

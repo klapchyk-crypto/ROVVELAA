@@ -1,7 +1,7 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "../_libs/react.mjs";
 import { t as require_jsx_runtime } from "../_libs/react2.mjs";
-import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-q5sxxu9I~AdminAnalyticsAndPeople-Co0v0SVi~AdminInven~ljmg9kd0+[...].mjs";
+import { t as Link } from "../_libs/@tanstack/react-router~AboutPage-B6J5b4iM~AdminAnalyticsAndPeople-fl6Mjr7F~AdminInven~mgd7gh88+[...].mjs";
 import { t as useNavigate } from "../_libs/tanstack__react-router5.mjs";
 //#region node_modules/.nitro/vite/services/ssr/assets/favorites-G556gnBl.js
 var import_react = /* @__PURE__ */ __toESM(require_react());

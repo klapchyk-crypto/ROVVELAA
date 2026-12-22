@@ -38,8 +38,10 @@ import {
   createTicket,
   currentUser,
   getCommissionSettlementClaims,
+  getPendingClaimAmountForEntry,
   isHostOfRecord,
   saveHostPayoutSettings,
+  submitCombinedCommissionPaymentClaim,
   submitHostCommissionPaymentClaim,
   updateProfile,
   useApp,
@@ -91,8 +93,9 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
     me?.payoutSettings?.recipientName ?? me?.name ?? "",
   );
 
-  // Host commission payment confirmation drawer
+  // Host commission payment confirmation drawer (single or combined batch)
   const [payingEntryId, setPayingEntryId] = useState<string | null>(null);
+  const [payingBatch, setPayingBatch] = useState(false);
   const [payMethod, setPayMethod] = useState<CommissionPaymentMethod>("bank_transfer");
   const [payAmount, setPayAmount] = useState("");
   const [payDate, setPayDate] = useState(toISODate(new Date()));
@@ -163,35 +166,74 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
 
   const pendingAmountByEntry = useMemo(() => {
     const map = new Map<string, number>();
-    for (const cl of myClaims) {
-      if (cl.status === "pending_review") {
-        map.set(cl.commissionEntryId, (map.get(cl.commissionEntryId) ?? 0) + cl.amount);
-      }
+    for (const c of myCommissions) {
+      const pending = getPendingClaimAmountForEntry(app, c.id);
+      if (pending > 0) map.set(c.id, pending);
     }
     return map;
-  }, [myClaims]);
+  }, [app, myCommissions]);
 
   const summary = useMemo(
     () => calcHostCommissionSummary(myBookings, myCommissions),
     [myBookings, myCommissions],
   );
 
-  const firstUnpaidEntry = useMemo(
+  const openUnpaidEntries = useMemo(
     () =>
-      myCommissions.find(
-        (c) =>
-          c.status !== "paid" &&
-          c.status !== "waived" &&
-          c.status !== "cancelled" &&
-          Math.max(0, c.commissionAmount - c.paidAmount) > 0,
-      ),
-    [myCommissions],
+      myCommissions
+        .filter((c) => {
+          if (c.status === "paid" || c.status === "waived" || c.status === "cancelled") {
+            return false;
+          }
+          const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+          const pending = pendingAmountByEntry.get(c.id) ?? 0;
+          return remaining - pending > 0;
+        })
+        .sort(
+          (a, b) =>
+            (a.dueAt || a.createdAt || "").localeCompare(b.dueAt || b.createdAt || "") ||
+            (a.createdAt || "").localeCompare(b.createdAt || "") ||
+            a.id.localeCompare(b.id),
+        ),
+    [myCommissions, pendingAmountByEntry],
   );
+
+  const totalAvailableBatchDebt = useMemo(
+    () =>
+      openUnpaidEntries.reduce((sum, c) => {
+        const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+        const pending = pendingAmountByEntry.get(c.id) ?? 0;
+        return sum + Math.max(0, remaining - pending);
+      }, 0),
+    [openUnpaidEntries, pendingAmountByEntry],
+  );
+
+  const firstUnpaidEntry = openUnpaidEntries[0] ?? null;
 
   const activeEntry = useMemo(
     () => myCommissions.find((c) => c.id === payingEntryId) ?? null,
     [myCommissions, payingEntryId],
   );
+
+  const batchAllocationPreview = useMemo(() => {
+    if (!payingBatch) return [];
+    let left = Math.max(0, Math.round(Number(payAmount) || 0));
+    return openUnpaidEntries
+      .map((c) => {
+        const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+        const pending = pendingAmountByEntry.get(c.id) ?? 0;
+        const available = Math.max(0, remaining - pending);
+        const take = Math.min(available, left);
+        left -= take;
+        return {
+          entry: c,
+          available,
+          allocated: take,
+          remainderAfter: Math.max(0, available - take),
+        };
+      })
+      .filter((item) => item.allocated > 0);
+  }, [openUnpaidEntries, payAmount, payingBatch, pendingAmountByEntry]);
 
   const activeRate =
     typeof me?.commissionOverridePct === "number"
@@ -207,6 +249,16 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   const hasBankTransfer =
     Boolean(app.settings.operatorIban?.trim()) ||
     (app.settings.operatorPaymentChannels?.includes("bank_transfer") ?? true);
+
+  const defaultPayMethod = (): CommissionPaymentMethod => {
+    const pref = app.settings.operatorActivePaymentMethod;
+    if (pref === "card_transfer" && hasCardTransfer) return "card_transfer";
+    if (pref === "bank_transfer" && hasBankTransfer) return "bank_transfer";
+    if (hasCardTransfer && !app.settings.operatorIban?.trim()) return "card_transfer";
+    if (hasBankTransfer) return "bank_transfer";
+    if (hasCardTransfer) return "card_transfer";
+    return "hosted_link";
+  };
 
   const hasOperatorRequisites = Boolean(
     app.settings.operatorIban ||
@@ -226,17 +278,21 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
     const remaining = Math.max(0, target.commissionAmount - target.paidAmount);
     const pendingSum = pendingAmountByEntry.get(target.id) ?? 0;
     const suggested = Math.max(0, remaining - pendingSum);
+    setPayingBatch(false);
     setPayingEntryId(target.id);
-    setPayMethod(
-      hasCardTransfer && !app.settings.operatorIban?.trim()
-        ? "card_transfer"
-        : hasBankTransfer
-          ? "bank_transfer"
-          : hasCardTransfer
-            ? "card_transfer"
-            : "hosted_link",
-    );
+    setPayMethod(defaultPayMethod());
     setPayAmount(String(suggested > 0 ? suggested : remaining));
+    setPayDate(toISODate(new Date()));
+    setPayRef("");
+    setPayNote("");
+  };
+
+  const openBatchPayDrawer = () => {
+    if (totalAvailableBatchDebt <= 0) return;
+    setPayingEntryId(null);
+    setPayingBatch(true);
+    setPayMethod(defaultPayMethod());
+    setPayAmount(String(totalAvailableBatchDebt));
     setPayDate(toISODate(new Date()));
     setPayRef("");
     setPayNote("");
@@ -254,7 +310,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
 
   const handleSubmitClaim = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeEntry) return;
+    if (!activeEntry && !payingBatch) return;
     const amount = Math.round(Number(payAmount));
     if (!Number.isFinite(amount) || amount <= 0) {
       toast.error("Вкажіть коректну суму переказу");
@@ -265,14 +321,26 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
       return;
     }
     try {
-      submitHostCommissionPaymentClaim(activeEntry.id, {
-        amount,
-        paymentDate: payDate || toISODate(new Date()),
-        reference: payRef.trim(),
-        method: payMethod,
-        note: payNote.trim(),
-      });
-      setPayingEntryId(null);
+      if (payingBatch) {
+        submitCombinedCommissionPaymentClaim({
+          amount,
+          paymentDate: payDate || toISODate(new Date()),
+          reference: payRef.trim(),
+          method: payMethod,
+          note: payNote.trim(),
+          entryIds: openUnpaidEntries.map((c) => c.id),
+        });
+        setPayingBatch(false);
+      } else if (activeEntry) {
+        submitHostCommissionPaymentClaim(activeEntry.id, {
+          amount,
+          paymentDate: payDate || toISODate(new Date()),
+          reference: payRef.trim(),
+          method: payMethod,
+          note: payNote.trim(),
+        });
+        setPayingEntryId(null);
+      }
       setPayAmount("");
       setPayRef("");
       setPayNote("");
@@ -388,14 +456,21 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {tab === "finance" && firstUnpaidEntry && (
+          {tab === "finance" && totalAvailableBatchDebt > 0 && (
             <Button
               type="button"
               data-testid="host-pay-commission-cta"
-              onClick={() => openPayDrawerFor(firstUnpaidEntry.id)}
+              onClick={() =>
+                openUnpaidEntries.length > 1
+                  ? openBatchPayDrawer()
+                  : firstUnpaidEntry && openPayDrawerFor(firstUnpaidEntry.id)
+              }
               className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
             >
-              <CreditCard className="size-4" /> {t("settlements.host.payCommission")}
+              <CreditCard className="size-4" />{" "}
+              {openUnpaidEntries.length > 1
+                ? `Сплатити все (${money(totalAvailableBatchDebt)})`
+                : t("settlements.host.payCommission")}
             </Button>
           )}
 
@@ -665,31 +740,76 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 {t("settlements.host.requisitesMissing")}
               </p>
             )}
+            {app.settings.operatorPaymentNote && (
+              <p
+                data-testid="host-operator-payment-note"
+                className="rounded-xl border border-emerald-200/70 bg-white/80 px-3.5 py-2.5 text-xs text-neutral-700"
+              >
+                <span className="font-semibold text-neutral-900">Примітка оператора: </span>
+                {app.settings.operatorPaymentNote}
+              </p>
+            )}
             <p className="text-xs text-neutral-600">{t("settlements.host.cardSafetyNote")}</p>
           </section>
 
-          {/* Interactive Host Payment Confirmation Form */}
-          {activeEntry && (
+          {/* Combined Batch Commission Payment Callout */}
+          {openUnpaidEntries.length > 0 && totalAvailableBatchDebt > 0 && !payingBatch && !activeEntry && (
+            <section
+              data-testid="host-batch-payment-callout"
+              className="flex flex-col gap-3 rounded-3xl border border-neutral-200/80 bg-white/90 p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div>
+                <p className="font-display text-base font-semibold text-neutral-950">
+                  Сплатити накопичену комісію одним платежем
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-600 tabular-nums">
+                  До сплати:{" "}
+                  <strong className="text-[#0F4C45]">{money(totalAvailableBatchDebt)}</strong> за{" "}
+                  {openUnpaidEntries.length}{" "}
+                  {openUnpaidEntries.length === 1 ? "бронюванням" : "бронюваннями"}. Можна сплатити
+                  повністю або частково — сума розподілиться автоматично від найдавніших нарахувань.
+                </p>
+              </div>
+              <Button
+                type="button"
+                data-testid="host-open-batch-pay-btn"
+                onClick={openBatchPayDrawer}
+                className="h-10 shrink-0 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+              >
+                <CreditCard className="size-4" /> Сплатити одним переказом ({money(totalAvailableBatchDebt)})
+              </Button>
+            </section>
+          )}
+
+          {/* Interactive Host Payment Confirmation Form (Single or Combined Batch) */}
+          {(activeEntry || payingBatch) && (
             <form
               onSubmit={handleSubmitClaim}
-              data-testid="host-pay-commission-form"
+              data-testid={payingBatch ? "host-batch-pay-form" : "host-pay-commission-form"}
               className="space-y-4 rounded-3xl border-2 border-[#0F4C45]/30 bg-white p-6 shadow-md"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-neutral-950">
                     <ShieldCheck className="size-5 text-[#0F4C45]" />
-                    {t("settlements.host.payDrawerTitle", { bookingId: activeEntry.bookingId })}
+                    {payingBatch
+                      ? `Зведена оплата комісії (${openUnpaidEntries.length} бронювань)`
+                      : t("settlements.host.payDrawerTitle", { bookingId: activeEntry!.bookingId })}
                   </h2>
                   <p className="mt-0.5 text-xs text-neutral-600">
-                    {formattedPurpose(activeEntry.bookingId)}
+                    {payingBatch
+                      ? `Оплата комісії ROVVELA за ${openUnpaidEntries.map((c) => c.bookingId).join(", ")}`
+                      : formattedPurpose(activeEntry!.bookingId)}
                   </p>
                 </div>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => setPayingEntryId(null)}
+                  onClick={() => {
+                    setPayingEntryId(null);
+                    setPayingBatch(false);
+                  }}
                 >
                   {t("common.close")}
                 </Button>
@@ -810,17 +930,53 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                   </div>
                 )}
 
+              {payingBatch && batchAllocationPreview.length > 0 && (
+                <div
+                  data-testid="host-batch-allocation-preview"
+                  className="rounded-2xl border border-neutral-200/80 bg-neutral-50/75 p-3.5 text-xs"
+                >
+                  <p className="font-semibold text-neutral-800">
+                    Розподіл платежу по бронюваннях ({batchAllocationPreview.length}):
+                  </p>
+                  <ul className="mt-1.5 space-y-1 tabular-nums text-neutral-700">
+                    {batchAllocationPreview.map((item) => (
+                      <li
+                        key={item.entry.id}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="font-mono text-[11px]">{item.entry.bookingId}</span>
+                        <span>
+                          <strong>{money(item.allocated)}</strong>{" "}
+                          <span className="text-neutral-500">
+                            {item.remainderAfter === 0
+                              ? "(закриється повністю)"
+                              : `(залишок ${money(item.remainderAfter)})`}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="space-y-1 text-xs">
                   <span className="font-medium text-neutral-700">
                     {t("settlements.host.payAmount", {
-                      max: Math.max(0, activeEntry.commissionAmount - activeEntry.paidAmount),
+                      max: payingBatch
+                        ? totalAvailableBatchDebt
+                        : Math.max(0, (activeEntry?.commissionAmount ?? 0) - (activeEntry?.paidAmount ?? 0)),
                     })}
                   </span>
                   <Input
                     type="number"
                     min={1}
-                    max={Math.max(1, activeEntry.commissionAmount - activeEntry.paidAmount)}
+                    max={Math.max(
+                      1,
+                      payingBatch
+                        ? totalAvailableBatchDebt
+                        : (activeEntry?.commissionAmount ?? 0) - (activeEntry?.paidAmount ?? 0),
+                    )}
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
                     data-testid="host-pay-amount-input"
@@ -875,7 +1031,10 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setPayingEntryId(null)}
+                  onClick={() => {
+                    setPayingEntryId(null);
+                    setPayingBatch(false);
+                  }}
                   className="h-10 rounded-xl bg-white"
                 >
                   {t("common.cancel")}
@@ -1011,60 +1170,76 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                 {t("settlements.host.claimsTitle", { count: myClaims.length })}
               </h2>
               <div className="divide-y divide-neutral-200/70">
-                {myClaims.map((cl) => (
-                  <div
-                    key={cl.id}
-                    className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-neutral-950">
-                          {cl.bookingId} · <span className="font-mono text-xs">{cl.reference}</span>
-                        </span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1 text-xs font-semibold",
-                            cl.status === "approved"
-                              ? "text-emerald-700"
+                {myClaims.map((cl) => {
+                  const allocations = cl.allocations ?? [];
+                  const isBatchClaim = Boolean(cl.isBatch || allocations.length > 1);
+                  return (
+                    <div
+                      key={cl.id}
+                      data-testid={`host-claim-row-${cl.id}`}
+                      className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-neutral-950">
+                            {isBatchClaim
+                              ? `Зведений платіж (${allocations.length} бронювань)`
+                              : cl.bookingId}{" "}
+                            · <span className="font-mono text-xs">{cl.reference}</span>
+                          </span>
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 text-xs font-semibold",
+                              cl.status === "approved"
+                                ? "text-emerald-700"
+                                : cl.status === "rejected"
+                                  ? "text-red-700"
+                                  : "text-amber-700",
+                            )}
+                          >
+                            {cl.status === "approved" ? (
+                              <CheckCircle2 className="size-3.5" />
+                            ) : cl.status === "rejected" ? (
+                              <XCircle className="size-3.5" />
+                            ) : (
+                              <Clock className="size-3.5" />
+                            )}
+                            {cl.status === "approved"
+                              ? t("settlements.host.claimApproved")
                               : cl.status === "rejected"
-                                ? "text-red-700"
-                                : "text-amber-700",
-                          )}
-                        >
-                          {cl.status === "approved" ? (
-                            <CheckCircle2 className="size-3.5" />
-                          ) : cl.status === "rejected" ? (
-                            <XCircle className="size-3.5" />
-                          ) : (
-                            <Clock className="size-3.5" />
-                          )}
-                          {cl.status === "approved"
-                            ? t("settlements.host.claimApproved")
-                            : cl.status === "rejected"
-                              ? t("settlements.host.claimRejected")
-                              : t("settlements.host.claimPending")}
-                        </span>
-                      </div>
-                      <p className="text-xs text-neutral-500">
-                        {cl.paymentDate} ·{" "}
-                        {cl.method === "hosted_link"
-                          ? t("settlements.host.payMethodOnline")
-                          : cl.method === "card_transfer"
-                            ? t("settlements.host.payMethodCard")
-                            : t("settlements.host.payMethodBank")}
-                        {cl.note ? ` · ${cl.note}` : ""}
-                      </p>
-                      {cl.rejectionReason && (
-                        <p className="mt-1 text-xs font-medium text-red-700">
-                          Причина: {cl.rejectionReason}
+                                ? t("settlements.host.claimRejected")
+                                : t("settlements.host.claimPending")}
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-500">
+                          {cl.paymentDate} ·{" "}
+                          {cl.method === "hosted_link"
+                            ? t("settlements.host.payMethodOnline")
+                            : cl.method === "card_transfer"
+                              ? t("settlements.host.payMethodCard")
+                              : t("settlements.host.payMethodBank")}
+                          {cl.note ? ` · ${cl.note}` : ""}
                         </p>
-                      )}
+                        {isBatchClaim && allocations.length > 0 && (
+                          <p className="text-xs text-neutral-600 tabular-nums">
+                            Покриті бронювання:{" "}
+                            {allocations
+                              .map((a) => `${a.bookingId} (${money(a.allocatedAmount)})`)
+                              .join(" · ")}
+                          </p>
+                        )}
+                        {cl.rejectionReason && (
+                          <p className="mt-1 text-xs font-medium text-red-700">
+                            Причина: {cl.rejectionReason}
+                          </p>
+                        )}
+                      </div>
+                      <p className="shrink-0 font-display font-bold text-neutral-950 tabular-nums">
+                        {money(cl.amount)}
+                      </p>
                     </div>
-                    <p className="shrink-0 font-display font-bold text-neutral-950 tabular-nums">
-                      {money(cl.amount)}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}

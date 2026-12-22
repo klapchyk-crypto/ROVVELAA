@@ -8,7 +8,14 @@ import {
   resolveEffectiveCommissionPct,
   validatePayoutRequisites,
 } from "../modules/shared/pricing";
-import type { Cancellation, Currency, SeasonalPrice } from "../modules/shared/types";
+import {
+  buildBlocksFromIcsEvents,
+  buildListingIcsFeed,
+  detectIcalSourcePlatform,
+  parseIcsEvents,
+  validateIcalFeedUrl,
+} from "../modules/shared/ical";
+import type { Cancellation, Currency, IcalSourcePlatform, SeasonalPrice } from "../modules/shared/types";
 import {
   findNearbySettlements,
   loadUkraineGeoCatalog,
@@ -107,6 +114,214 @@ function safeHexEqual(aHex: string, bHex: string): boolean {
   const b = Buffer.from(bHex.trim().toLowerCase(), "utf8");
   if (a.length === 0 || a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+interface IcalExportMemoryRecord {
+  listingId: string;
+  title: string;
+  token: string;
+  blockedDates: string[];
+  bookings: Array<{
+    id: string;
+    listingId: string;
+    status: "confirmed" | "checked_in" | "awaiting_stay_confirmation" | "completed" | "cancelled" | "pending";
+    from: string;
+    to: string;
+    isTest?: boolean;
+  }>;
+}
+
+const icalExportMemoryRegistry = new Map<string, IcalExportMemoryRecord>();
+
+export function registerIcalExportRecordForTests(record: IcalExportMemoryRecord): void {
+  icalExportMemoryRegistry.set(record.listingId, record);
+}
+
+export function clearIcalExportRegistryForTests(): void {
+  icalExportMemoryRegistry.clear();
+}
+
+async function fetchExternalIcsSafe(feedUrl: string): Promise<string> {
+  const checked = validateIcalFeedUrl(feedUrl);
+  if (!checked.ok || !checked.normalizedUrl) {
+    throw new Error(checked.error || "Невалідний URL iCal-календаря");
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(checked.normalizedUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        accept: "text/calendar, text/plain;q=0.9, */*;q=0.1",
+        "user-agent": "ROVVELA-iCal-Sync/1.0",
+      },
+    });
+    // Re-validate final URL after any HTTP redirect to prevent SSRF via 302 -> private IP
+    if (res.url) {
+      const finalCheck = validateIcalFeedUrl(res.url);
+      if (!finalCheck.ok) {
+        throw new Error("Перенаправлення на заборонену внутрішню або незахищену адресу заблоковано.");
+      }
+    }
+    if (!res.ok) {
+      throw new Error(`Зовнішній сервер календаря повернув HTTP ${res.status}`);
+    }
+    const text = await res.text();
+    if (text.length > 1_500_000) {
+      throw new Error("Файл iCal перевищує допустимий розмір (1.5 МБ).");
+    }
+    if (!/BEGIN:VCALENDAR/i.test(text)) {
+      throw new Error("Відповідь за посиланням не є валідним файлом iCalendar (відсутній BEGIN:VCALENDAR).");
+    }
+    return text;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Перевищено час очікування відповіді зовнішнього календаря (8 с).");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runScheduledIcalFeedsSync(): Promise<{
+  feedsChecked: number;
+  feedsSynced: number;
+  feedsFailed: number;
+  eventsImported: number;
+  conflictsDetected: number;
+}> {
+  const stats = {
+    feedsChecked: 0,
+    feedsSynced: 0,
+    feedsFailed: 0,
+    eventsImported: 0,
+    conflictsDetected: 0,
+  };
+  const sql = getPgAdmin();
+  const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+  if (!sql && !sb) return stats;
+
+  type FeedRow = {
+    id: string;
+    listing_id: string;
+    source_platform: string;
+    feed_url: string;
+  };
+
+  let feeds: FeedRow[] = [];
+  try {
+    if (sql) {
+      feeds = await sql<FeedRow[]>`
+        select id, listing_id, source_platform, feed_url
+        from public.listing_ical_feeds
+        where enabled = true
+        order by coalesce(last_synced_at, '1970-01-01'::timestamptz) asc
+        limit 40
+      `;
+    } else if (sb) {
+      const { data } = await sb
+        .from("listing_ical_feeds")
+        .select("id, listing_id, source_platform, feed_url")
+        .eq("enabled", true)
+        .limit(40);
+      feeds = (data as FeedRow[] | null) ?? [];
+    }
+  } catch {
+    // Table not provisioned yet in Supabase -> gracefully skip
+    return stats;
+  }
+
+  for (const feed of feeds) {
+    stats.feedsChecked += 1;
+    const syncedAt = new Date().toISOString();
+    try {
+      const icsText = await fetchExternalIcsSafe(feed.feed_url);
+      const events = parseIcsEvents(icsText);
+      const platform: IcalSourcePlatform =
+        feed.source_platform === "airbnb" || feed.source_platform === "booking"
+          ? feed.source_platform
+          : detectIcalSourcePlatform(feed.feed_url);
+      const blocks = buildBlocksFromIcsEvents(feed.listing_id, feed.id, platform, events, syncedAt);
+      const rpcBlocksPayload = blocks.map((blk) => ({
+        id: blk.id,
+        external_uid: blk.externalUid,
+        summary: blk.summary,
+        start_date: blk.startDate,
+        end_date: blk.endDate,
+      }));
+
+      let importedCount = blocks.length;
+      let conflictsCount = 0;
+
+      if (sql) {
+        const [rpcRow] = await sql<
+          Array<{
+            result: {
+              imported_count?: number;
+              conflicts_count?: number;
+            } | null;
+          }>
+        >`
+          select public.sync_listing_ical_feed_blocks_atomic(
+            ${feed.id},
+            ${JSON.stringify(rpcBlocksPayload)}::jsonb
+          ) as result
+        `;
+        importedCount = Number(rpcRow?.result?.imported_count ?? 0);
+        conflictsCount = Number(rpcRow?.result?.conflicts_count ?? 0);
+      } else if (sb) {
+        const { data: rpcData, error: rpcErr } = await sb.rpc(
+          "sync_listing_ical_feed_blocks_atomic",
+          {
+            p_feed_id: feed.id,
+            p_blocks: rpcBlocksPayload,
+          },
+        );
+        if (rpcErr) {
+          throw new Error(rpcErr.message);
+        }
+        const parsed = (rpcData ?? {}) as {
+          imported_count?: number;
+          conflicts_count?: number;
+        };
+        importedCount = Number(parsed.imported_count ?? 0);
+        conflictsCount = Number(parsed.conflicts_count ?? 0);
+      }
+
+      stats.feedsSynced += 1;
+      stats.eventsImported += importedCount;
+      stats.conflictsDetected += conflictsCount;
+    } catch (err) {
+      stats.feedsFailed += 1;
+      const errMsg = err instanceof Error ? err.message.slice(0, 300) : "Помилка синхронізації";
+      try {
+        if (sql) {
+          await sql`
+            update public.listing_ical_feeds
+            set last_synced_at = now(), last_sync_status = 'error', last_sync_error = ${errMsg}, updated_at = now()
+            where id = ${feed.id}
+          `;
+        } else if (sb) {
+          await sb
+            .from("listing_ical_feeds")
+            .update({
+              last_synced_at: syncedAt,
+              last_sync_status: "error",
+              last_sync_error: errMsg,
+              updated_at: syncedAt,
+            })
+            .eq("id", feed.id);
+        }
+      } catch {
+        // ignore secondary update failure
+      }
+    }
+  }
+
+  return stats;
 }
 
 function getDefaultProviderFeePct(): number {
@@ -2112,6 +2327,359 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     }
   }
 
+  // ---------- iCal Export (secret-token protected, zero guest PII) ----------
+  if (path.startsWith("/api/ical/export/") && method === "GET") {
+    let rawListingSegment = "";
+    try {
+      rawListingSegment = decodeURIComponent(path.slice("/api/ical/export/".length)).trim();
+    } catch {
+      return json({ error: "Некоректний ідентифікатор об'єкта" }, 400);
+    }
+    const listingId = rawListingSegment.replace(/\.ics$/i, "").trim();
+    const token = (url.searchParams.get("token") ?? "").trim();
+    if (!listingId || listingId.length > 128 || /[\r\n\0/]/.test(listingId)) {
+      return json({ error: "Некоректний ідентифікатор об'єкта" }, 400);
+    }
+    if (!token || token.length < 16) {
+      return json({ error: "Відсутній або недійсний токен експорту iCal" }, 403);
+    }
+
+    // 1) Check in-memory registry (used by tests & local preview)
+    const mem = icalExportMemoryRegistry.get(listingId);
+    if (mem) {
+      if (!safeHexEqual(mem.token, token)) {
+        return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+      }
+      const icsBody = buildListingIcsFeed({
+        listing: { id: mem.listingId, title: mem.title, blockedDates: mem.blockedDates },
+        bookings: mem.bookings,
+      });
+      return new Response(icsBody, {
+        status: 200,
+        headers: {
+          "content-type": "text/calendar; charset=utf-8",
+          "content-disposition": `inline; filename="rovvela-${listingId.replace(/[^a-zA-Z0-9_-]/g, "")}.ics"`,
+          "cache-control": "no-store, max-age=0",
+        },
+      });
+    }
+
+    // 2) Production / Supabase lookup
+    try {
+      const sql = getPgAdmin();
+      const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+      let storedToken = "";
+      let listingTitle = listingId;
+      let blockedDates: string[] = [];
+      let bookings: Array<{
+        id: string;
+        listingId: string;
+        status: "confirmed" | "checked_in" | "awaiting_stay_confirmation";
+        from: string;
+        to: string;
+        isTest?: boolean;
+      }> = [];
+
+      if (sql) {
+        const [tokRow] = await sql<Array<{ export_token: string }>>`
+          select export_token from public.listing_ical_tokens where listing_id = ${listingId} limit 1
+        `;
+        storedToken = tokRow?.export_token ?? "";
+        if (!storedToken || !safeHexEqual(storedToken, token)) {
+          return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+        }
+        const [lRow] = await sql<Array<{ title: string }>>`
+          select title from public.listings where id = ${listingId} limit 1
+        `;
+        listingTitle = lRow?.title ?? listingId;
+        const bRows = await sql<
+          Array<{ id: string; status: string; check_in: string; check_out: string; is_test: boolean }>
+        >`
+          select id, status, check_in::text as check_in, check_out::text as check_out, coalesce(is_test, false) as is_test
+          from public.bookings
+          where listing_id = ${listingId}
+            and coalesce(is_test, false) = false
+            and status in ('confirmed', 'checked_in', 'awaiting_stay_confirmation')
+        `;
+        bookings = bRows.map((r) => ({
+          id: r.id,
+          listingId,
+          status: r.status as "confirmed" | "checked_in" | "awaiting_stay_confirmation",
+          from: r.check_in.slice(0, 10),
+          to: r.check_out.slice(0, 10),
+          isTest: r.is_test,
+        }));
+        const avRows = await sql<Array<{ day: string }>>`
+          select day::text as day from public.availability
+          where listing_id = ${listingId} and status = 'blocked'
+        `;
+        blockedDates = avRows.map((r) => r.day.slice(0, 10));
+      } else if (sb) {
+        const { data: tokData } = await sb
+          .from("listing_ical_tokens")
+          .select("export_token")
+          .eq("listing_id", listingId)
+          .maybeSingle();
+        storedToken = String((tokData as { export_token?: string } | null)?.export_token ?? "");
+        if (!storedToken || !safeHexEqual(storedToken, token)) {
+          return json({ error: "Недійсний або відкликаний токен експорту iCal" }, 403);
+        }
+        const { data: lData } = await sb
+          .from("listings")
+          .select("title")
+          .eq("id", listingId)
+          .maybeSingle();
+        listingTitle = String((lData as { title?: string } | null)?.title ?? listingId);
+        const { data: bData } = await sb
+          .from("bookings")
+          .select("id, status, check_in, check_out, is_test")
+          .eq("listing_id", listingId)
+          .in("status", ["confirmed", "checked_in", "awaiting_stay_confirmation"]);
+        bookings = ((bData as Array<Record<string, unknown>> | null) ?? [])
+          .filter((r) => !r["is_test"])
+          .map((r) => ({
+            id: String(r["id"]),
+            listingId,
+            status: String(r["status"]) as "confirmed" | "checked_in" | "awaiting_stay_confirmation",
+            from: String(r["check_in"]).slice(0, 10),
+            to: String(r["check_out"]).slice(0, 10),
+          }));
+        const { data: avData } = await sb
+          .from("availability")
+          .select("day")
+          .eq("listing_id", listingId)
+          .eq("status", "blocked");
+        blockedDates = ((avData as Array<{ day: string }> | null) ?? []).map((r) =>
+          String(r.day).slice(0, 10),
+        );
+      } else {
+        return json({ error: "Серверний експорт iCal потребує підключеної бази даних" }, 503);
+      }
+
+      const icsBody = buildListingIcsFeed({
+        listing: { id: listingId, title: listingTitle, blockedDates },
+        bookings,
+      });
+      return new Response(icsBody, {
+        status: 200,
+        headers: {
+          "content-type": "text/calendar; charset=utf-8",
+          "content-disposition": `inline; filename="rovvela-${listingId.replace(/[^a-zA-Z0-9_-]/g, "")}.ics"`,
+          "cache-control": "no-store, max-age=0",
+        },
+      });
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : "Помилка генерації iCal-експорту" },
+        500,
+      );
+    }
+  }
+
+  // ---------- iCal Manual Import / Sync (authenticated host or admin, SSRF-protected) ----------
+  if (path === "/api/ical/sync" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ error: "Потрібна авторизація для синхронізації зовнішнього календаря" }, 401);
+    }
+    try {
+      const body = (await request.json()) as {
+        listingId?: string;
+        feedId?: string;
+        feedUrl?: string;
+        sourcePlatform?: IcalSourcePlatform;
+      };
+      const listingId = String(body.listingId ?? "").trim();
+      const feedId = String(body.feedId ?? "").trim() || `feed-${Date.now().toString(36)}`;
+      const feedUrl = String(body.feedUrl ?? "").trim();
+      if (!listingId) {
+        return json({ error: "Вкажіть ідентифікатор об'єкта (listingId)" }, 400);
+      }
+      const urlCheck = validateIcalFeedUrl(feedUrl);
+      if (!urlCheck.ok || !urlCheck.normalizedUrl) {
+        return json({ error: urlCheck.error ?? "Невалідний URL iCal-календаря" }, 400);
+      }
+
+      // Verify real listing ownership (via public.listings + public.profiles) & feed binding when DB is configured
+      const sql = getPgAdmin();
+      const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
+      if (!caller.isAdmin && (sql || sb)) {
+        let isOwner = false;
+        if (sql) {
+          const [row] = await sql<Array<{ is_owner: boolean }>>`
+            select exists (
+              select 1
+              from public.listings l
+              where l.id = ${listingId}
+                and l.deleted_at is null
+                and l.status <> 'deleted'
+                and (
+                  l.host_auth_uid = ${caller.uid}::uuid
+                  or exists (
+                    select 1
+                    from public.profiles p
+                    where p.id = l.host_id
+                      and p.auth_user_id = ${caller.uid}::uuid
+                      and p.status = 'active'
+                  )
+                )
+            ) as is_owner
+          `;
+          isOwner = Boolean(row?.is_owner);
+        } else if (sb) {
+          const { data: listingRow } = await sb
+            .from("listings")
+            .select("host_id, host_auth_uid, deleted_at, status")
+            .eq("id", listingId)
+            .maybeSingle();
+          const typedListing = listingRow as {
+            host_id?: string | null;
+            host_auth_uid?: string | null;
+            deleted_at?: string | null;
+            status?: string | null;
+          } | null;
+          if (typedListing && !typedListing.deleted_at && typedListing.status !== "deleted") {
+            if (typedListing.host_auth_uid === caller.uid) {
+              isOwner = true;
+            } else if (typedListing.host_id) {
+              const { data: profileRow } = await sb
+                .from("profiles")
+                .select("id")
+                .eq("id", typedListing.host_id)
+                .eq("auth_user_id", caller.uid)
+                .eq("status", "active")
+                .maybeSingle();
+              isOwner = Boolean(profileRow);
+            }
+          }
+        }
+        if (!isOwner) {
+          return json({ error: "Ви можете синхронізувати календарі лише власних об'єктів" }, 403);
+        }
+      }
+
+      // Guard against attaching or syncing a feed that belongs to a different listing
+      if (sql || sb) {
+        try {
+          let existingFeedListingId: string | null = null;
+          if (sql) {
+            const [feedRow] = await sql<Array<{ listing_id: string }>>`
+              select listing_id from public.listing_ical_feeds where id = ${feedId} limit 1
+            `;
+            existingFeedListingId = feedRow?.listing_id ?? null;
+          } else if (sb) {
+            const { data: feedRow } = await sb
+              .from("listing_ical_feeds")
+              .select("listing_id")
+              .eq("id", feedId)
+              .maybeSingle();
+            existingFeedListingId =
+              (feedRow as { listing_id?: string | null } | null)?.listing_id ?? null;
+          }
+          if (existingFeedListingId && existingFeedListingId !== listingId) {
+            return json(
+              { error: "iCal-фід належить іншому об'єкту та не може бути прив'язаний сюди" },
+              403,
+            );
+          }
+        } catch {
+          // Table may not yet be applied in preview
+        }
+      }
+
+      const icsText = await fetchExternalIcsSafe(urlCheck.normalizedUrl);
+      const events = parseIcsEvents(icsText);
+      const platform: IcalSourcePlatform =
+        body.sourcePlatform === "airbnb" || body.sourcePlatform === "booking"
+          ? body.sourcePlatform
+          : detectIcalSourcePlatform(urlCheck.normalizedUrl);
+      const syncedAt = new Date().toISOString();
+      const blocks = buildBlocksFromIcsEvents(listingId, feedId, platform, events, syncedAt);
+      const rpcBlocksPayload = blocks.map((blk) => ({
+        id: blk.id,
+        external_uid: blk.externalUid,
+        summary: blk.summary,
+        start_date: blk.startDate,
+        end_date: blk.endDate,
+      }));
+
+      let conflictsCount = 0;
+      let conflicts: Array<{
+        booking_id: string;
+        start_date: string;
+        end_date: string;
+        source_platform: string;
+      }> = [];
+
+      // Persist updated blocks atomically via hardened Migration 0017 RPC (locks listing & logs conflicts)
+      try {
+        if (sql) {
+          const [rpcRow] = await sql<
+            Array<{
+              result: {
+                conflicts_count?: number;
+                conflicts?: Array<{
+                  booking_id: string;
+                  start_date: string;
+                  end_date: string;
+                  source_platform: string;
+                }>;
+              } | null;
+            }>
+          >`
+            select public.sync_listing_ical_feed_blocks_atomic(
+              ${feedId},
+              ${JSON.stringify(rpcBlocksPayload)}::jsonb
+            ) as result
+          `;
+          conflictsCount = Number(rpcRow?.result?.conflicts_count ?? 0);
+          conflicts = Array.isArray(rpcRow?.result?.conflicts) ? rpcRow.result.conflicts : [];
+        } else if (sb) {
+          const { data: rpcData } = await sb.rpc("sync_listing_ical_feed_blocks_atomic", {
+            p_feed_id: feedId,
+            p_blocks: rpcBlocksPayload,
+          });
+          const parsed = (rpcData ?? {}) as {
+            conflicts_count?: number;
+            conflicts?: Array<{
+              booking_id: string;
+              start_date: string;
+              end_date: string;
+              source_platform: string;
+            }>;
+          };
+          conflictsCount = Number(parsed.conflicts_count ?? 0);
+          conflicts = Array.isArray(parsed.conflicts) ? parsed.conflicts : [];
+        }
+      } catch {
+        // RPC/tables may not yet be applied in preview; still return parsed blocks to client
+      }
+
+      return json({
+        ok: true,
+        listingId,
+        feedId,
+        sourcePlatform: platform,
+        syncedAt,
+        eventsCount: blocks.length,
+        conflictsCount,
+        conflicts,
+        blocks,
+      });
+    } catch (err) {
+      return json(
+        {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Не вдалося завантажити або розпарсити зовнішній iCal-календар",
+        },
+        400,
+      );
+    }
+  }
+
   // Supports both GET (Vercel Cron with Authorization: Bearer $CRON_SECRET) and POST (manual admin / webhook)
   if (path === "/api/automation/run" && (method === "GET" || method === "POST")) {
     const authHeader = request.headers.get("authorization") ?? "";
@@ -2177,9 +2745,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
             p_reference_date: referenceDate,
           });
           if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
-          const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
+          const [pushDispatch, icalSync] = await Promise.all([
+            dispatchPendingAutomationPushNotifications(startedAtIso),
+            runScheduledIcalFeedsSync(),
+          ]);
           return json(
-            { ok: true, mode: "supabase_rpc", result: data, pushDispatch },
+            { ok: true, mode: "supabase_rpc", result: data, pushDispatch, icalSync },
             200,
             { "cache-control": "no-store" },
           );
@@ -2190,9 +2761,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         const [row] = await sql<Array<{ result: Record<string, unknown> }>>`
           select public.run_stay_and_commission_automation(${referenceDate}::date) as result
         `;
-        const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
+        const [pushDispatch, icalSync] = await Promise.all([
+          dispatchPendingAutomationPushNotifications(startedAtIso),
+          runScheduledIcalFeedsSync(),
+        ]);
         return json(
-          { ok: true, mode: "postgres_rpc", result: row?.result ?? {}, pushDispatch },
+          { ok: true, mode: "postgres_rpc", result: row?.result ?? {}, pushDispatch, icalSync },
           200,
           { "cache-control": "no-store" },
         );

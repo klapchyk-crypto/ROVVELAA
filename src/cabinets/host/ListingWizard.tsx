@@ -84,11 +84,19 @@ function makeInitialDraft(existing: Draft | null): Draft {
 
 export interface ListingWizardProps {
   expectedListingId?: string;
+  adminMode?: boolean;
+  returnTo?: string | null;
   onSaved?: () => void;
   onExit?: () => void;
 }
 
-export function ListingWizard({ expectedListingId, onSaved, onExit }: ListingWizardProps = {}) {
+export function ListingWizard({
+  expectedListingId,
+  adminMode = false,
+  returnTo = "/host/listings",
+  onSaved,
+  onExit,
+}: ListingWizardProps = {}) {
   const app = useApp();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(() => {
@@ -242,7 +250,9 @@ export function ListingWizard({ expectedListingId, onSaved, onExit }: ListingWiz
       toast.success(
         currentDraft.listingId ? "Зміни об'єкта збережено" : "Об'єкт успішно створено",
       );
-      await navigate({ to: "/host/listings" });
+      if (returnTo) {
+        await navigate({ to: returnTo as "/host/listings" });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося зберегти об'єкт");
     } finally {
@@ -255,10 +265,20 @@ export function ListingWizard({ expectedListingId, onSaved, onExit }: ListingWiz
   const paymentMethods: DirectPaymentMethod[] = form.acceptedPaymentMethods ?? ["cash", "card_to_owner"];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid={adminMode ? "admin-listing-wizard" : "host-listing-wizard"}>
       <CabinetHeader
-        title={draft.listingId ? "Редагування об'єкта" : "Новий об'єкт розміщення"}
-        subtitle={`Крок ${step} із ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step - 1]}`}
+        title={
+          adminMode
+            ? "Редагування об'єкта (Адміністратор)"
+            : draft.listingId
+              ? "Редагування об'єкта"
+              : "Новий об'єкт розміщення"
+        }
+        subtitle={
+          adminMode
+            ? `Крок ${step} із ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step - 1]} · Власник об'єкта та всі бронювання зберігаються без змін`
+            : `Крок ${step} із ${WIZARD_STEPS.length}: ${WIZARD_STEPS[step - 1]}`
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void handleSaveNow()} disabled={saving || submitting}>
@@ -268,13 +288,16 @@ export function ListingWizard({ expectedListingId, onSaved, onExit }: ListingWiz
             <Button
               variant="ghost"
               size="sm"
+              data-testid="wizard-exit-btn"
               onClick={() => {
                 onExit?.();
                 clearDraft();
-                void navigate({ to: "/host/listings" });
+                if (returnTo) {
+                  void navigate({ to: returnTo as "/host/listings" });
+                }
               }}
             >
-              До об'єктів
+              {adminMode ? "До списку об'єктів" : "До об'єктів"}
             </Button>
           </div>
         }

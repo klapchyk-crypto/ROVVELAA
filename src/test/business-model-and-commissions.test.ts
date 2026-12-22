@@ -168,16 +168,16 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(created.acceptedPaymentMethods).toEqual(["cash", "card_to_owner"]);
     expect(created.paymentInstructions).toContain("готівкою");
 
-    // Admin bumps host-terms version to 3.1 -> host must re-accept before publishing new listing
+    // Admin bumps host-terms version to 3.2 -> host must re-accept before publishing new listing
     setRole("admin");
     updateLegalDocument("host-terms", {
       title: hostDoc!.title,
       summary: hostDoc!.summary,
-      content: `${hostDoc!.content}\nОновлення редакції 3.1.`,
-      version: "3.1",
+      content: `${hostDoc!.content}\nОновлення редакції 3.2.`,
+      version: "3.2",
       requiresLawyerReview: false,
     });
-    expect(getCurrentHostAgreementVersion()).toBe("3.1");
+    expect(getCurrentHostAgreementVersion()).toBe("3.2");
 
     setRole("host");
     expect(hasAcceptedCurrentHostAgreement(getState().users.find((u) => u.id === host.id))).toBe(false);
@@ -188,9 +188,9 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
       agreed: true,
       savedAt: "",
     });
-    expect(() => submitDraft()).toThrow(/v3\.1/);
+    expect(() => submitDraft()).toThrow(/v3\.2/);
 
-    acceptHostLegalAgreement("3.1");
+    acceptHostLegalAgreement("3.2");
     expect(hasAcceptedCurrentHostAgreement(getState().users.find((u) => u.id === host.id))).toBe(true);
     const secondId = submitDraft();
     expect(getState().listings.find((l) => l.id === secondId)?.status).toBe("published");

@@ -1,1 +1,0 @@
-import{i as e}from"./matchContext-Bl50EVeV.js";import{n as t,r as n}from"./useMatch-BtpRDelG.js";function r(r){let i=e({warn:r?.router===void 0}),a=r?.router||i;return n(a.stores.__store,t(r,a))}export{r as t};

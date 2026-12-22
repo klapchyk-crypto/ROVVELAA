@@ -1,6 +1,6 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "./react.mjs";
-import { i as useRouter } from "./@tanstack/react-router~AboutPage-q5sxxu9I~AdminAnalyticsAndPeople-Co0v0SVi~AdminFinan~f9bg9rca+[...].mjs";
+import { i as useRouter } from "./@tanstack/react-router~AboutPage-B6J5b4iM~AdminAnalyticsAndPeople-fl6Mjr7F~AdminFinan~hq7x3iaf+[...].mjs";
 //#region node_modules/@tanstack/react-router/dist/esm/useNavigate.js
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 /**

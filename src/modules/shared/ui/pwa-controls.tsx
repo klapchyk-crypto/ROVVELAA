@@ -172,7 +172,11 @@ export function PWAUpdateBanner() {
   );
 }
 
-export function PushNotificationsCard() {
+export function PushNotificationsCard({
+  allowTestNotification = false,
+}: {
+  allowTestNotification?: boolean;
+} = {}) {
   const { t } = useI18n();
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">(() =>
     getNotificationPermission(),
@@ -233,15 +237,18 @@ export function PushNotificationsCard() {
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                 <CheckCircle2 className="size-3.5" /> {t("pwa.pushEnabled")}
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void handleTest()}
-                className="h-9 rounded-xl bg-white"
-              >
-                {t("pwa.pushTest")}
-              </Button>
+              {allowTestNotification && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="push-test-notification-btn"
+                  onClick={() => void handleTest()}
+                  className="h-9 rounded-xl bg-white"
+                >
+                  {t("pwa.pushTest")}
+                </Button>
+              )}
             </>
           ) : permission === "denied" ? (
             <span className="text-xs font-medium text-amber-700">{t("pwa.pushDenied")}</span>

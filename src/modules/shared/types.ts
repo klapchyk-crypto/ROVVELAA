@@ -104,6 +104,43 @@ export interface Listing extends ListingForm {
   commissionOverridePct?: number | null;
   /** Soft-delete timestamp when historical bookings/payments must be preserved. */
   deletedAt?: string;
+  /** Secret revocable/rotatable token for iCal export feed URL. */
+  icalExportToken?: string;
+  icalExportTokenRotatedAt?: string;
+  /** Configured external iCal import URLs (Airbnb, Booking.com, other platforms). */
+  icalFeeds?: IcalFeed[];
+  /** Imported external calendar blocks preventing double-booking. */
+  icalBlocks?: IcalCalendarBlock[];
+}
+
+export type IcalSourcePlatform = "airbnb" | "booking" | "other";
+
+export interface IcalFeed {
+  id: string;
+  listingId: string;
+  sourcePlatform: IcalSourcePlatform;
+  label: string;
+  feedUrl: string;
+  enabled: boolean;
+  lastSyncedAt?: string;
+  lastSyncStatus: "idle" | "ok" | "error";
+  lastSyncError?: string;
+  eventsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IcalCalendarBlock {
+  id: string;
+  listingId: string;
+  feedId?: string;
+  sourceType: "ical_import" | "manual";
+  sourcePlatform: IcalSourcePlatform;
+  externalUid: string;
+  summary: string;
+  startDate: string;
+  endDate: string;
+  updatedAt: string;
 }
 
 export interface Draft {
@@ -364,6 +401,28 @@ export interface CommissionPayment {
 export type CommissionClaimStatus = "pending_review" | "approved" | "rejected";
 export type CommissionPaymentMethod = "bank_transfer" | "card_transfer" | "hosted_link";
 
+export interface CommissionClaimAllocation {
+  commissionEntryId: string;
+  bookingId: string;
+  allocatedAmount: number;
+  paymentId?: string;
+}
+
+export interface OperatorRequisitesSnapshot {
+  capturedAt: string;
+  method: CommissionPaymentMethod;
+  iban?: string;
+  bankCard?: string;
+  cardHolder?: string;
+  bankName?: string;
+  mfo?: string;
+  legalName?: string;
+  edrpou?: string;
+  purposeTemplate?: string;
+  paymentNote?: string;
+  commissionPaymentUrl?: string;
+}
+
 export interface CommissionSettlementClaim {
   id: string;
   ticketId: string;
@@ -384,6 +443,14 @@ export interface CommissionSettlementClaim {
   reviewedBy?: string;
   rejectionReason?: string;
   paymentId?: string;
+  /** True when a single host transfer covers multiple commission accruals. */
+  isBatch?: boolean;
+  /** Per-accrual allocation list for combined/batch payments (and single payments). */
+  allocations?: CommissionClaimAllocation[];
+  /** Immutable snapshot of ROVVELA payment requisites at submission time. */
+  requisitesSnapshot?: OperatorRequisitesSnapshot;
+  /** All confirmed commission_payment IDs created upon approval. */
+  paymentIds?: string[];
 }
 
 export interface CommissionRateChange {
@@ -661,6 +728,8 @@ export interface Settings {
   operatorMfo?: string;
   operatorPaymentPurposeTemplate?: string;
   operatorPaymentChannels?: CommissionPaymentMethod[];
+  operatorActivePaymentMethod?: "both" | "bank_transfer" | "card_transfer";
+  operatorPaymentNote?: string;
   operatorCommissionPaymentUrl?: string;
 }
 

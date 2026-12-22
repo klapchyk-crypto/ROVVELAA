@@ -1,10 +1,17 @@
 import {
+  AlertTriangle,
   Bell,
   Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Edit3,
+  Link2,
   Lock,
   MessageSquare,
+  Plus,
+  RefreshCw,
   Send,
   Trash2,
   Unlock,
@@ -17,30 +24,37 @@ import {
   computeBookingStage,
 } from "@/cabinets/shared/BookingDetailView";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
-import { fmtRange, useBookingDeepLinkParam } from "@/cabinets/shared/primitives";
+import { fmtDateTimeShort, fmtRange, useBookingDeepLinkParam } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { addDays, money, nightsBetween, toISODate } from "@/modules/shared/format";
+import { validateIcalFeedUrl } from "@/modules/shared/ical";
 import { priceForDate } from "@/modules/shared/pricing";
 import { isListingDeleted } from "@/modules/shared/rules";
-import type { Booking, CommissionEntry } from "@/modules/shared/types";
+import type { Booking, CommissionEntry, IcalSourcePlatform } from "@/modules/shared/types";
 import {
+  addListingIcalFeed,
   confirmOwnerStayOutcome,
   currentUser,
+  deleteListingIcalFeed,
+  getOrCreateListingIcalToken,
   isHostOfRecord,
   isOwnerOfListing,
   markThreadRead,
   rejectBooking,
+  rotateListingIcalToken,
   sendThreadMessage,
   setBasePrice,
   setBlockedDatesBatch,
   setBookingStatus,
   setMinNights,
   setSeasonal,
+  syncListingIcalFeed,
   toggleBlockedDate,
   updateHostPaymentStatus,
+  updateListingIcalFeed,
   upsertSeasonalPrice,
   useApp,
 } from "@/modules/shared/store";
@@ -101,12 +115,31 @@ export function HostCalendarPage() {
   const [seasonPrice, setSeasonPrice] = useState("");
   const [seasonLabel, setSeasonLabel] = useState("");
 
+  // iCal calendar synchronization state
+  const [icalPlatform, setIcalPlatform] = useState<IcalSourcePlatform>("airbnb");
+  const [icalLabel, setIcalLabel] = useState("");
+  const [icalUrl, setIcalUrl] = useState("");
+  const [syncingFeedId, setSyncingFeedId] = useState<string | null>(null);
+  const [editingFeedId, setEditingFeedId] = useState<string | null>(null);
+  const [editFeedUrl, setEditFeedUrl] = useState("");
+  const [editFeedLabel, setEditFeedLabel] = useState("");
+  const [copiedExport, setCopiedExport] = useState(false);
+
   useEffect(() => {
     if (!activeListing) return;
     setSelectedListingId(activeListing.id);
     setPriceInput(String(activeListing.price));
     setMinNightsInput(String(activeListing.minNights ?? 1));
   }, [activeListing]);
+
+  useEffect(() => {
+    if (!activeListing || activeListing.icalExportToken) return;
+    try {
+      getOrCreateListingIcalToken(activeListing.id);
+    } catch {
+      // Ignore read-only/guest state
+    }
+  }, [activeListing?.id, activeListing?.icalExportToken]);
 
   const bookedDates = useMemo(() => {
     const set = new Set<string>();
@@ -125,6 +158,24 @@ export function HostCalendarPage() {
     () => new Set(activeListing?.blockedDates ?? []),
     [activeListing?.blockedDates],
   );
+
+  const externalBlockByDate = useMemo(() => {
+    const map = new Map<string, { platform: IcalSourcePlatform; summary: string }>();
+    for (const blk of activeListing?.icalBlocks ?? []) {
+      const n = nightsBetween(blk.startDate, blk.endDate);
+      if (n <= 0 || n > 366) continue;
+      for (let i = 0; i < n; i += 1) {
+        const iso = addDays(blk.startDate, i);
+        if (!map.has(iso)) {
+          map.set(iso, {
+            platform: blk.sourcePlatform,
+            summary: blk.summary || blk.sourcePlatform,
+          });
+        }
+      }
+    }
+    return map;
+  }, [activeListing?.icalBlocks]);
 
   const grid = useMemo(() => getMonthGrid(year, month), [year, month]);
   const monthLabel = new Intl.DateTimeFormat("uk-UA", {
@@ -153,6 +204,11 @@ export function HostCalendarPage() {
     if (!activeListing) return;
     if (bookedDates.has(iso)) {
       toast.info("На цю дату вже є підтверджене бронювання");
+      return;
+    }
+    const ext = externalBlockByDate.get(iso);
+    if (ext) {
+      toast.info(`Дата зайнята у зовнішньому календарі (${ext.platform.toUpperCase()})`);
       return;
     }
     try {
@@ -239,6 +295,107 @@ export function HostCalendarPage() {
       toast.success("Сезонне правило видалено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося видалити правило");
+    }
+  };
+
+  const exportUrl = useMemo(() => {
+    if (!activeListing?.icalExportToken) return "";
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://rovvela.com";
+    return `${origin}/api/ical/export/${encodeURIComponent(activeListing.id)}?token=${encodeURIComponent(activeListing.icalExportToken)}`;
+  }, [activeListing?.id, activeListing?.icalExportToken]);
+
+  const handleCopyExportUrl = () => {
+    if (!exportUrl) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(exportUrl).catch(() => {});
+    }
+    setCopiedExport(true);
+    toast.success("Посилання iCal скопійовано");
+    setTimeout(() => setCopiedExport(false), 2000);
+  };
+
+  const handleRotateExportToken = () => {
+    if (!activeListing) return;
+    try {
+      rotateListingIcalToken(activeListing.id);
+      toast.success("Секретне посилання iCal оновлено. Старе посилання більше не діє.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити посилання");
+    }
+  };
+
+  const handleAddIcalFeed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeListing) return;
+    const check = validateIcalFeedUrl(icalUrl);
+    if (!check.ok || !check.normalizedUrl) {
+      toast.error(check.error ?? "Невалідний URL iCal-календаря");
+      return;
+    }
+    try {
+      const feed = addListingIcalFeed(activeListing.id, {
+        sourcePlatform: icalPlatform,
+        label: icalLabel.trim(),
+        feedUrl: check.normalizedUrl,
+      });
+      setIcalUrl("");
+      setIcalLabel("");
+      toast.success("Зовнішній календар додано");
+      setSyncingFeedId(feed.id);
+      const res = await syncListingIcalFeed(activeListing.id, feed.id);
+      if (res.ok) {
+        toast.success(`Синхронізовано: знайдено ${res.eventsCount} зайнятих періодів`);
+      } else {
+        toast.info(`Календар збережено, але синхронізація потребує перевірки: ${res.error}`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося додати календар");
+    } finally {
+      setSyncingFeedId(null);
+    }
+  };
+
+  const handleManualSyncFeed = async (feedId: string) => {
+    if (!activeListing) return;
+    setSyncingFeedId(feedId);
+    try {
+      const res = await syncListingIcalFeed(activeListing.id, feedId);
+      if (res.ok) {
+        toast.success(`Синхронізовано: ${res.eventsCount} подій`);
+      } else {
+        toast.error(res.error);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Помилка синхронізації");
+    } finally {
+      setSyncingFeedId(null);
+    }
+  };
+
+  const handleSaveEditFeed = (feedId: string) => {
+    if (!activeListing) return;
+    try {
+      updateListingIcalFeed(activeListing.id, feedId, {
+        feedUrl: editFeedUrl.trim(),
+        label: editFeedLabel.trim(),
+      });
+      setEditingFeedId(null);
+      toast.success("Налаштування iCal оновлено");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити посилання");
+    }
+  };
+
+  const handleDeleteFeed = (feedId: string) => {
+    if (!activeListing) return;
+    try {
+      deleteListingIcalFeed(activeListing.id, feedId);
+      toast.success("Зовнішній календар видалено, його блокування очищено");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося видалити календар");
     }
   };
 
@@ -337,10 +494,18 @@ export function HostCalendarPage() {
                   if (!iso) return <div key={`empty-${idx}`} className="min-w-0" />;
                   const dayNum = Number(iso.slice(-2));
                   const isBooked = bookedDates.has(iso);
+                  const extBlock = externalBlockByDate.get(iso);
+                  const isExternal = Boolean(extBlock);
                   const isBlocked = blockedSet.has(iso);
                   const dayPrice = priceForDate(activeListing, iso);
                   const isCustomPrice = dayPrice !== activeListing.price;
                   const blockNote = activeListing.blockedReasons?.[iso];
+                  const extShortLabel =
+                    extBlock?.platform === "airbnb"
+                      ? "Airbnb"
+                      : extBlock?.platform === "booking"
+                        ? "Booking"
+                        : "iCal";
 
                   return (
                     <button
@@ -349,27 +514,42 @@ export function HostCalendarPage() {
                       onClick={() => handleToggleDay(iso)}
                       title={
                         isBooked
-                          ? "Заброньовано гостем"
-                          : isBlocked
-                            ? blockNote || "Закрито власником"
-                            : `Вільно · ${money(dayPrice)}`
+                          ? "Заброньовано гостем на ROVVELA"
+                          : isExternal
+                            ? `Зайнято у зовнішньому календарі (${extShortLabel})`
+                            : isBlocked
+                              ? blockNote || "Закрито власником"
+                              : `Вільно · ${money(dayPrice)}`
                       }
                       className={cn(
                         "flex min-h-[48px] w-full min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border px-0.5 py-1 text-xs transition-all tabular-nums sm:min-h-[56px] sm:px-1",
                         isBooked
                           ? "border-emerald-300 bg-emerald-100/90 text-emerald-950"
-                          : isBlocked
-                            ? "border-neutral-300 bg-neutral-200/85 text-neutral-500"
-                            : isCustomPrice
-                              ? "border-amber-300 bg-amber-50/75 text-neutral-950 hover:border-[#0F4C45]"
-                              : "border-neutral-200/80 bg-white text-neutral-900 hover:border-[#0F4C45] hover:bg-[#0F4C45]/5",
+                          : isExternal
+                            ? "border-indigo-300 bg-indigo-100/85 text-indigo-950"
+                            : isBlocked
+                              ? "border-neutral-300 bg-neutral-200/85 text-neutral-500"
+                              : isCustomPrice
+                                ? "border-amber-300 bg-amber-50/75 text-neutral-950 hover:border-[#0F4C45]"
+                                : "border-neutral-200/80 bg-white text-neutral-900 hover:border-[#0F4C45] hover:bg-[#0F4C45]/5",
                       )}
                     >
-                      <span className={cn("font-semibold leading-none", isBlocked && "line-through")}>
+                      <span
+                        className={cn(
+                          "font-semibold leading-none",
+                          (isBlocked || isExternal) && "line-through",
+                        )}
+                      >
                         {dayNum}
                       </span>
                       <span className="mt-1 max-w-full truncate text-[9px] leading-none opacity-80 sm:text-[10px]">
-                        {isBooked ? "Бронь" : isBlocked ? "Закр." : `${dayPrice}₴`}
+                        {isBooked
+                          ? "Бронь"
+                          : isExternal
+                            ? extShortLabel
+                            : isBlocked
+                              ? "Закр."
+                              : `${dayPrice}₴`}
                       </span>
                     </button>
                   );
@@ -382,6 +562,9 @@ export function HostCalendarPage() {
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="size-3 rounded-sm bg-emerald-200" /> Заброньовано
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm bg-indigo-200" /> Зовнішній календар (iCal)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="size-3 rounded-sm bg-neutral-300" /> Закрито
@@ -440,6 +623,241 @@ export function HostCalendarPage() {
                 </Button>
               </div>
             </div>
+
+            {/* iCal Calendar Sync (Airbnb, Booking.com, Other) */}
+            <section
+              data-testid="host-ical-sync-panel"
+              className="w-full min-w-0 space-y-5 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-5"
+            >
+              <div className="space-y-1">
+                <h3 className="flex items-center gap-2 font-display text-base font-semibold text-neutral-950">
+                  <Link2 className="size-4 text-[#0F4C45]" /> Синхронізація календарів (iCal)
+                </h3>
+                <p className="text-xs leading-relaxed text-neutral-600">
+                  Підключіть Airbnb, Booking.com або інший сервіс через iCal, щоб автоматично
+                  закривати зайняті дати й уникати подвійних бронювань.
+                </p>
+              </div>
+
+              {/* Export ROVVELA Calendar */}
+              <div className="space-y-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-neutral-950">
+                    Експорт календаря ROVVELA (вставте в Airbnb / Booking.com)
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="host-ical-rotate-btn"
+                    onClick={handleRotateExportToken}
+                    className="h-8 rounded-lg bg-white text-xs"
+                  >
+                    <RefreshCw className="size-3" /> Оновити / відкликати посилання
+                  </Button>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    readOnly
+                    value={exportUrl || "Генерується секретне посилання…"}
+                    data-testid="host-ical-export-url"
+                    aria-label="Посилання експорту iCal"
+                    className="h-9 flex-1 rounded-xl bg-white font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleCopyExportUrl}
+                    disabled={!exportUrl}
+                    className="h-9 shrink-0 rounded-xl bg-[#0F4C45] px-3.5 text-white hover:bg-[#0B3B35]"
+                  >
+                    {copiedExport ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copiedExport ? "Скопійовано" : "Копіювати"}
+                  </Button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-600">
+                  У файл .ics передаються лише недоступні дати (підтверджені бронювання та ручні
+                  блокування) — без імен, телефонів, e-mail чи інших персональних даних гостей.
+                </p>
+              </div>
+
+              {/* Import External Calendars */}
+              <form onSubmit={(e) => void handleAddIcalFeed(e)} className="space-y-3">
+                <p className="text-xs font-semibold text-neutral-900">
+                  Імпорт зовнішніх календарів ({(activeListing.icalFeeds ?? []).length})
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <select
+                    value={icalPlatform}
+                    onChange={(e) => setIcalPlatform(e.target.value as IcalSourcePlatform)}
+                    aria-label="Платформа iCal"
+                    data-testid="host-ical-platform-select"
+                    className="h-10 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-medium text-neutral-900 sm:col-span-3"
+                  >
+                    <option value="airbnb">Airbnb</option>
+                    <option value="booking">Booking.com</option>
+                    <option value="other">Інша платформа</option>
+                  </select>
+                  <Input
+                    value={icalLabel}
+                    onChange={(e) => setIcalLabel(e.target.value)}
+                    placeholder="Назва (необов'язково)"
+                    data-testid="host-ical-label-input"
+                    className="h-10 rounded-xl bg-white text-xs sm:col-span-3"
+                  />
+                  <Input
+                    type="url"
+                    value={icalUrl}
+                    onChange={(e) => setIcalUrl(e.target.value)}
+                    placeholder="https://www.airbnb.com/calendar/ical/..."
+                    data-testid="host-ical-url-input"
+                    className="h-10 rounded-xl bg-white font-mono text-xs sm:col-span-6"
+                    required
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  data-testid="host-ical-add-btn"
+                  disabled={Boolean(syncingFeedId)}
+                  className="h-9 rounded-xl bg-neutral-950 px-4 text-white hover:bg-neutral-800"
+                >
+                  <Plus className="size-3.5" /> Додати календар iCal
+                </Button>
+              </form>
+
+              {(activeListing.icalFeeds ?? []).length > 0 && (
+                <div className="divide-y divide-neutral-200/70 rounded-2xl border border-neutral-200/80 bg-neutral-50/50">
+                  {(activeListing.icalFeeds ?? []).map((feed) => {
+                    const isEditing = editingFeedId === feed.id;
+                    const isSyncing = syncingFeedId === feed.id;
+                    return (
+                      <div
+                        key={feed.id}
+                        data-testid={`host-ical-feed-${feed.id}`}
+                        className="space-y-2 p-3.5 text-xs"
+                      >
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-neutral-950">
+                                {feed.label || feed.sourcePlatform.toUpperCase()}
+                              </span>
+                              <span className="rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-800">
+                                {feed.sourcePlatform}
+                              </span>
+                              <span
+                                className={cn(
+                                  "text-[11px] font-medium",
+                                  feed.lastSyncStatus === "ok"
+                                    ? "text-emerald-700"
+                                    : feed.lastSyncStatus === "error"
+                                      ? "text-red-700"
+                                      : "text-neutral-500",
+                                )}
+                              >
+                                {feed.lastSyncStatus === "ok"
+                                  ? `Синхронізовано (${feed.eventsCount ?? 0} подій)`
+                                  : feed.lastSyncStatus === "error"
+                                    ? "Помилка синхронізації"
+                                    : "Очікує синхронізації"}
+                              </span>
+                            </div>
+                            <p className="truncate font-mono text-[11px] text-neutral-500">
+                              {feed.feedUrl}
+                            </p>
+                            {feed.lastSyncedAt && (
+                              <p className="text-[11px] text-neutral-500 tabular-nums">
+                                Остання синхронізація: {fmtDateTimeShort(feed.lastSyncedAt)}
+                              </p>
+                            )}
+                            {feed.lastSyncError && (
+                              <p className="flex items-center gap-1 text-[11px] font-medium text-red-700">
+                                <AlertTriangle className="size-3 shrink-0" /> {feed.lastSyncError}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-testid={`host-ical-sync-${feed.id}`}
+                              disabled={isSyncing}
+                              onClick={() => void handleManualSyncFeed(feed.id)}
+                              className="h-8 rounded-lg bg-white text-xs"
+                            >
+                              <RefreshCw className={cn("size-3", isSyncing && "animate-spin")} />
+                              {isSyncing ? "Оновлення…" : "Синхронізувати"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingFeedId(null);
+                                } else {
+                                  setEditingFeedId(feed.id);
+                                  setEditFeedUrl(feed.feedUrl);
+                                  setEditFeedLabel(feed.label);
+                                }
+                              }}
+                              aria-label="Редагувати календар"
+                              className="h-8 rounded-lg px-2"
+                            >
+                              <Edit3 className="size-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              data-testid={`host-ical-delete-${feed.id}`}
+                              onClick={() => handleDeleteFeed(feed.id)}
+                              aria-label="Видалити календар"
+                              className="h-8 rounded-lg px-2 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="flex flex-col gap-2 pt-2 sm:flex-row">
+                            <Input
+                              value={editFeedLabel}
+                              onChange={(e) => setEditFeedLabel(e.target.value)}
+                              placeholder="Назва"
+                              className="h-8 rounded-lg bg-white text-xs sm:w-40"
+                            />
+                            <Input
+                              type="url"
+                              value={editFeedUrl}
+                              onChange={(e) => setEditFeedUrl(e.target.value)}
+                              className="h-8 flex-1 rounded-lg bg-white font-mono text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSaveEditFeed(feed.id)}
+                              className="h-8 rounded-lg bg-[#0F4C45] text-white"
+                            >
+                              Зберегти
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <p className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+                Зверніть увагу: iCal-синхронізація між платформами відбувається періодично (а не
+                миттєво). За потреби оновлюйте календар вручну кнопкою «Синхронізувати».
+              </p>
+            </section>
           </div>
 
           {/* Right Panel: Base Price & Seasonal Rules */}

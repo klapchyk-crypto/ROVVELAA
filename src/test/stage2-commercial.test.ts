@@ -852,7 +852,7 @@ describe("Stage 2 — End-to-End Commercial Lifecycle (TRAVEL → HOST → CONTR
 
   it("runs the complete commercial flow: legal consent, listing moderation, online payment, host balance, payout request & admin verification, cancellation refund, and legal editing", async () => {
     expect(DEFAULT_LEGAL_DOCS).toHaveLength(15);
-    expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === false)).toBe(true);
+    expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === true)).toBe(true);
 
     setRole("traveler");
     const traveler = getState().users.find((u) => u.role === "traveler")!;
