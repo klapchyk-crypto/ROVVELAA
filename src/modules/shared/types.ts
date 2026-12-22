@@ -202,11 +202,27 @@ export type TravelerStayConfirmation =
   | "no_show"
   | "issue";
 
+export type HostCheckInStatus = "pending" | "confirmed" | "no_show" | "issue";
+
+export type TravelerCheckInStatus = "pending" | "confirmed" | "issue";
+
+export interface BookingLifecycleEvent {
+  id: string;
+  type: string;
+  actorRole: Role | "system";
+  actorId?: string;
+  actorName?: string;
+  note?: string;
+  at: string;
+  meta?: Record<string, unknown>;
+}
+
 export type BookingDisputeType =
   | "payment"
   | "stay"
   | "early_checkout"
   | "no_response"
+  | "no_show"
   | "cancellation"
   | "other";
 
@@ -269,6 +285,13 @@ export interface Booking {
   hostPaymentNote?: string;
   /** Check-in & dual-side actual stay verification tracking. */
   checkedInAt?: string;
+  hostCheckInStatus?: HostCheckInStatus;
+  hostCheckInConfirmedAt?: string;
+  hostCheckInNote?: string;
+  travelerCheckInStatus?: TravelerCheckInStatus;
+  travelerCheckInConfirmedAt?: string;
+  travelerCheckInNote?: string;
+  mutualCheckInConfirmedAt?: string;
   hostStayConfirmation?: HostStayConfirmation;
   hostStayConfirmedAt?: string;
   hostStayNote?: string;
@@ -291,6 +314,8 @@ export interface Booking {
   actualNights?: number;
   actualTotal?: number;
   actualTotalAmount?: number;
+  /** Structured chronological lifecycle & audit history for this booking. */
+  lifecycleEvents?: BookingLifecycleEvent[];
 }
 
 export interface CommissionEntry {
@@ -427,6 +452,13 @@ export type NotificationEmailStatus =
   | "failed"
   | "not_applicable";
 
+export type NotificationPushStatus =
+  | "sent"
+  | "browser_shown"
+  | "unconfigured"
+  | "not_applicable"
+  | "failed";
+
 export interface AppNotification {
   id: string;
   userId: string;
@@ -438,6 +470,8 @@ export interface AppNotification {
   channel: "in_app" | "email";
   emailStatus: NotificationEmailStatus;
   emailTo?: string;
+  pushStatus?: NotificationPushStatus;
+  dedupeKey?: string;
   read: boolean;
   createdAt: string;
   link?: string;

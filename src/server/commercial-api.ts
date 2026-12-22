@@ -22,6 +22,15 @@ import {
 } from "./supabase-admin";
 import { verifyBearerAuth } from "./supabase-auth-verify";
 import {
+  dispatchPendingAutomationPushNotifications,
+  dispatchWebPushNotification,
+  getVapidConfig,
+  removePushSubscription,
+  sanitizeRelativePushUrl,
+  savePushSubscription,
+  type PushSubscriptionPayload,
+} from "./web-push";
+import {
   createPaymentStore,
   getPaymentStore,
   setPaymentStoreForTests,
@@ -496,10 +505,14 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     const notice =
       "Оплата проживання на ROVVELA здійснюється безпосередньо власнику при заселенні або за взаємною домовленістю. Онлайн-оплата проживання вимкнена (livePaymentsEnabled = false). Дохід ROVVELA формується за рахунок комісії власників за фактично завершені проживання.";
 
+    const vapid = getVapidConfig();
     return json({
       ...cfg,
       defaultProviderFeePct: 0,
       dbAdminConfigured: isPgAdminConfigured() || isSupabaseServerConfigured(),
+      pushConfigured: vapid.configured,
+      vapidPublicKeyConfigured: Boolean(vapid.publicKey),
+      cronSecretConfigured: Boolean(process.env["CRON_SECRET"]?.trim()),
       showDemoListings: modeFlags.showDemoListings,
       testModeEnabled: modeFlags.testModeEnabled,
       livePaymentsEnabled: false,
@@ -508,6 +521,181 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       hostCommissionOnlinePayEnabled: false,
       notice,
     });
+  }
+
+  if (path === "/api/push/config" && method === "GET") {
+    const vapid = getVapidConfig();
+    return json(
+      {
+        configured: vapid.configured,
+        vapidPublicKey: vapid.publicKey,
+      },
+      200,
+      { "cache-control": "no-store" },
+    );
+  }
+
+  if (path === "/api/push/subscribe" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ error: "Потрібна авторизація для активації push-сповіщень" }, 401);
+    }
+    try {
+      const body = (await request.json()) as {
+        subscription?: PushSubscriptionPayload;
+        userId?: string;
+      };
+      if (!body.subscription?.endpoint || !body.subscription?.keys?.p256dh || !body.subscription?.keys?.auth) {
+        return json({ error: "Відсутні дані push-підписки" }, 400);
+      }
+      const res = await savePushSubscription({
+        userAuthUid: caller.uid,
+        userId: caller.uid,
+        subscription: body.subscription,
+        userAgent: request.headers.get("user-agent") ?? "",
+      });
+      if (!res.ok) {
+        return json({ error: res.error || "Не вдалося зберегти push-підписку" }, 400);
+      }
+      return json({ ok: true, persisted: res.persisted });
+    } catch {
+      return json({ error: "Некоректний JSON у запиті push-підписки" }, 400);
+    }
+  }
+
+  if (path === "/api/push/unsubscribe" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ error: "Потрібна авторизація" }, 401);
+    }
+    try {
+      const body = (await request.json()) as { endpoint?: string };
+      await removePushSubscription({
+        userAuthUid: caller.uid,
+        endpoint: String(body.endpoint ?? ""),
+      });
+      return json({ ok: true });
+    } catch {
+      return json({ error: "Некоректний JSON у запиті відписки" }, 400);
+    }
+  }
+
+  if (path === "/api/push/send" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ error: "Потрібна авторизація для надсилання push-сповіщень" }, 401);
+    }
+    try {
+      const body = (await request.json()) as {
+        targetUserId?: string;
+        targetUserUid?: string;
+        title?: string;
+        body?: string;
+        url?: string;
+        tag?: string;
+        bookingId?: string;
+      };
+      const title = String(body.title ?? "").trim().slice(0, 140);
+      const text = String(body.body ?? "").trim().slice(0, 400);
+      if (!title || !text) {
+        return json({ error: "Потрібні заголовок та текст push-сповіщення" }, 400);
+      }
+      let resolvedTargetUserId = String(body.targetUserId ?? caller.uid).trim();
+      let resolvedTargetUserUid = body.targetUserUid ? String(body.targetUserUid).trim() : undefined;
+
+      // Prevent push-spam relay: non-admin callers may only push to themselves or to a DB-verified booking counterpart
+      const isSelfTarget =
+        resolvedTargetUserId === caller.uid || resolvedTargetUserUid === caller.uid;
+      if (!caller.isAdmin && !isSelfTarget) {
+        const bookingId = String(body.bookingId ?? "").trim();
+        if (!bookingId) {
+          return json({ error: "Надсилання push стороннім користувачам заборонено" }, 403);
+        }
+
+        let bRow:
+          | {
+              host_id: string | null;
+              host_auth_uid: string | null;
+              traveler_id: string | null;
+              traveler_auth_uid: string | null;
+            }
+          | null = null;
+
+        if (isSupabaseServerConfigured()) {
+          const sb = getSupabaseAdmin();
+          if (sb) {
+            const { data } = await sb
+              .from("bookings")
+              .select("host_id, host_auth_uid, traveler_id, traveler_auth_uid")
+              .eq("id", bookingId)
+              .maybeSingle();
+            if (data) {
+              bRow = {
+                host_id: (data["host_id"] as string | null) ?? null,
+                host_auth_uid: (data["host_auth_uid"] as string | null) ?? null,
+                traveler_id: (data["traveler_id"] as string | null) ?? null,
+                traveler_auth_uid: (data["traveler_auth_uid"] as string | null) ?? null,
+              };
+            }
+          }
+        } else {
+          const sql = getPgAdmin();
+          if (sql) {
+            const [row] = await sql<
+              Array<{
+                host_id: string | null;
+                host_auth_uid: string | null;
+                traveler_id: string | null;
+                traveler_auth_uid: string | null;
+              }>
+            >`
+              select host_id, host_auth_uid::text as host_auth_uid, traveler_id, traveler_auth_uid::text as traveler_auth_uid
+              from public.bookings
+              where id = ${bookingId}
+              limit 1
+            `;
+            bRow = row ?? null;
+          }
+        }
+
+        // Fail closed if booking cannot be verified on server
+        if (!bRow) {
+          return json({ error: "Не вдалося підтвердити участь у цьому бронюванні" }, 403);
+        }
+
+        const callerIsHost = bRow.host_auth_uid === caller.uid;
+        const callerIsTraveler = bRow.traveler_auth_uid === caller.uid;
+        if (!callerIsHost && !callerIsTraveler) {
+          return json({ error: "Ви не є учасником цього бронювання" }, 403);
+        }
+
+        // Pin target strictly to the verified counterpart from the database row
+        const counterpartId = callerIsHost ? bRow.traveler_id : bRow.host_id;
+        const counterpartUid = callerIsHost ? bRow.traveler_auth_uid : bRow.host_auth_uid;
+        const matchesCounterpart =
+          (counterpartUid &&
+            (resolvedTargetUserUid === counterpartUid || resolvedTargetUserId === counterpartUid)) ||
+          (counterpartId && resolvedTargetUserId === counterpartId);
+        if (!matchesCounterpart || (!counterpartId && !counterpartUid)) {
+          return json({ error: "Отримувач не є другою стороною цього бронювання" }, 403);
+        }
+        resolvedTargetUserId = counterpartId ?? counterpartUid ?? resolvedTargetUserId;
+        resolvedTargetUserUid = counterpartUid ?? undefined;
+      }
+
+      const result = await dispatchWebPushNotification({
+        targetUserId: resolvedTargetUserId,
+        ...(resolvedTargetUserUid ? { targetUserUid: resolvedTargetUserUid } : {}),
+        title,
+        body: text,
+        url: sanitizeRelativePushUrl(body.url),
+        ...(body.tag ? { tag: String(body.tag).slice(0, 120) } : {}),
+        ...(body.bookingId ? { bookingId: String(body.bookingId).slice(0, 64) } : {}),
+      });
+      return json(result, 200, { "cache-control": "no-store" });
+    } catch {
+      return json({ error: "Некоректний JSON у запиті push-сповіщення" }, 400);
+    }
   }
 
   if (path === "/api/payments/audit" && method === "GET") {
@@ -1924,7 +2112,8 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     }
   }
 
-  if (path === "/api/automation/run" && method === "POST") {
+  // Supports both GET (Vercel Cron with Authorization: Bearer $CRON_SECRET) and POST (manual admin / webhook)
+  if (path === "/api/automation/run" && (method === "GET" || method === "POST")) {
     const authHeader = request.headers.get("authorization") ?? "";
     const cronHeader = request.headers.get("x-cron-secret")?.trim() ?? "";
     const cronSecret = process.env["CRON_SECRET"]?.trim();
@@ -1943,25 +2132,42 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!authorizedByCron) {
       const caller = await verifyBearerAuth(request);
       if (!caller) {
-        return json({ error: "Потрібна авторизація адміністратора або CRON_SECRET" }, 401);
+        return json(
+          { error: "Потрібна авторизація адміністратора або CRON_SECRET" },
+          401,
+          { "cache-control": "no-store" },
+        );
       }
       if (!caller.isAdmin) {
-        return json({ error: "Запуск автоматичної перевірки дозволено лише адміністратору" }, 403);
+        return json(
+          { error: "Запуск автоматичної перевірки дозволено лише адміністратору" },
+          403,
+          { "cache-control": "no-store" },
+        );
       }
     }
 
     let referenceDate: string | null = null;
-    try {
-      const text = await request.text();
-      if (text.trim()) {
-        const parsed = JSON.parse(text) as { referenceDate?: string };
-        if (parsed.referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.referenceDate)) {
-          referenceDate = parsed.referenceDate;
-        }
-      }
-    } catch {
-      return json({ error: "Некоректний JSON у тілі запиту" }, 400);
+    const queryRefDate = url.searchParams.get("referenceDate")?.trim() ?? "";
+    if (queryRefDate && /^\d{4}-\d{2}-\d{2}$/.test(queryRefDate)) {
+      referenceDate = queryRefDate;
     }
+
+    if (method === "POST") {
+      try {
+        const text = await request.text();
+        if (text.trim()) {
+          const parsed = JSON.parse(text) as { referenceDate?: string };
+          if (parsed.referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.referenceDate)) {
+            referenceDate = parsed.referenceDate;
+          }
+        }
+      } catch {
+        return json({ error: "Некоректний JSON у тілі запиту" }, 400);
+      }
+    }
+
+    const startedAtIso = new Date().toISOString();
 
     try {
       if (isSupabaseServerConfigured()) {
@@ -1970,8 +2176,13 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           const { data, error } = await sb.rpc("run_stay_and_commission_automation", {
             p_reference_date: referenceDate,
           });
-          if (error) return json({ error: error.message }, 500);
-          return json({ ok: true, mode: "supabase_rpc", result: data });
+          if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
+          const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
+          return json(
+            { ok: true, mode: "supabase_rpc", result: data, pushDispatch },
+            200,
+            { "cache-control": "no-store" },
+          );
         }
       }
       const sql = getPgAdmin();
@@ -1979,17 +2190,27 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         const [row] = await sql<Array<{ result: Record<string, unknown> }>>`
           select public.run_stay_and_commission_automation(${referenceDate}::date) as result
         `;
-        return json({ ok: true, mode: "postgres_rpc", result: row?.result ?? {} });
+        const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
+        return json(
+          { ok: true, mode: "postgres_rpc", result: row?.result ?? {}, pushDispatch },
+          200,
+          { "cache-control": "no-store" },
+        );
       }
-      return json({
-        ok: true,
-        mode: "local_only",
-        note: "Серверні змінні SUPABASE_SERVICE_ROLE_KEY / DATABASE_URL не налаштовані; використовується локальна перевірка у браузері адміністратора.",
-      });
+      return json(
+        {
+          ok: true,
+          mode: "local_only",
+          note: "Серверні змінні SUPABASE_SERVICE_ROLE_KEY / DATABASE_URL не налаштовані; використовується локальна перевірка у браузері адміністратора.",
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
     } catch (err) {
       return json(
         { error: err instanceof Error ? err.message : "Помилка запуску автоматичної перевірки" },
         500,
+        { "cache-control": "no-store" },
       );
     }
   }

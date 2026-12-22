@@ -34,6 +34,7 @@ import {
   submitDraft,
   submitStayConfirmation,
   toggleFavorite,
+  updateHostPaymentStatus,
   updateProfile,
 } from "@/modules/shared/store";
 import type { CategoryId, ListingForm, User } from "@/modules/shared/types";
@@ -425,7 +426,7 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     expect(b1.status).toBe("confirmed");
     expect(
       getState().notifications.some(
-        (n) => n.userId === travelerUser.id && n.link === "/account/bookings",
+        (n) => n.userId === travelerUser.id && Boolean(n.link?.startsWith("/account/bookings")),
       ),
     ).toBe(true);
 
@@ -504,8 +505,14 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
 
     const completedB1 = getState().bookings.find((b) => b.id === b1Id)!;
     expect(completedB1.status).toBe("completed");
-    expect(completedB1.paymentStatus).toBe("paid");
-    expect(completedB1.hostPaymentStatus).toBe("owner_confirmed");
+    // Direct guest-to-owner payment must NOT be auto-marked paid solely from stay confirmation
+    expect(completedB1.hostPaymentStatus).toBe("awaiting_onsite");
+    expect(completedB1.paymentStatus).not.toBe("paid");
+    // Owner explicitly confirms receiving direct payment separately
+    updateHostPaymentStatus(b1Id, "owner_confirmed", "Отримав повну оплату на місці");
+    expect(getState().bookings.find((b) => b.id === b1Id)?.hostPaymentStatus).toBe(
+      "owner_confirmed",
+    );
 
     // Step 6: Verify EXACT 10% commission = 1,050 UAH accrued ONCE
     const b1Commissions = (getState().commissionEntries ?? []).filter((c) => c.bookingId === b1Id);
@@ -552,7 +559,7 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
         (n) =>
           n.userId === hostUser.id &&
           n.event === "commission_accrued" &&
-          n.link === "/host/commissions",
+          Boolean(n.link?.startsWith("/host/commissions")),
       ),
     ).toBe(true);
 

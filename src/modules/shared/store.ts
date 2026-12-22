@@ -20,8 +20,10 @@ import {
 } from "@/lib/supabase";
 import {
   dispatchEmailNotification,
+  dispatchPushNotification,
   requestServerRefund,
 } from "@/lib/commercial-client";
+import { showBrowserNotification } from "@/lib/pwa";
 import { DEMO_ACCOUNT } from "./catalog";
 import { addDays, toISODate } from "./format";
 import {
@@ -77,6 +79,7 @@ import {
   persistFavorites,
   persistLegalDocumentVersion,
   persistListing,
+  persistConfirmCheckIn,
   persistMarkCheckedIn,
   persistNewReview,
   persistNewSettlementClaim,
@@ -111,6 +114,7 @@ import type {
   AuthSession,
   Booking,
   BookingDisputeType,
+  BookingLifecycleEvent,
   BookingLock,
   BookingStatus,
   CategoryId,
@@ -122,6 +126,7 @@ import type {
   CommissionSettlementClaim,
   DirectPaymentMethod,
   Draft,
+  HostCheckInStatus,
   HostNotice,
   HostPaymentStatus,
   HostPayoutSettings,
@@ -132,6 +137,7 @@ import type {
   Listing,
   ListingForm,
   ListingStatus,
+  NotificationPushStatus,
   Payment,
   PayoutRequest,
   PayoutRequestStatus,
@@ -142,10 +148,44 @@ import type {
   Thread,
   Ticket,
   TicketStatus,
+  TravelerCheckInStatus,
   TravelerStayConfirmation,
   User,
   UserLegalConsent,
 } from "./types";
+
+export function buildBookingDeepLink(
+  role: Role,
+  bookingId: string,
+  section: "bookings" | "commissions" = "bookings",
+): string {
+  const encoded = encodeURIComponent(bookingId);
+  if (role === "host") {
+    return section === "commissions"
+      ? `/host/commissions?booking=${encoded}`
+      : `/host/bookings?booking=${encoded}`;
+  }
+  if (role === "admin") {
+    return `/control/bookings?booking=${encoded}`;
+  }
+  return `/account/bookings?booking=${encoded}`;
+}
+
+function appendBookingEvent(
+  existing: BookingLifecycleEvent[] | undefined,
+  event: Omit<BookingLifecycleEvent, "id" | "at">,
+  timestamp?: string,
+): BookingLifecycleEvent[] {
+  const list = Array.isArray(existing) ? existing : [];
+  return [
+    ...list,
+    {
+      id: `ev-${Math.random().toString(36).slice(2, 10)}`,
+      at: timestamp ?? new Date().toISOString(),
+      ...event,
+    },
+  ];
+}
 
 function mergeCanonicalRegions(existing: AppState["regions"]): AppState["regions"] {
   const byId = new Map(existing.map((r) => [r.id, r]));
@@ -1339,6 +1379,7 @@ export function createBooking(
 
     const hostUid = l.hostUid ?? l.hostId;
     const travelerUid = me.uid ?? me.id;
+    const createdTs = now();
     createdBooking = {
       id,
       listingId,
@@ -1360,10 +1401,26 @@ export function createBooking(
       paymentStatus: "unpaid",
       paymentMethod: chosenMethod,
       hostPaymentStatus: "awaiting_onsite",
+      hostCheckInStatus: "pending",
+      travelerCheckInStatus: "pending",
       hostStayConfirmation: "pending",
       travelerStayConfirmation: "pending",
       currency: l.currency ?? s.settings.defaultCurrency,
-      createdAt: now(),
+      createdAt: createdTs,
+      lifecycleEvents: appendBookingEvent(
+        [],
+        {
+          type: initialStatus === "confirmed" ? "booking_auto_confirmed" : "booking_requested",
+          actorRole: "traveler",
+          actorId: me.id,
+          actorName: me.name,
+          note:
+            initialStatus === "confirmed"
+              ? `Бронювання створено та підтверджено (${from} — ${to})`
+              : `Гість надіслав заявку на бронювання (${from} — ${to})`,
+        },
+        createdTs,
+      ),
       ...(shouldBeTest ? { isTest: true } : {}),
     };
     createdNotice = createNoticeRecord(
@@ -1435,11 +1492,12 @@ export function createBooking(
         ? `Нове підтверджене бронювання ${bSnap.id}`
         : `Нова заявка на бронювання ${bSnap.id}`,
       body: isAutoConfirmed
-        ? `${travelerUser?.name ?? "Мандрівник"} забронював «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Дати автоматично заблоковано. Оплата проживання — безпосередньо власнику при заселенні.`
-        : `${travelerUser?.name ?? "Мандрівник"} надіслав заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}).`,
+        ? `${travelerUser?.name ?? "Мандрівник"} забронював «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Дати заблоковано, оплата проживання — власнику на місці.`
+        : `${travelerUser?.name ?? "Мандрівник"} надіслав заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Підтвердіть або відхиліть заявку в 1 клік.`,
       emailTo: hostUser?.email,
-      link: "/host/bookings",
+      link: buildBookingDeepLink("host", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `booking_created:host:${bSnap.id}`,
     });
     void emitCommercialNotification({
       userId: bSnap.travelerId,
@@ -1448,13 +1506,14 @@ export function createBooking(
       event: isAutoConfirmed ? "booking_confirmed" : "booking_created",
       title: isAutoConfirmed
         ? `Бронювання ${bSnap.id} підтверджено`
-        : `Заявку ${bSnap.id} надіслано`,
+        : `Заявку ${bSnap.id} надіслано власнику`,
       body: isAutoConfirmed
-        ? `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) автоматично підтверджено. Оплата здійснюється безпосередньо власнику при заселенні.`
-        : `Заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) надіслано власнику.`,
+        ? `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) підтверджено. Дата заїзду: ${bSnap.from}. Оплата — власнику при заселенні.`
+        : `Заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) надіслано власнику. Щойно власник підтвердить її, ми надішлемо сповіщення.`,
       emailTo: travelerUser?.email,
-      link: "/account/bookings",
+      link: buildBookingDeepLink("traveler", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `booking_created:traveler:${bSnap.id}`,
     });
   }
 
@@ -1466,7 +1525,23 @@ function accrueCommissionInState(
   booking: Booking,
   referenceDateIso?: string,
 ): { nextState: AppState; createdEntry: CommissionEntry | null } {
-  if (booking.status !== "completed" || booking.isTest) {
+  if (booking.isTest) {
+    return { nextState: s, createdEntry: null };
+  }
+  const hasCheckInConflict =
+    booking.hostCheckInStatus === "no_show" ||
+    booking.hostCheckInStatus === "issue" ||
+    booking.travelerCheckInStatus === "issue";
+  const mutuallyConfirmed =
+    booking.status === "completed" &&
+    booking.hostStayConfirmation === "confirmed" &&
+    booking.travelerStayConfirmation === "confirmed" &&
+    !hasCheckInConflict;
+  const adminResolved =
+    (booking.status === "completed" || booking.status === "early_checkout") &&
+    Boolean(booking.disputeResolvedAt) &&
+    Boolean(booking.disputeResolution && booking.disputeResolution.trim().length >= 5);
+  if (!mutuallyConfirmed && !adminResolved) {
     return { nextState: s, createdEntry: null };
   }
   const existing = (s.commissionEntries ?? []).find((c) => c.bookingId === booking.id);
@@ -1556,10 +1631,12 @@ export const setBookingStatus = (
       if (issue) throw new Error(issue);
     }
 
+    const actor = currentUser(s);
+    const statusTs = now();
     updatedBooking = {
       ...b,
       status,
-      ...(status === "checked_in" ? { checkedInAt: now() } : {}),
+      ...(status === "checked_in" ? { checkedInAt: statusTs } : {}),
       ...(status === "rejected"
         ? {
             rejectionReason: cleanReason || "Відхилено власником",
@@ -1567,6 +1644,27 @@ export const setBookingStatus = (
           }
         : {}),
       ...(status === "cancelled" && cleanReason ? { refundReason: cleanReason } : {}),
+      lifecycleEvents: appendBookingEvent(
+        b.lifecycleEvents,
+        {
+          type: `status_${status}`,
+          actorRole: s.role ?? "system",
+          ...(actor?.id ? { actorId: actor.id } : {}),
+          ...(actor?.name ? { actorName: actor.name } : {}),
+          note:
+            cleanReason ||
+            (status === "confirmed"
+              ? "Власник підтвердив заявку на бронювання"
+              : status === "rejected"
+                ? "Власник відхилив заявку"
+                : status === "cancelled"
+                  ? "Бронювання скасовано"
+                  : status === "completed"
+                    ? "Проживання завершено"
+                    : `Статус змінено на ${status}`),
+        },
+        statusTs,
+      ),
     };
 
     let next: AppState = {
@@ -1577,6 +1675,25 @@ export const setBookingStatus = (
       const accrued = accrueCommissionInState(next, updatedBooking);
       next = accrued.nextState;
       accruedCommission = accrued.createdEntry;
+      if (accruedCommission) {
+        updatedBooking = {
+          ...updatedBooking,
+          lifecycleEvents: appendBookingEvent(
+            updatedBooking.lifecycleEvents,
+            {
+              type: "commission_accrued",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `Нараховано комісію ${accruedCommission.commissionAmount} ${accruedCommission.currency} (${accruedCommission.commissionPct}%)`,
+            },
+            statusTs,
+          ),
+        };
+        next = {
+          ...next,
+          bookings: next.bookings.map((x) => (x.id === id ? updatedBooking! : x)),
+        };
+      }
     }
     if (s.role === "admin") {
       auditEntry = makeAuditEntry(s, `Змінено статус бронювання: ${status}`, id);
@@ -1642,10 +1759,11 @@ export const setBookingStatus = (
         role: "traveler",
         event: "booking_confirmed",
         title: `Бронювання ${bSnap.id} підтверджено`,
-        body: `Власник підтвердив ваше бронювання «${listingTitle}» на ${bSnap.from} — ${bSnap.to}. Дати закріплено за вами.`,
+        body: `Власник підтвердив ваше бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Дата заїзду: ${bSnap.from}. У день заїзду підтвердіть заселення в 1 клік.`,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_confirmed:traveler:${bSnap.id}`,
       });
       void emitCommercialNotification({
         userId: bSnap.hostId,
@@ -1653,10 +1771,11 @@ export const setBookingStatus = (
         role: "host",
         event: "booking_confirmed",
         title: `Підтверджено бронювання ${bSnap.id}`,
-        body: `Ви підтвердили бронювання гостя ${travelerName} на «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Дати заблоковано в календарі.`,
+        body: `Ви підтвердили бронювання гостя ${travelerName} на «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Дати заблоковано. У день заїзду (${bSnap.from}) ми нагадаємо підтвердити заселення.`,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_confirmed:host:${bSnap.id}`,
       });
     } else if (status === "rejected") {
       const reasonSuffix = bSnap.rejectionReason ? ` Причина: ${bSnap.rejectionReason}.` : "";
@@ -1668,8 +1787,9 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} відхилено`,
         body: `Власник відхилив заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}).${reasonSuffix}`,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_rejected:traveler:${bSnap.id}`,
       });
       void emitCommercialNotification({
         userId: bSnap.hostId,
@@ -1679,8 +1799,9 @@ export const setBookingStatus = (
         title: `Заявку ${bSnap.id} відхилено`,
         body: `Заявку від ${travelerName} на «${listingTitle}» (${bSnap.from} — ${bSnap.to}) відхилено. Дати залишилися вільними.`,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_rejected:host:${bSnap.id}`,
       });
     } else if (status === "cancelled") {
       void emitCommercialNotification({
@@ -1691,8 +1812,9 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} скасовано`,
         body: `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}) скасовано.${cleanReason ? ` Причина: ${cleanReason}.` : ""}`,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_cancelled:traveler:${bSnap.id}`,
       });
       void emitCommercialNotification({
         userId: bSnap.hostId,
@@ -1702,8 +1824,9 @@ export const setBookingStatus = (
         title: `Бронювання ${bSnap.id} скасовано`,
         body: `Бронювання гостя ${travelerName} на «${listingTitle}» (${bSnap.from} — ${bSnap.to}) скасовано. Дати знову вільні.`,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_cancelled:host:${bSnap.id}`,
       });
     } else if (status === "completed") {
       void emitCommercialNotification({
@@ -1714,8 +1837,9 @@ export const setBookingStatus = (
         title: `Проживання ${bSnap.id} завершено`,
         body: `Ваше проживання у «${listingTitle}» (${bSnap.from} — ${bSnap.to}) завершено. Ви можете залишити відгук про об'єкт.`,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_completed:traveler:${bSnap.id}`,
       });
       if (accruedCommission) {
         const entry = accruedCommission as CommissionEntry;
@@ -1727,8 +1851,9 @@ export const setBookingStatus = (
           title: `Нараховано комісію за ${bSnap.id}`,
           body: `За завершене проживання «${listingTitle}» нараховано комісію ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%). Строк сплати: до ${entry.dueAt}.`,
           emailTo: host?.email,
-          link: "/host/income",
+          link: buildBookingDeepLink("host", bSnap.id, "commissions"),
           bookingId: bSnap.id,
+          dedupeKey: `commission_accrued:host:${bSnap.id}`,
         });
       }
     }
@@ -4775,7 +4900,19 @@ export function processPayoutRequest(
   }
 }
 
-// ---------- Stage 2.4: Unified In-App + Honest Email Notifications ----------
+// ---------- Stage 2.4: Unified In-App + Web Push + Honest Email Notifications ----------
+function normalizeBookingDeepLink(
+  link: string | undefined,
+  role: Role,
+  bookingId: string | undefined,
+): string | undefined {
+  if (!bookingId) return link;
+  if (!link) return buildBookingDeepLink(role, bookingId);
+  if (link.includes("booking=")) return link;
+  const sep = link.includes("?") ? "&" : "?";
+  return `${link}${sep}booking=${encodeURIComponent(bookingId)}`;
+}
+
 export async function emitCommercialNotification(input: {
   userId: string;
   userUid: string;
@@ -4786,7 +4923,23 @@ export async function emitCommercialNotification(input: {
   emailTo?: string | undefined;
   link?: string | undefined;
   bookingId?: string | undefined;
+  dedupeKey?: string | undefined;
 }): Promise<AppNotification> {
+  // Strict deduplication: never create or dispatch duplicate reminder/lifecycle notifications
+  if (input.dedupeKey) {
+    const existing = (getState().notifications ?? []).find(
+      (n) =>
+        n.dedupeKey === input.dedupeKey &&
+        n.role === input.role &&
+        (n.userId === input.userId || (input.userUid && n.userUid === input.userUid)),
+    );
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const deepLink = normalizeBookingDeepLink(input.link, input.role, input.bookingId);
+
   let emailStatus: AppNotification["emailStatus"] = "not_applicable";
   if (input.emailTo && input.emailTo.includes("@") && !isTestEnvironment()) {
     const res = await dispatchEmailNotification({
@@ -4800,6 +4953,37 @@ export async function emitCommercialNotification(input: {
     emailStatus = "queued_unconfigured";
   }
 
+  let pushStatus: NotificationPushStatus = "not_applicable";
+  if (!isTestEnvironment()) {
+    // 1) Try server-side Web Push to recipient's subscribed devices
+    const pushRes = await dispatchPushNotification({
+      targetUserId: input.userId,
+      targetUserUid: input.userUid,
+      title: input.title,
+      body: input.body,
+      url: deepLink ?? buildBookingDeepLink(input.role, input.bookingId ?? ""),
+      ...(input.dedupeKey ? { tag: input.dedupeKey } : {}),
+      ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+    });
+    pushStatus = pushRes.pushStatus;
+
+    // 2) Also display browser Notification immediately if recipient is the currently active user
+    const activeUser = currentUser(getState());
+    const isRecipientActive =
+      activeUser &&
+      (activeUser.id === input.userId ||
+        (activeUser.uid && activeUser.uid === input.userUid));
+    if (isRecipientActive && pushStatus !== "sent") {
+      const shown = await showBrowserNotification(
+        input.title,
+        input.body,
+        deepLink ?? "/account/notifications",
+        input.dedupeKey,
+      );
+      if (shown) pushStatus = "browser_shown";
+    }
+  }
+
   const notif: AppNotification = {
     id: uid("ntf"),
     userId: input.userId,
@@ -4810,19 +4994,36 @@ export async function emitCommercialNotification(input: {
     body: input.body,
     channel: emailStatus === "sent" ? "email" : "in_app",
     emailStatus,
+    pushStatus,
+    ...(input.dedupeKey ? { dedupeKey: input.dedupeKey } : {}),
     ...(input.emailTo ? { emailTo: input.emailTo } : {}),
     read: false,
     createdAt: now(),
-    ...(input.link ? { link: input.link } : {}),
+    ...(deepLink ? { link: deepLink } : {}),
     ...(input.bookingId ? { bookingId: input.bookingId } : {}),
   };
 
-  setState((s) => ({
-    ...s,
-    notifications: [notif, ...(s.notifications ?? [])].slice(0, 200),
-  }));
+  let added = false;
+  setState((s) => {
+    if (
+      input.dedupeKey &&
+      (s.notifications ?? []).some(
+        (n) =>
+          n.dedupeKey === input.dedupeKey &&
+          n.role === input.role &&
+          (n.userId === input.userId || (input.userUid && n.userUid === input.userUid)),
+      )
+    ) {
+      return s;
+    }
+    added = true;
+    return {
+      ...s,
+      notifications: [notif, ...(s.notifications ?? [])].slice(0, 200),
+    };
+  });
 
-  if (canWriteSupabase()) {
+  if (added && canWriteSupabase()) {
     void persistAppNotification(notif);
   }
   return notif;
@@ -5178,7 +5379,293 @@ export function updateLegalDocument(
 
 // ---------- Direct-to-Owner Stay Verification, Disputes & Commission Management ----------
 
-/** Host (or admin) marks guest check-in for a confirmed booking. */
+/**
+ * Dual-side independent check-in confirmation (strict actor isolation).
+ * - Host can ONLY confirm hostCheckInStatus; Guest can ONLY confirm travelerCheckInStatus.
+ * - Neither party (nor admin) can confirm check-in on behalf of the other party.
+ * - Single-side confirmation keeps status "confirmed", reminds the other side, and NEVER accrues commission.
+ * - Mutual confirmation records mutualCheckInConfirmedAt & sets status "checked_in" — STILL NEVER accrues commission.
+ */
+export function confirmBookingCheckIn(
+  bookingId: string,
+  actorRole: "host" | "traveler",
+  outcome: "confirmed" | "no_show" | "issue" = "confirmed",
+  note = "",
+): {
+  status: BookingStatus;
+  hostCheckInStatus: HostCheckInStatus;
+  travelerCheckInStatus: TravelerCheckInStatus;
+  mutualConfirmed: boolean;
+  idempotent: boolean;
+  commissionAccrued: false;
+} {
+  assertCommercialWriteAllowed();
+  const cleanNote = note.trim();
+  let updated: Booking | undefined;
+  let idempotent = false;
+  let listingTitle = "Об'єкт";
+
+  setState((s) => {
+    const b = s.bookings.find((x) => x.id === bookingId);
+    if (!b) throw new Error("Бронювання не знайдено");
+    const me = currentUser(s);
+
+    // Strict party isolation: host cannot confirm for guest, guest cannot confirm for host, admin cannot impersonate
+    if (actorRole === "host") {
+      if (s.role === "traveler" || s.role === "admin" || !me || !isHostOfRecord(b, me)) {
+        throw new Error("Підтвердити заселення від імені власника може лише власник цього об'єкта.");
+      }
+    } else {
+      if (s.role === "host" || s.role === "admin" || !me || !isTravelerOfRecord(b, me)) {
+        throw new Error("Підтвердити заселення від імені гостя може лише гість цього бронювання.");
+      }
+      if (outcome === "no_show") {
+        throw new Error("Статус «Незаїзд» може зафіксувати лише власник об'єкта.");
+      }
+    }
+
+    if (
+      b.status === "cancelled" ||
+      b.status === "rejected" ||
+      b.status === "completed" ||
+      b.status === "no_show"
+    ) {
+      throw new Error("Це бронювання вже закрито.");
+    }
+    if (b.status === "pending" || b.status === "awaiting_payment") {
+      throw new Error("Підтвердити заселення можна лише після підтвердження бронювання власником.");
+    }
+
+    const currentHostCI: HostCheckInStatus = b.hostCheckInStatus ?? "pending";
+    const currentTravCI: TravelerCheckInStatus = b.travelerCheckInStatus ?? "pending";
+
+    // Idempotency guard: duplicate clicks return existing state without duplicating events
+    if (
+      (actorRole === "host" && currentHostCI === outcome) ||
+      (actorRole === "traveler" && currentTravCI === outcome)
+    ) {
+      idempotent = true;
+      updated = b;
+      return s;
+    }
+
+    listingTitle = s.listings.find((l) => l.id === b.listingId)?.title ?? "Об'єкт";
+    const ts = now();
+
+    const nextHostCI: HostCheckInStatus = actorRole === "host" ? outcome : currentHostCI;
+    const nextTravCI: TravelerCheckInStatus =
+      actorRole === "traveler" ? (outcome as TravelerCheckInStatus) : currentTravCI;
+
+    let nextStatus: BookingStatus = b.status;
+    let mutualAt = b.mutualCheckInConfirmedAt;
+    let events = appendBookingEvent(
+      b.lifecycleEvents,
+      {
+        type:
+          outcome === "confirmed"
+            ? actorRole === "host"
+              ? "host_checkin_confirmed"
+              : "traveler_checkin_confirmed"
+            : outcome === "no_show"
+              ? "checkin_no_show_reported"
+              : "checkin_issue_reported",
+        actorRole,
+        actorId: me.id,
+        actorName: me.name,
+        note:
+          cleanNote ||
+          (outcome === "confirmed"
+            ? actorRole === "host"
+              ? "Власник підтвердив заселення гостя"
+              : "Гість підтвердив заселення"
+            : outcome === "no_show"
+              ? "Власник повідомив про незаїзд при заселенні"
+              : "Повідомлено про проблему при заселенні"),
+      },
+      ts,
+    );
+
+    if (outcome === "no_show" || outcome === "issue") {
+      nextStatus = "needs_review";
+      updated = {
+        ...b,
+        status: nextStatus,
+        hostCheckInStatus: nextHostCI,
+        travelerCheckInStatus: nextTravCI,
+        ...(actorRole === "host" ? { hostCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "host" && cleanNote ? { hostCheckInNote: cleanNote } : {}),
+        ...(actorRole === "traveler" ? { travelerCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "traveler" && cleanNote ? { travelerCheckInNote: cleanNote } : {}),
+        disputeType: outcome === "no_show" ? "no_show" : "stay",
+        disputeReason:
+          cleanNote ||
+          (outcome === "no_show"
+            ? "Власник повідомив про незаїзд у день заїзду"
+            : "Проблема під час заселення"),
+        disputeOpenedBy: actorRole,
+        disputeOpenedAt: ts,
+        lifecycleEvents: events,
+      };
+    } else if (nextHostCI === "confirmed" && nextTravCI === "confirmed") {
+      nextStatus =
+        b.status === "awaiting_stay_confirmation" ? "awaiting_stay_confirmation" : "checked_in";
+      mutualAt = b.mutualCheckInConfirmedAt ?? ts;
+      events = appendBookingEvent(
+        events,
+        {
+          type: "mutual_checkin_confirmed",
+          actorRole: "system",
+          actorName: "ROVVELA",
+          note: "Взаємне заселення зафіксовано обома сторонами (комісія ще не нараховується)",
+        },
+        ts,
+      );
+      updated = {
+        ...b,
+        status: nextStatus,
+        checkedInAt: b.checkedInAt ?? ts,
+        mutualCheckInConfirmedAt: mutualAt,
+        hostCheckInStatus: nextHostCI,
+        travelerCheckInStatus: nextTravCI,
+        ...(actorRole === "host" ? { hostCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "host" && cleanNote ? { hostCheckInNote: cleanNote } : {}),
+        ...(actorRole === "traveler" ? { travelerCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "traveler" && cleanNote ? { travelerCheckInNote: cleanNote } : {}),
+        lifecycleEvents: events,
+      };
+    } else {
+      // Single-side check-in confirmation: keep status as-is ("confirmed"), do NOT set mutualCheckInConfirmedAt, NO commission!
+      updated = {
+        ...b,
+        hostCheckInStatus: nextHostCI,
+        travelerCheckInStatus: nextTravCI,
+        ...(actorRole === "host" ? { hostCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "host" && cleanNote ? { hostCheckInNote: cleanNote } : {}),
+        ...(actorRole === "traveler" ? { travelerCheckInConfirmedAt: ts } : {}),
+        ...(actorRole === "traveler" && cleanNote ? { travelerCheckInNote: cleanNote } : {}),
+        lifecycleEvents: events,
+      };
+    }
+
+    return {
+      ...s,
+      bookings: s.bookings.map((x) => (x.id === bookingId ? updated! : x)),
+    };
+  });
+
+  if (!idempotent && canWriteSupabase() && updated) {
+    void persistConfirmCheckIn({
+      bookingId,
+      outcome,
+      ...(cleanNote ? { note: cleanNote } : {}),
+    }).catch((err) => {
+      reportAsyncError(err, "Не вдалося зберегти підтвердження заселення");
+      void refreshFromSupabase();
+    });
+  }
+
+  if (!idempotent && updated) {
+    const bSnap = updated;
+    const sNow = getState();
+    const traveler = sNow.users.find(
+      (u) => u.id === bSnap.travelerId || u.uid === bSnap.travelerUid,
+    );
+    const host = sNow.users.find((u) => u.id === bSnap.hostId || u.uid === bSnap.hostUid);
+
+    if (outcome === "no_show" || outcome === "issue") {
+      const msg = `Зафіксовано проблему при заселенні за бронюванням ${bSnap.id} («${listingTitle}»): ${bSnap.disputeReason ?? "потрібна перевірка"}.`;
+      void emitCommercialNotification({
+        userId: bSnap.travelerId,
+        userUid: bSnap.travelerUid ?? bSnap.travelerId,
+        role: "traveler",
+        event: "checkin_issue_reported",
+        title: `Перевірка заселення (${bSnap.id})`,
+        body: msg,
+        emailTo: traveler?.email,
+        link: buildBookingDeepLink("traveler", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `checkin_issue:traveler:${bSnap.id}:${actorRole}`,
+      });
+      void emitCommercialNotification({
+        userId: bSnap.hostId,
+        userUid: bSnap.hostUid ?? bSnap.hostId,
+        role: "host",
+        event: "checkin_issue_reported",
+        title: `Перевірка заселення (${bSnap.id})`,
+        body: msg,
+        emailTo: host?.email,
+        link: buildBookingDeepLink("host", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `checkin_issue:host:${bSnap.id}:${actorRole}`,
+      });
+    } else if (bSnap.mutualCheckInConfirmedAt) {
+      // Mutual check-in completed
+      void emitCommercialNotification({
+        userId: bSnap.travelerId,
+        userUid: bSnap.travelerUid ?? bSnap.travelerId,
+        role: "traveler",
+        event: "mutual_checkin_confirmed",
+        title: `Взаємне заселення підтверджено (${bSnap.id})`,
+        body: `І ви, і власник підтвердили заселення в «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Гарного відпочинку!`,
+        emailTo: traveler?.email,
+        link: buildBookingDeepLink("traveler", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `mutual_checkin:traveler:${bSnap.id}`,
+      });
+      void emitCommercialNotification({
+        userId: bSnap.hostId,
+        userUid: bSnap.hostUid ?? bSnap.hostId,
+        role: "host",
+        event: "mutual_checkin_confirmed",
+        title: `Взаємне заселення зафіксовано (${bSnap.id})`,
+        body: `Взаємне заселення гостя у «${listingTitle}» підтверджено обома сторонами. Після виїзду (${bSnap.to}) підтвердіть завершення проживання.`,
+        emailTo: host?.email,
+        link: buildBookingDeepLink("host", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `mutual_checkin:host:${bSnap.id}`,
+      });
+    } else if (actorRole === "host") {
+      // Host confirmed first -> remind traveler to confirm check-in
+      void emitCommercialNotification({
+        userId: bSnap.travelerId,
+        userUid: bSnap.travelerUid ?? bSnap.travelerId,
+        role: "traveler",
+        event: "checkin_counterpart_reminder",
+        title: `Власник підтвердив заселення (${bSnap.id})`,
+        body: `Власник «${listingTitle}» уже підтвердив ваш заїзд. Будь ласка, натисніть «Підтвердити заселення» у вашому бронюванні.`,
+        emailTo: traveler?.email,
+        link: buildBookingDeepLink("traveler", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `checkin_counterpart_reminder:traveler:${bSnap.id}`,
+      });
+    } else {
+      // Traveler confirmed first -> remind host to confirm check-in
+      void emitCommercialNotification({
+        userId: bSnap.hostId,
+        userUid: bSnap.hostUid ?? bSnap.hostId,
+        role: "host",
+        event: "checkin_counterpart_reminder",
+        title: `Гість підтвердив заселення (${bSnap.id})`,
+        body: `Гість уже підтвердив заселення в «${listingTitle}». Натисніть «Підтвердити заселення», щоб зафіксувати взаємний заїзд.`,
+        emailTo: host?.email,
+        link: buildBookingDeepLink("host", bSnap.id),
+        bookingId: bSnap.id,
+        dedupeKey: `checkin_counterpart_reminder:host:${bSnap.id}`,
+      });
+    }
+  }
+
+  return {
+    status: updated?.status ?? "confirmed",
+    hostCheckInStatus: updated?.hostCheckInStatus ?? "pending",
+    travelerCheckInStatus: updated?.travelerCheckInStatus ?? "pending",
+    mutualConfirmed: Boolean(updated?.mutualCheckInConfirmedAt),
+    idempotent,
+    commissionAccrued: false,
+  };
+}
+
+/** Legacy helper preserved for backward compatibility with existing tests; sets host check-in & checked_in without accruing commission. */
 export function markBookingCheckedIn(bookingId: string): void {
   assertCommercialWriteAllowed();
   let updated: Booking | undefined;
@@ -5197,7 +5684,24 @@ export function markBookingCheckedIn(bookingId: string): void {
     }
     listingTitle = s.listings.find((l) => l.id === b.listingId)?.title ?? "Об'єкт";
     const ts = now();
-    updated = { ...b, status: "checked_in", checkedInAt: ts };
+    updated = {
+      ...b,
+      status: "checked_in",
+      checkedInAt: ts,
+      hostCheckInStatus: "confirmed",
+      hostCheckInConfirmedAt: ts,
+      lifecycleEvents: appendBookingEvent(
+        b.lifecycleEvents,
+        {
+          type: "host_checkin_confirmed",
+          actorRole: admin ? "admin" : "host",
+          ...(me?.id ? { actorId: me.id } : {}),
+          ...(me?.name ? { actorName: me.name } : {}),
+          note: "Власник позначив заселення гостя",
+        },
+        ts,
+      ),
+    };
     return {
       ...s,
       bookings: s.bookings.map((x) => (x.id === bookingId ? updated! : x)),
@@ -5223,10 +5727,11 @@ export function markBookingCheckedIn(bookingId: string): void {
       role: "traveler",
       event: "booking_checked_in",
       title: `Заселення підтверджено (${bSnap.id})`,
-      body: `Власник підтвердив ваше заселення в «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Гарного відпочинку!`,
+      body: `Власник підтвердив ваше заселення в «${listingTitle}» (${bSnap.from} — ${bSnap.to}). Підтвердіть заїзд зі свого боку у картці бронювання.`,
       emailTo: traveler?.email,
-      link: "/account/bookings",
+      link: buildBookingDeepLink("traveler", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `booking_checked_in:traveler:${bSnap.id}`,
     });
   }
 }
@@ -5327,10 +5832,11 @@ export function submitStayConfirmation(
   actorRole: "traveler" | "host",
   outcome: "confirmed" | "no_show" | "early_checkout" | "issue",
   opts?: { note?: string; actualNights?: number },
-): { status: BookingStatus; commissionAccrued: boolean } {
+): { status: BookingStatus; commissionAccrued: boolean; idempotent?: boolean } {
   assertCommercialWriteAllowed();
   const cleanNote = (opts?.note ?? "").trim();
   let updated: Booking | undefined;
+  let idempotent = false;
   let accruedCommission: CommissionEntry | null = null;
   let listingTitle = "Об'єкт";
 
@@ -5338,12 +5844,17 @@ export function submitStayConfirmation(
     const b = s.bookings.find((x) => x.id === bookingId);
     if (!b) throw new Error("Бронювання не знайдено");
     const me = currentUser(s);
-    const admin = isAdminActor(s);
-    if (actorRole === "traveler" && !admin && (!me || !isTravelerOfRecord(b, me))) {
-      throw new Error("Підтвердити проживання від імені мандрівника може лише гість цього бронювання.");
+
+    // Strict party isolation: host cannot confirm for guest; guest cannot confirm for host; admin resolves via resolveBookingDispute
+    if (actorRole === "traveler") {
+      if (s.role === "host" || s.role === "admin" || !me || !isTravelerOfRecord(b, me)) {
+        throw new Error("Підтвердити проживання від імені мандрівника може лише гість цього бронювання.");
+      }
     }
-    if (actorRole === "host" && !admin && (!me || !isHostOfRecord(b, me))) {
-      throw new Error("Підтвердити проживання від імені власника може лише власник об'єкта.");
+    if (actorRole === "host") {
+      if (s.role === "traveler" || s.role === "admin" || !me || !isHostOfRecord(b, me)) {
+        throw new Error("Підтвердити проживання від імені власника може лише власник об'єкта.");
+      }
     }
     if (
       b.status === "cancelled" ||
@@ -5351,6 +5862,11 @@ export function submitStayConfirmation(
       b.status === "completed" ||
       b.status === "no_show"
     ) {
+      if (b.status === "completed" && outcome === "confirmed") {
+        idempotent = true;
+        updated = b;
+        return s;
+      }
       throw new Error("Це бронювання вже закрито.");
     }
     if (b.status === "pending" || b.status === "awaiting_payment") {
@@ -5358,6 +5874,16 @@ export function submitStayConfirmation(
     }
     if (actorRole === "traveler" && outcome === "early_checkout") {
       throw new Error("Для мандрівника доступні статуси: підтвердити, незаїзд або проблема.");
+    }
+
+    // Idempotent duplicate click check
+    if (
+      (actorRole === "host" && (b.hostStayConfirmation ?? "pending") === outcome) ||
+      (actorRole === "traveler" && (b.travelerStayConfirmation ?? "pending") === outcome)
+    ) {
+      idempotent = true;
+      updated = b;
+      return s;
     }
 
     listingTitle = s.listings.find((l) => l.id === b.listingId)?.title ?? "Об'єкт";
@@ -5376,46 +5902,127 @@ export function submitStayConfirmation(
     let disputeOpenedBy = b.disputeOpenedBy;
     let disputeOpenedAt = b.disputeOpenedAt;
 
-    if (nextHostConf === "confirmed" && nextTravelerConf === "confirmed") {
+    let events = appendBookingEvent(
+      b.lifecycleEvents,
+      {
+        type: `${actorRole}_stay_${outcome}`,
+        actorRole,
+        ...(me?.id ? { actorId: me.id } : {}),
+        ...(me?.name ? { actorName: me.name } : {}),
+        note:
+          cleanNote ||
+          (outcome === "confirmed"
+            ? actorRole === "host"
+              ? "Власник підтвердив завершення проживання"
+              : "Гість підтвердив завершення проживання"
+            : outcome === "no_show"
+              ? "Зафіксовано незаїзд"
+              : outcome === "early_checkout"
+                ? "Зафіксовано достроковий виїзд"
+                : "Повідомлено про проблему під час проживання"),
+      },
+      ts,
+    );
+
+    const hasCheckInConflict =
+      b.hostCheckInStatus === "no_show" ||
+      b.hostCheckInStatus === "issue" ||
+      b.travelerCheckInStatus === "issue";
+
+    if (nextHostConf === "confirmed" && nextTravelerConf === "confirmed" && !hasCheckInConflict) {
       nextStatus = "completed";
+      events = appendBookingEvent(
+        events,
+        {
+          type: "stay_completed",
+          actorRole: "system",
+          actorName: "ROVVELA",
+          note: "Фактичне проживання взаємно підтверджено обома сторонами",
+        },
+        ts,
+      );
     } else if (nextHostConf === "no_show" && nextTravelerConf === "no_show") {
       nextStatus = "no_show";
+      events = appendBookingEvent(
+        events,
+        {
+          type: "booking_no_show",
+          actorRole: "system",
+          actorName: "ROVVELA",
+          note: "Обидві сторони зафіксували незаїзд. Комісія не нараховується.",
+        },
+        ts,
+      );
     } else if (
       outcome === "issue" ||
       outcome === "early_checkout" ||
+      hasCheckInConflict ||
       (nextHostConf !== "pending" &&
         nextTravelerConf !== "pending" &&
         (nextHostConf as string) !== (nextTravelerConf as string))
     ) {
       nextStatus = "needs_review";
-      disputeType = outcome === "early_checkout" ? "early_checkout" : "stay";
+      disputeType =
+        outcome === "early_checkout"
+          ? "early_checkout"
+          : b.hostCheckInStatus === "no_show"
+            ? "no_show"
+            : (b.disputeType ?? "stay");
       disputeReason =
         cleanNote ||
+        b.disputeReason ||
         (outcome === "early_checkout"
           ? "Власник зафіксував достроковий виїзд"
-          : "Розбіжність у підтвердженні фактичного проживання");
-      disputeOpenedBy = actorRole;
-      disputeOpenedAt = ts;
+          : hasCheckInConflict
+            ? "Наявний конфлікт на етапі заселення — потрібна перевірка адміністратора"
+            : "Розбіжність у підтвердженні фактичного проживання");
+      disputeOpenedBy = b.disputeOpenedBy ?? actorRole;
+      disputeOpenedAt = b.disputeOpenedAt ?? ts;
+      events = appendBookingEvent(
+        events,
+        {
+          type: "stay_needs_review",
+          actorRole: "system",
+          actorName: "ROVVELA",
+          note: disputeReason,
+        },
+        ts,
+      );
     } else {
       nextStatus = "awaiting_stay_confirmation";
     }
 
     const actualNights =
-      opts?.actualNights && opts.actualNights > 0 ? Math.round(opts.actualNights) : b.actualNights;
+      opts?.actualNights !== undefined && Number.isFinite(opts.actualNights)
+        ? Math.max(0, Math.min(b.nights, Math.round(opts.actualNights)))
+        : b.actualNights;
+    const actualTotal =
+      actualNights !== undefined && b.nights > 0 && actualNights < b.nights
+        ? Math.round((b.total / b.nights) * actualNights)
+        : b.actualTotal;
 
+    // IMPORTANT: Direct guest-to-owner payment is confirmed separately via updateHostPaymentStatus.
+    // Never auto-set paymentStatus = "paid" or hostPaymentStatus = "owner_confirmed" on stay confirmation.
     updated = {
       ...b,
       status: nextStatus,
       ...(nextStatus === "completed"
         ? {
-            paymentStatus: "paid" as const,
-            hostPaymentStatus: "owner_confirmed" as const,
-            hostPaymentConfirmedAt: b.hostPaymentConfirmedAt ?? ts,
+            hostCheckInStatus:
+              !b.hostCheckInStatus || b.hostCheckInStatus === "pending"
+                ? ("confirmed" as const)
+                : b.hostCheckInStatus,
+            hostCheckInConfirmedAt: b.hostCheckInConfirmedAt ?? b.checkedInAt ?? ts,
+            travelerCheckInStatus:
+              !b.travelerCheckInStatus || b.travelerCheckInStatus === "pending"
+                ? ("confirmed" as const)
+                : b.travelerCheckInStatus,
+            travelerCheckInConfirmedAt: b.travelerCheckInConfirmedAt ?? b.checkedInAt ?? ts,
+            checkedInAt: b.checkedInAt ?? ts,
+            mutualCheckInConfirmedAt: b.mutualCheckInConfirmedAt ?? b.checkedInAt ?? ts,
           }
         : nextStatus === "no_show" &&
-            (!b.hostPaymentStatus ||
-              b.hostPaymentStatus === "awaiting_onsite" ||
-              b.hostPaymentStatus === "disputed")
+            (!b.hostPaymentStatus || b.hostPaymentStatus === "awaiting_onsite")
           ? {
               hostPaymentStatus: "unconfirmed" as const,
             }
@@ -5427,10 +6034,12 @@ export function submitStayConfirmation(
       ...(actorRole === "traveler" ? { travelerStayConfirmedAt: ts } : {}),
       ...(actorRole === "traveler" && cleanNote ? { travelerStayNote: cleanNote } : {}),
       ...(actualNights !== undefined ? { actualNights } : {}),
+      ...(actualTotal !== undefined ? { actualTotal } : {}),
       ...(disputeType ? { disputeType } : {}),
       ...(disputeReason ? { disputeReason } : {}),
       ...(disputeOpenedBy ? { disputeOpenedBy } : {}),
       ...(disputeOpenedAt ? { disputeOpenedAt } : {}),
+      lifecycleEvents: events,
     };
 
     let nextState: AppState = {
@@ -5442,17 +6051,36 @@ export function submitStayConfirmation(
       const accrued = accrueCommissionInState(nextState, updated);
       nextState = accrued.nextState;
       accruedCommission = accrued.createdEntry;
+      if (accruedCommission) {
+        updated = {
+          ...updated,
+          lifecycleEvents: appendBookingEvent(
+            updated.lifecycleEvents,
+            {
+              type: "commission_accrued",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `Нараховано комісію ${accruedCommission.commissionAmount} ${accruedCommission.currency} (${accruedCommission.commissionPct}%)`,
+            },
+            ts,
+          ),
+        };
+        nextState = {
+          ...nextState,
+          bookings: nextState.bookings.map((x) => (x.id === bookingId ? updated! : x)),
+        };
+      }
     }
 
     return nextState;
   });
 
-  if (updated && updated.status === "no_show") {
+  if (!idempotent && updated && updated.status === "no_show") {
     bookingLocks = bookingLocks.filter((lk) => lk.bookingId !== bookingId);
     emitLocks();
   }
 
-  if (canWriteSupabase() && updated) {
+  if (!idempotent && canWriteSupabase() && updated) {
     void persistSubmitStayConfirmation({
       bookingId,
       actorRole,
@@ -5465,7 +6093,7 @@ export function submitStayConfirmation(
     });
   }
 
-  if (updated) {
+  if (!idempotent && updated) {
     const bSnap = updated;
     const sNow = getState();
     const traveler = sNow.users.find(
@@ -5481,8 +6109,9 @@ export function submitStayConfirmation(
         title: `Проживання ${bSnap.id} завершено`,
         body: `Обидві сторони підтвердили проживання в «${listingTitle}». Дякуємо за подорож з ROVVELA — ви можете залишити відгук.`,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_completed:traveler:${bSnap.id}`,
       });
       void emitCommercialNotification({
         userId: bSnap.hostId,
@@ -5492,8 +6121,9 @@ export function submitStayConfirmation(
         title: `Проживання ${bSnap.id} підтверджено та завершено`,
         body: `Проживання в «${listingTitle}» підтверджено обома сторонами.`,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_completed:host:${bSnap.id}`,
       });
       if (accruedCommission) {
         const entry = accruedCommission as CommissionEntry;
@@ -5505,8 +6135,38 @@ export function submitStayConfirmation(
           title: `Нараховано комісію за ${bSnap.id}`,
           body: `Нараховано комісію ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%) за «${listingTitle}». Сплатіть до ${entry.dueAt}.`,
           emailTo: host?.email,
-          link: "/host/commissions",
+          link: buildBookingDeepLink("host", bSnap.id, "commissions"),
           bookingId: bSnap.id,
+          dedupeKey: `commission_accrued:host:${bSnap.id}`,
+        });
+      }
+    } else if (bSnap.status === "awaiting_stay_confirmation") {
+      // Remind the OTHER party to confirm stay completion
+      if (actorRole === "host") {
+        void emitCommercialNotification({
+          userId: bSnap.travelerId,
+          userUid: bSnap.travelerUid ?? bSnap.travelerId,
+          role: "traveler",
+          event: "stay_counterpart_reminder",
+          title: `Власник підтвердив завершення проживання (${bSnap.id})`,
+          body: `Власник «${listingTitle}» підтвердив завершення проживання. Будь ласка, підтвердіть зі свого боку в 1 клік або повідомте про проблему.`,
+          emailTo: traveler?.email,
+          link: buildBookingDeepLink("traveler", bSnap.id),
+          bookingId: bSnap.id,
+          dedupeKey: `stay_counterpart_reminder:traveler:${bSnap.id}`,
+        });
+      } else {
+        void emitCommercialNotification({
+          userId: bSnap.hostId,
+          userUid: bSnap.hostUid ?? bSnap.hostId,
+          role: "host",
+          event: "stay_counterpart_reminder",
+          title: `Гість підтвердив завершення проживання (${bSnap.id})`,
+          body: `Гість підтвердив проживання в «${listingTitle}». Підтвердіть завершення зі свого боку, щоб закрити бронювання.`,
+          emailTo: host?.email,
+          link: buildBookingDeepLink("host", bSnap.id),
+          bookingId: bSnap.id,
+          dedupeKey: `stay_counterpart_reminder:host:${bSnap.id}`,
         });
       }
     } else if (bSnap.status === "needs_review") {
@@ -5519,8 +6179,9 @@ export function submitStayConfirmation(
         title: `Бронювання ${bSnap.id} потребує перевірки`,
         body: msg,
         emailTo: traveler?.email,
-        link: "/account/bookings",
+        link: buildBookingDeepLink("traveler", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `stay_needs_review:traveler:${bSnap.id}`,
       });
       void emitCommercialNotification({
         userId: bSnap.hostId,
@@ -5530,8 +6191,9 @@ export function submitStayConfirmation(
         title: `Бронювання ${bSnap.id} потребує перевірки`,
         body: msg,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `stay_needs_review:host:${bSnap.id}`,
       });
     } else if (bSnap.status === "no_show") {
       void emitCommercialNotification({
@@ -5542,8 +6204,9 @@ export function submitStayConfirmation(
         title: `Зафіксовано незаїзд (${bSnap.id})`,
         body: `Незаїзд за бронюванням «${listingTitle}» зафіксовано. Дати звільнено, автоматична комісія не нараховується.`,
         emailTo: host?.email,
-        link: "/host/bookings",
+        link: buildBookingDeepLink("host", bSnap.id),
         bookingId: bSnap.id,
+        dedupeKey: `booking_no_show:host:${bSnap.id}`,
       });
     }
   }
@@ -5551,6 +6214,7 @@ export function submitStayConfirmation(
   return {
     status: updated?.status ?? "awaiting_stay_confirmation",
     commissionAccrued: Boolean(accruedCommission),
+    ...(idempotent ? { idempotent: true } : {}),
   };
 }
 
@@ -5580,14 +6244,27 @@ export function openBookingDispute(
     }
     listingTitle = s.listings.find((l) => l.id === b.listingId)?.title ?? "Об'єкт";
     const ts = now();
+    const openedBy: Role = admin ? "admin" : isHost ? "host" : "traveler";
     updated = {
       ...b,
       status: "needs_review",
       disputeType,
       disputeReason: cleanReason,
-      disputeOpenedBy: admin ? "admin" : isHost ? "host" : "traveler",
+      disputeOpenedBy: openedBy,
       disputeOpenedAt: ts,
       ...(disputeType === "payment" ? { hostPaymentStatus: "disputed" as HostPaymentStatus } : {}),
+      lifecycleEvents: appendBookingEvent(
+        b.lifecycleEvents,
+        {
+          type: "dispute_opened",
+          actorRole: openedBy,
+          ...(me?.id ? { actorId: me.id } : {}),
+          ...(me?.name ? { actorName: me.name } : {}),
+          note: cleanReason,
+          meta: { disputeType },
+        },
+        ts,
+      ),
     };
     return {
       ...s,
@@ -5618,8 +6295,9 @@ export function openBookingDispute(
       title: `Спір по бронюванню ${bSnap.id}`,
       body,
       emailTo: traveler?.email,
-      link: "/account/bookings",
+      link: buildBookingDeepLink("traveler", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `dispute_opened:traveler:${bSnap.id}`,
     });
     void emitCommercialNotification({
       userId: bSnap.hostId,
@@ -5629,8 +6307,20 @@ export function openBookingDispute(
       title: `Спір по бронюванню ${bSnap.id}`,
       body,
       emailTo: host?.email,
-      link: "/host/bookings",
+      link: buildBookingDeepLink("host", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `dispute_opened:host:${bSnap.id}`,
+    });
+    void emitCommercialNotification({
+      userId: "admin",
+      userUid: "admin",
+      role: "admin",
+      event: "booking_dispute_opened",
+      title: `Новий спір по бронюванню ${bSnap.id}`,
+      body,
+      link: buildBookingDeepLink("admin", bSnap.id),
+      bookingId: bSnap.id,
+      dedupeKey: `dispute_opened:admin:${bSnap.id}`,
     });
   }
 }
@@ -5638,7 +6328,7 @@ export function openBookingDispute(
 /** Admin resolves a disputed / needs_review booking with audit log and optional commission accrual. */
 export function resolveBookingDispute(
   bookingId: string,
-  finalStatus: "completed" | "cancelled" | "no_show",
+  finalStatus: "completed" | "early_checkout" | "cancelled" | "no_show",
   resolution: string,
   opts?: { accrueCommission?: boolean; adjustedTotal?: number },
 ): void {
@@ -5647,7 +6337,9 @@ export function resolveBookingDispute(
   if (cleanResolution.length < 5) {
     throw new Error("Вкажіть обґрунтування рішення адміністратора (щонайменше 5 символів).");
   }
-  const shouldAccrue = opts?.accrueCommission ?? finalStatus === "completed";
+  const canAccrueForStatus = finalStatus === "completed" || finalStatus === "early_checkout";
+  const shouldAccrue =
+    canAccrueForStatus && (opts?.accrueCommission ?? finalStatus === "completed");
   let updated: Booking | undefined;
   let accruedCommission: CommissionEntry | null = null;
   let listingTitle = "Об'єкт";
@@ -5662,31 +6354,63 @@ export function resolveBookingDispute(
       opts?.adjustedTotal !== undefined && Number.isFinite(opts.adjustedTotal) && opts.adjustedTotal >= 0
         ? Math.round(opts.adjustedTotal)
         : undefined;
+    const actorUser = currentUser(s);
+    // Never auto-set paymentStatus = "paid" or hostPaymentStatus = "owner_confirmed".
     updated = {
       ...b,
       status: finalStatus,
-      ...(finalStatus === "completed"
-        ? {
-            paymentStatus: "paid" as const,
-            hostPaymentStatus: "owner_confirmed" as const,
-            hostPaymentConfirmedAt: b.hostPaymentConfirmedAt ?? ts,
-          }
-        : b.hostPaymentStatus === "awaiting_onsite" || b.hostPaymentStatus === "disputed"
-          ? { hostPaymentStatus: "unconfirmed" as const }
-          : {}),
+      ...((finalStatus === "cancelled" || finalStatus === "no_show") &&
+      (b.hostPaymentStatus === "awaiting_onsite" || b.hostPaymentStatus === "disputed")
+        ? { hostPaymentStatus: "unconfirmed" as const }
+        : {}),
       disputeResolution: cleanResolution,
       disputeResolvedBy: actor,
       disputeResolvedAt: ts,
       ...(adjustedTotal !== undefined ? { actualTotal: adjustedTotal } : {}),
+      lifecycleEvents: appendBookingEvent(
+        b.lifecycleEvents,
+        {
+          type: "dispute_resolved",
+          actorRole: "admin",
+          ...(actorUser?.id ? { actorId: actorUser.id } : {}),
+          actorName: actor,
+          note: `Рішення адміністратора (${finalStatus}): ${cleanResolution}`,
+          meta: {
+            finalStatus,
+            accrueCommission: shouldAccrue,
+            ...(adjustedTotal !== undefined ? { adjustedTotal } : {}),
+          },
+        },
+        ts,
+      ),
     };
     let nextState: AppState = {
       ...s,
       bookings: s.bookings.map((x) => (x.id === bookingId ? updated! : x)),
     };
-    if (finalStatus === "completed" && shouldAccrue) {
+    if (canAccrueForStatus && shouldAccrue) {
       const accrued = accrueCommissionInState(nextState, updated);
       nextState = accrued.nextState;
       accruedCommission = accrued.createdEntry;
+      if (accruedCommission) {
+        updated = {
+          ...updated,
+          lifecycleEvents: appendBookingEvent(
+            updated.lifecycleEvents,
+            {
+              type: "commission_accrued",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `За рішенням адміністратора нараховано комісію ${accruedCommission.commissionAmount} ${accruedCommission.currency}`,
+            },
+            ts,
+          ),
+        };
+        nextState = {
+          ...nextState,
+          bookings: nextState.bookings.map((x) => (x.id === bookingId ? updated! : x)),
+        };
+      }
     }
     const entry = makeAuditEntry(
       nextState,
@@ -5730,8 +6454,9 @@ export function resolveBookingDispute(
       title: `Рішення по спору (${bSnap.id})`,
       body,
       emailTo: traveler?.email,
-      link: "/account/bookings",
+      link: buildBookingDeepLink("traveler", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `dispute_resolved:traveler:${bSnap.id}:${finalStatus}`,
     });
     void emitCommercialNotification({
       userId: bSnap.hostId,
@@ -5741,8 +6466,9 @@ export function resolveBookingDispute(
       title: `Рішення по спору (${bSnap.id})`,
       body,
       emailTo: host?.email,
-      link: "/host/bookings",
+      link: buildBookingDeepLink("host", bSnap.id),
       bookingId: bSnap.id,
+      dedupeKey: `dispute_resolved:host:${bSnap.id}:${finalStatus}`,
     });
     if (accruedCommission) {
       const cEntry = accruedCommission as CommissionEntry;
@@ -5754,8 +6480,9 @@ export function resolveBookingDispute(
         title: `Нараховано комісію за ${bSnap.id}`,
         body: `За результатами перевірки нараховано комісію ${cEntry.commissionAmount} ${cEntry.currency}. Строк сплати: до ${cEntry.dueAt}.`,
         emailTo: host?.email,
-        link: "/host/commissions",
+        link: buildBookingDeepLink("host", bSnap.id, "commissions"),
         bookingId: bSnap.id,
+        dedupeKey: `commission_accrued:host:${bSnap.id}`,
       });
     }
   }
@@ -6694,14 +7421,19 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
     emailTo?: string;
     link: string;
     bookingId?: string;
+    dedupeKey?: string;
   }[] = [];
 
   setState((s) => {
     const windowDays = Math.max(1, Number(s.settings.stayConfirmationWindowDays ?? 5));
     const restrictDays = Math.max(1, Number(s.settings.overdueRestrictionDays ?? 14));
     const existingNotifs = s.notifications ?? [];
-    const hasEventForBooking = (role: Role, event: string, bookingId: string) =>
-      existingNotifs.some((n) => n.role === role && n.event === event && n.bookingId === bookingId);
+    const hasEventForBooking = (role: Role, event: string, bookingId: string, dedupeKey?: string) =>
+      existingNotifs.some(
+        (n) =>
+          (dedupeKey && n.dedupeKey === dedupeKey && n.role === role) ||
+          (n.role === role && n.event === event && n.bookingId === bookingId),
+      );
 
     const listingTitleOf = (id: string) => s.listings.find((l) => l.id === id)?.title ?? "Об'єкт";
     const userOf = (id: string, uId?: string) =>
@@ -6715,9 +7447,59 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
       const traveler = userOf(b.travelerId, b.travelerUid);
       const host = userOf(b.hostId, b.hostUid);
 
-      // 1) Upcoming check-in reminders (1 day before or on check-in day)
-      if (b.status === "confirmed" && (b.from === tomorrowIso || b.from === refDate)) {
-        if (!hasEventForBooking("traveler", "checkin_reminder", b.id)) {
+      // 1) Check-in reminders:
+      //    a) Day before check-in -> upcoming check-in reminder to both sides
+      //    b) On check-in day -> 1-click "Підтвердити заселення" prompt to each party still pending
+      if (b.status === "confirmed" && b.from === refDate) {
+        if (
+          (b.travelerCheckInStatus ?? "pending") === "pending" &&
+          !hasEventForBooking(
+            "traveler",
+            "checkin_day_prompt",
+            b.id,
+            `checkin_day_prompt:traveler:${b.id}`,
+          )
+        ) {
+          summary.checkInReminders += 1;
+          pendingNotifications.push({
+            userId: b.travelerId,
+            userUid: b.travelerUid ?? b.travelerId,
+            role: "traveler",
+            event: "checkin_day_prompt",
+            title: `Сьогодні заселення: підтвердіть заїзд (${b.id})`,
+            body: `Сьогодні ваш заїзд у «${title}» (${b.from}). Натисніть «Підтвердити заселення» у картці бронювання.`,
+            ...(traveler?.email ? { emailTo: traveler.email } : {}),
+            link: buildBookingDeepLink("traveler", b.id),
+            bookingId: b.id,
+            dedupeKey: `checkin_day_prompt:traveler:${b.id}`,
+          });
+        }
+        if (
+          (b.hostCheckInStatus ?? "pending") === "pending" &&
+          !hasEventForBooking("host", "checkin_day_prompt", b.id, `checkin_day_prompt:host:${b.id}`)
+        ) {
+          pendingNotifications.push({
+            userId: b.hostId,
+            userUid: b.hostUid ?? b.hostId,
+            role: "host",
+            event: "checkin_day_prompt",
+            title: `Сьогодні заїзд гостя (${b.id})`,
+            body: `Сьогодні заїзд гостя в «${title}» (${b.from}). Натисніть «Підтвердити заселення» у кабінеті власника.`,
+            ...(host?.email ? { emailTo: host.email } : {}),
+            link: buildBookingDeepLink("host", b.id),
+            bookingId: b.id,
+            dedupeKey: `checkin_day_prompt:host:${b.id}`,
+          });
+        }
+      } else if (b.status === "confirmed" && b.from === tomorrowIso) {
+        if (
+          !hasEventForBooking(
+            "traveler",
+            "checkin_reminder",
+            b.id,
+            `checkin_reminder:traveler:${b.id}`,
+          )
+        ) {
           summary.checkInReminders += 1;
           pendingNotifications.push({
             userId: b.travelerId,
@@ -6727,26 +7509,30 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Нагадування про заїзд (${b.id})`,
             body: `Ваш заїзд у «${title}» заплановано на ${b.from}. Оплата проживання (${b.total} ${b.currency ?? "UAH"}) здійснюється безпосередньо власнику при заселенні.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/account/bookings",
+            link: buildBookingDeepLink("traveler", b.id),
             bookingId: b.id,
+            dedupeKey: `checkin_reminder:traveler:${b.id}`,
           });
         }
-        if (!hasEventForBooking("host", "checkin_reminder", b.id)) {
+        if (
+          !hasEventForBooking("host", "checkin_reminder", b.id, `checkin_reminder:host:${b.id}`)
+        ) {
           pendingNotifications.push({
             userId: b.hostId,
             userUid: b.hostUid ?? b.hostId,
             role: "host",
             event: "checkin_reminder",
             title: `Найближчий заїзд гостя (${b.id})`,
-            body: `Гість заїжджає в «${title}» ${b.from}. Не забудьте позначити заселення у кабінеті.`,
+            body: `Гість заїжджає в «${title}» ${b.from}. У день заїзду підтвердіть заселення в 1 клік.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/bookings",
+            link: buildBookingDeepLink("host", b.id),
             bookingId: b.id,
+            dedupeKey: `checkin_reminder:host:${b.id}`,
           });
         }
       }
 
-      // 2) Post-checkout: request stay confirmation from both parties
+      // 2) Post-checkout: request stay confirmation from both parties (NEVER auto-complete!)
       if ((b.status === "confirmed" || b.status === "checked_in") && b.to <= refDate) {
         const deadline = addDays(b.to, windowDays);
         summary.stayConfirmationRequested += 1;
@@ -6755,11 +7541,12 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           userUid: b.travelerUid ?? b.travelerId,
           role: "traveler",
           event: "stay_confirmation_request",
-          title: `Підтвердіть проживання (${b.id})`,
+          title: `Підтвердіть завершення проживання (${b.id})`,
           body: `Проживання у «${title}» (${b.from} — ${b.to}) завершилось. Підтвердіть факт проживання до ${deadline} або повідомте про проблему.`,
           ...(traveler?.email ? { emailTo: traveler.email } : {}),
-          link: "/account/bookings",
+          link: buildBookingDeepLink("traveler", b.id),
           bookingId: b.id,
+          dedupeKey: `stay_confirmation_request:traveler:${b.id}`,
         });
         pendingNotifications.push({
           userId: b.hostId,
@@ -6769,14 +7556,25 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           title: `Підтвердіть завершення проживання (${b.id})`,
           body: `Дата виїзду за бронюванням «${title}» (${b.to}) минула. Підтвердіть проживання до ${deadline} або зафіксуйте незаїзд/проблему.`,
           ...(host?.email ? { emailTo: host.email } : {}),
-          link: "/host/bookings",
+          link: buildBookingDeepLink("host", b.id),
           bookingId: b.id,
+          dedupeKey: `stay_confirmation_request:host:${b.id}`,
         });
         return {
           ...b,
           status: "awaiting_stay_confirmation" as BookingStatus,
           stayConfirmationRequestedAt: ts,
           stayConfirmationDeadline: deadline,
+          lifecycleEvents: appendBookingEvent(
+            b.lifecycleEvents,
+            {
+              type: "stay_confirmation_requested",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `Надіслано запит обом сторонам на підтвердження завершення проживання (до ${deadline})`,
+            },
+            ts,
+          ),
         };
       }
 
@@ -6793,8 +7591,9 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Бронювання ${b.id} передано на перевірку`,
             body: `Строк підтвердження проживання у «${title}» сплив (${deadline}) без взаємного підтвердження. Мовчання не є підтвердженням — справу передано адміністратору ROVVELA.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/bookings",
+            link: buildBookingDeepLink("host", b.id),
             bookingId: b.id,
+            dedupeKey: `stay_escalated:host:${b.id}`,
           });
           pendingNotifications.push({
             userId: b.travelerId,
@@ -6804,8 +7603,9 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Бронювання ${b.id} передано на перевірку`,
             body: `Строк підтвердження проживання у «${title}» сплив без відповіді обох сторін. Адміністратор ROVVELA перевірить деталі.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/account/bookings",
+            link: buildBookingDeepLink("traveler", b.id),
             bookingId: b.id,
+            dedupeKey: `stay_escalated:traveler:${b.id}`,
           });
           return {
             ...b,
@@ -6816,13 +7616,28 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
               `Сплив строк підтвердження проживання (${deadline}) без відповіді обох сторін`,
             disputeOpenedBy: "admin" as Role,
             disputeOpenedAt: ts,
+            lifecycleEvents: appendBookingEvent(
+              b.lifecycleEvents,
+              {
+                type: "stay_escalated_no_response",
+                actorRole: "system",
+                actorName: "ROVVELA",
+                note: `Передано на перевірку адміністратору: немає відповіді обох сторін до ${deadline}`,
+              },
+              ts,
+            ),
           };
         }
 
         // Mid-window reminder if one or both sides haven't responded yet
         if (
           (b.travelerStayConfirmation ?? "pending") === "pending" &&
-          !hasEventForBooking("traveler", "stay_confirmation_reminder", b.id)
+          !hasEventForBooking(
+            "traveler",
+            "stay_confirmation_reminder",
+            b.id,
+            `stay_confirmation_reminder:traveler:${b.id}`,
+          )
         ) {
           summary.stayConfirmationReminders += 1;
           pendingNotifications.push({
@@ -6833,13 +7648,19 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Нагадування: підтвердіть проживання (${b.id})`,
             body: `Будь ласка, підтвердіть факт проживання у «${title}» до ${deadline}.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
-            link: "/account/bookings",
+            link: buildBookingDeepLink("traveler", b.id),
             bookingId: b.id,
+            dedupeKey: `stay_confirmation_reminder:traveler:${b.id}`,
           });
         }
         if (
           (b.hostStayConfirmation ?? "pending") === "pending" &&
-          !hasEventForBooking("host", "stay_confirmation_reminder", b.id)
+          !hasEventForBooking(
+            "host",
+            "stay_confirmation_reminder",
+            b.id,
+            `stay_confirmation_reminder:host:${b.id}`,
+          )
         ) {
           summary.stayConfirmationReminders += 1;
           pendingNotifications.push({
@@ -6850,8 +7671,9 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Нагадування: підтвердіть проживання (${b.id})`,
             body: `Будь ласка, підтвердіть завершення проживання в «${title}» до ${deadline}.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/bookings",
+            link: buildBookingDeepLink("host", b.id),
             bookingId: b.id,
+            dedupeKey: `stay_confirmation_reminder:host:${b.id}`,
           });
         }
       }
@@ -6859,7 +7681,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
       return b;
     });
 
-    // 5) Commission due-date reminders & overdue status updates
+    // 5) Commission due-date reminders & overdue status updates (strictly deduplicated)
     const hostsToRestrict = new Set<string>();
     const reminderCutoff = addDays(refDate, 3);
     const restrictionCutoff = addDays(refDate, -restrictDays);
@@ -6882,7 +7704,14 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           nextStatus = "overdue";
           summary.markedOverdue += 1;
         }
-        if (!hasEventForBooking("host", "commission_overdue", entry.bookingId)) {
+        if (
+          !hasEventForBooking(
+            "host",
+            "commission_overdue",
+            entry.bookingId,
+            `commission_overdue:host:${entry.bookingId}`,
+          )
+        ) {
           summary.overdueNotices += 1;
           pendingNotifications.push({
             userId: entry.hostId,
@@ -6892,15 +7721,23 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             title: `Прострочено сплату комісії (${entry.bookingId})`,
             body: `Комісія ${remaining} ${entry.currency} за бронювання ${entry.bookingId} прострочена (строк: ${entry.dueAt}). Перерахуйте комісію, щоб уникнути обмеження нових бронювань.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/commissions",
+            link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
             bookingId: entry.bookingId,
+            dedupeKey: `commission_overdue:host:${entry.bookingId}`,
           });
         }
         if (entry.dueAt <= restrictionCutoff) {
           hostsToRestrict.add(entry.hostId);
         }
       } else if (entry.dueAt <= reminderCutoff) {
-        if (!hasEventForBooking("host", "commission_due_reminder", entry.bookingId)) {
+        if (
+          !hasEventForBooking(
+            "host",
+            "commission_due_reminder",
+            entry.bookingId,
+            `commission_due_reminder:host:${entry.bookingId}`,
+          )
+        ) {
           summary.commissionReminders += 1;
           pendingNotifications.push({
             userId: entry.hostId,
@@ -6913,8 +7750,9 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
                 : `Нагадування про сплату комісії (${entry.bookingId})`,
             body: `До сплати залишилось ${remaining} ${entry.currency} за бронювання ${entry.bookingId}. Кінцевий строк: ${entry.dueAt}.`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: "/host/commissions",
+            link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
             bookingId: entry.bookingId,
+            dedupeKey: `commission_due_reminder:host:${entry.bookingId}`,
           });
         }
       }
@@ -6935,6 +7773,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
           body: `Через прострочення сплати комісії ROVVELA понад ${restrictDays} дн. прийом нових бронювань тимчасово обмежено. Уже підтверджені бронювання залишаються чинними.`,
           ...(u.email ? { emailTo: u.email } : {}),
           link: "/host/commissions",
+          dedupeKey: `host_bookings_restricted:host:${u.id}`,
         });
         return {
           ...u,

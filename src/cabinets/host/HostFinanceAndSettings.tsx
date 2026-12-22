@@ -19,7 +19,10 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
-import { CommissionStatusLabel } from "@/cabinets/shared/primitives";
+import {
+  CommissionStatusLabel,
+  useBookingDeepLinkParam,
+} from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -70,6 +73,7 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   const app = useApp();
   const { t } = useI18n();
   const me = currentUser(app);
+  const deepLinkBookingId = useBookingDeepLinkParam();
   const [tab, setTab] = useState<"finance" | "settings">(initialTab);
 
   // Profile fields
@@ -103,6 +107,12 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (deepLinkBookingId) {
+      setTab("finance");
+    }
+  }, [deepLinkBookingId]);
 
   useEffect(() => {
     if (!me) return;
@@ -924,8 +934,17 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                       c.status !== "cancelled" &&
                       remaining - pendingSum > 0;
 
+                    const isDeepLinked = deepLinkBookingId === c.bookingId;
+
                     return (
-                      <tr key={c.id} className="hover:bg-neutral-50/70">
+                      <tr
+                        key={c.id}
+                        data-testid={`host-commission-row-${c.bookingId}`}
+                        className={cn(
+                          "hover:bg-neutral-50/70",
+                          isDeepLinked && "bg-[#0F4C45]/[0.06] ring-2 ring-inset ring-[#0F4C45]",
+                        )}
+                      >
                         <td className="px-5 py-3.5">
                           <p className="font-medium text-neutral-950">
                             {listing?.title ?? "Об'єкт"}

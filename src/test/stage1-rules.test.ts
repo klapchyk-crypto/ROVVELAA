@@ -23,6 +23,7 @@ import {
   setState,
   setTicketStatus,
   submitDraft,
+  submitStayConfirmation,
   toggleFavorite,
 } from '../modules/shared/store';
 
@@ -68,7 +69,9 @@ describe('Stage 1 demo integration',()=>{
   setRole('traveler');const b1=createBooking(l.id,'2027-04-01','2027-04-04',1);
   expect(getState().bookings.find(b=>b.id===b1)?.status).toBe('confirmed');
   expect((getState().commissionEntries ?? []).some(c=>c.bookingId===b1)).toBe(false);
-  setRole('host');setBookingStatus(b1,'completed');
+  setRole('host');submitStayConfirmation(b1,'host','confirmed');
+  expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===b1)).toHaveLength(0);
+  setRole('traveler');submitStayConfirmation(b1,'traveler','confirmed');
   expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===b1)).toHaveLength(1);
   expect((getState().commissionEntries ?? []).find(c=>c.bookingId===b1)?.status).toBe('unpaid');
 
@@ -155,9 +158,12 @@ describe('Stage 1 demo integration',()=>{
   expect((getState().commissionEntries ?? []).some(c=>c.bookingId===b2)).toBe(false);
   expect(bookingIssue(published!,getState().bookings,'2027-08-01','2027-08-04',1,'2027-01-01')).toBe('');
 
-  // 9. Host completes first booking -> single commission entry accrued
+  // 9. Mutual stay confirmation completes first booking -> single commission entry accrued
   setRole('host');
-  setBookingStatus(bookingId,'completed');
+  submitStayConfirmation(bookingId,'host','confirmed');
+  expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===bookingId)).toHaveLength(0);
+  setRole('traveler');
+  submitStayConfirmation(bookingId,'traveler','confirmed');
   expect((getState().commissionEntries ?? []).filter(c=>c.bookingId===bookingId)).toHaveLength(1);
 
   // 10-11. Traveler submits review -> Host replies

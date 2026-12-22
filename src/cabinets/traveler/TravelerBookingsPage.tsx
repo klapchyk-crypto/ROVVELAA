@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   CalendarCheck,
   CheckCircle2,
+  Clock,
   Compass,
+  DoorOpen,
   ExternalLink,
   Heart,
   MapPin,
@@ -11,23 +13,27 @@ import {
   Star,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  BookingCheckInAndStayBadges,
+  BookingLifecycleTimeline,
   BookingStatusLabel,
   BookingStayPaymentSummary,
   fmtRange,
+  useBookingDeepLinkParam,
 } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { money } from "@/modules/shared/format";
+import { fmtDate, money } from "@/modules/shared/format";
 import { isListingDeleted } from "@/modules/shared/rules";
 import {
   addReview,
   canUseTestMode,
   cancelBookingWithPolicyRefund,
+  confirmBookingCheckIn,
   currentUser,
   isTravelerOfRecord,
   openBookingDispute,
@@ -46,6 +52,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
   const session = useAuthSession();
   const navigate = useNavigate();
   const { t } = useI18n();
+  const deepLinkBookingId = useBookingDeepLinkParam();
   const [tab, setTab] = useState<BookingFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -56,6 +63,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
 
   const [disputeBookingId, setDisputeBookingId] = useState<string | null>(null);
   const [disputeReason, setDisputeReason] = useState<string>("");
+  const cardRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const me = currentUser(app);
   const includeTest = canUseTestMode(app, session);
@@ -109,10 +117,40 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
     );
   }, [app.reviews, me]);
 
+  useEffect(() => {
+    if (!deepLinkBookingId) return;
+    if (myBookings.some((b) => b.id === deepLinkBookingId)) {
+      setTab("all");
+      const el = cardRefs.current[deepLinkBookingId];
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }, [deepLinkBookingId, myBookings]);
+
+  const handleConfirmCheckIn = (booking: Booking) => {
+    try {
+      const res = confirmBookingCheckIn(booking.id, "traveler", "confirmed");
+      if (res.idempotent) {
+        toast.info("Заселення вже підтверджено з вашого боку");
+      } else if (res.mutualConfirmed) {
+        toast.success("Взаємне заселення зафіксовано обома сторонами");
+      } else {
+        toast.success("Заселення підтверджено · власнику надіслано нагадування");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити заселення");
+    }
+  };
+
   const handleConfirmStay = (booking: Booking) => {
     try {
-      submitStayConfirmation(booking.id, "traveler", "confirmed");
-      toast.success("Проживання підтверджено");
+      const res = submitStayConfirmation(booking.id, "traveler", "confirmed");
+      if (res.status === "completed") {
+        toast.success("Проживання взаємно підтверджено обома сторонами");
+      } else {
+        toast.success("Проживання підтверджено · очікуємо підтвердження власника");
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити проживання");
     }
@@ -268,20 +306,33 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           {shown.map((b) => {
             const listing = listingMap.get(b.listingId);
             const host = app.users.find((u) => u.id === b.hostId || (b.hostUid && u.uid === b.hostUid));
+            const isHighlighted = deepLinkBookingId === b.id;
+            const isLiveStay = ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(
+              b.status,
+            );
+            const guestCheckIn = b.travelerCheckInStatus ?? "pending";
+            const hostCheckIn = b.hostCheckInStatus ?? "pending";
             const canCancel = ["pending", "awaiting_payment", "confirmed"].includes(b.status);
-            const canConfirmStay =
-              ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status) &&
-              b.travelerStayConfirmation !== "confirmed";
+            const canConfirmCheckIn = isLiveStay && guestCheckIn !== "confirmed";
+            const canConfirmStay = isLiveStay && b.travelerStayConfirmation !== "confirmed";
             const hasOpenDispute = Boolean(b.disputeOpenedAt && !b.disputeResolvedAt);
-            const canOpenDispute =
-              ["confirmed", "checked_in", "awaiting_stay_confirmation"].includes(b.status) &&
-              !hasOpenDispute;
+            const canOpenDispute = isLiveStay && !hasOpenDispute;
             const alreadyReviewed = myReviewedListingIds.has(b.listingId);
             const canLeaveReview = b.status === "completed" && !alreadyReviewed;
 
             return (
-              <article key={b.id} className="space-y-4 p-5 sm:p-6">
-                <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+              <article
+                key={b.id}
+                ref={(el) => {
+                  cardRefs.current[b.id] = el;
+                }}
+                data-testid={`traveler-booking-card-${b.id}`}
+                className={cn(
+                  "space-y-4 p-5 transition-colors sm:p-6",
+                  isHighlighted && "bg-[#0F4C45]/[0.04] ring-2 ring-inset ring-[#0F4C45]",
+                )}
+              >
+                <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                   <div className="flex min-w-0 gap-4">
                     <Link
                       to="/listing/$id"
@@ -302,7 +353,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                       )}
                     </Link>
 
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
                         <BookingStatusLabel status={b.status} />
                         {b.isTest && (
@@ -338,25 +389,75 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                         <span className="font-semibold text-neutral-950">{money(b.total)}</span>
                       </div>
 
+                      {/* Contextual status & reminder notice */}
+                      {b.status === "pending" && (
+                        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                          <Clock className="size-3.5 shrink-0" /> Заявку надіслано власнику —
+                          очікуйте підтвердження.
+                        </p>
+                      )}
+                      {b.status === "confirmed" &&
+                        guestCheckIn !== "confirmed" &&
+                        hostCheckIn === "confirmed" && (
+                          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F4C45]">
+                            <DoorOpen className="size-3.5 shrink-0" /> Власник вже підтвердив ваше
+                            заселення — натисніть «Підтвердити заселення».
+                          </p>
+                        )}
+                      {isLiveStay && guestCheckIn === "confirmed" && hostCheckIn !== "confirmed" && (
+                        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                          <Clock className="size-3.5 shrink-0" /> Ви підтвердили заселення ·
+                          очікуємо підтвердження від власника.
+                        </p>
+                      )}
+                      {b.status === "confirmed" &&
+                        guestCheckIn !== "confirmed" &&
+                        hostCheckIn !== "confirmed" && (
+                          <p className="text-xs text-neutral-600">
+                            Бронювання підтверджено · заїзд {fmtDate(b.from)}
+                            {host?.phone ? ` · контакти власника: ${host.phone}` : ""}
+                          </p>
+                        )}
+
                       <p className="text-xs text-neutral-500">
                         {b.status === "completed"
                           ? t("booking.stay.completedBoth")
                           : b.status === "needs_review" || hasOpenDispute
                             ? t("booking.stay.disputeReview")
                             : `${t("booking.stay.directToHost")}${host?.name ? ` (${host.name})` : ""}`}
-                        {host?.phone && b.status === "confirmed" ? ` · ${host.phone}` : ""}
                       </p>
+
+                      <BookingCheckInAndStayBadges booking={b} viewerRole="traveler" />
                       <BookingStayPaymentSummary booking={b} viewerRole="traveler" />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 lg:max-w-[400px] lg:shrink-0 lg:justify-end">
+                    {canConfirmCheckIn && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid={`traveler-confirm-checkin-btn-${b.id}`}
+                        onClick={() => handleConfirmCheckIn(b)}
+                        className="min-h-[44px] rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+                      >
+                        <DoorOpen className="size-4" /> Підтвердити заселення
+                      </Button>
+                    )}
+
                     {canConfirmStay && (
                       <Button
                         type="button"
                         size="sm"
+                        variant={canConfirmCheckIn ? "outline" : "default"}
+                        data-testid={`traveler-confirm-stay-btn-${b.id}`}
                         onClick={() => handleConfirmStay(b)}
-                        className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+                        className={cn(
+                          "min-h-[44px] rounded-xl px-4",
+                          canConfirmCheckIn
+                            ? "border-[#0F4C45]/30 bg-white text-[#0F4C45] hover:bg-[#0F4C45]/5"
+                            : "bg-[#0F4C45] text-white hover:bg-[#0B3B35]",
+                        )}
                       >
                         <CheckCircle2 className="size-4" /> Підтвердити проживання
                       </Button>
@@ -373,7 +474,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                           setReviewRating(5);
                           setReviewText("");
                         }}
-                        className="h-10 rounded-xl border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
+                        className="min-h-[44px] rounded-xl border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100/70"
                       >
                         <Star className="size-4" /> Залишити відгук
                       </Button>
@@ -395,7 +496,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                           setReviewBookingId(null);
                           setDisputeReason("");
                         }}
-                        className="h-10 rounded-xl text-amber-800 hover:bg-amber-50"
+                        className="min-h-[44px] rounded-xl text-amber-800 hover:bg-amber-50"
                       >
                         <AlertTriangle className="size-4" /> Проблема
                       </Button>
@@ -406,7 +507,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                       size="sm"
                       variant="outline"
                       onClick={() => handleMessageHost(b)}
-                      className="h-10 rounded-xl bg-white/80"
+                      className="min-h-[44px] rounded-xl bg-white/80"
                     >
                       <MessageSquare className="size-4" /> Написати
                     </Button>
@@ -415,7 +516,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                       asChild
                       size="sm"
                       variant="ghost"
-                      className="h-10 rounded-xl text-neutral-600"
+                      className="min-h-[44px] rounded-xl text-neutral-600"
                     >
                       <Link to="/listing/$id" params={{ id: b.listingId }}>
                         <ExternalLink className="size-4" />
@@ -431,7 +532,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                             variant="destructive"
                             disabled={busyId === b.id}
                             onClick={() => void handleCancel(b)}
-                            className="h-10 rounded-xl"
+                            className="min-h-[44px] rounded-xl"
                           >
                             Так, скасувати
                           </Button>
@@ -440,7 +541,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                             size="sm"
                             variant="ghost"
                             onClick={() => setConfirmCancelId(null)}
-                            className="h-10 rounded-xl"
+                            className="min-h-[44px] rounded-xl"
                           >
                             Ні
                           </Button>
@@ -451,7 +552,7 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                           size="sm"
                           variant="ghost"
                           onClick={() => setConfirmCancelId(b.id)}
-                          className="h-10 rounded-xl text-red-700 hover:bg-red-50 hover:text-red-800"
+                          className="min-h-[44px] rounded-xl text-red-700 hover:bg-red-50 hover:text-red-800"
                         >
                           <XCircle className="size-4" /> Скасувати
                         </Button>
@@ -548,6 +649,8 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                     </div>
                   </div>
                 )}
+
+                <BookingLifecycleTimeline booking={b} defaultOpen={isHighlighted} />
               </article>
             );
           })}

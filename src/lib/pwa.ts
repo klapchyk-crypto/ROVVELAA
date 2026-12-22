@@ -180,37 +180,76 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return out;
 }
 
-export async function enablePushNotifications(): Promise<{
+export async function enablePushNotifications(accessToken?: string | null): Promise<{
   permission: NotificationPermission | "unsupported";
   subscribed: boolean;
+  persistedOnServer: boolean;
 }> {
-  if (!isPushSupported()) return { permission: "unsupported", subscribed: false };
+  if (!isPushSupported()) {
+    return { permission: "unsupported", subscribed: false, persistedOnServer: false };
+  }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
-    return { permission, subscribed: false };
+    return { permission, subscribed: false, persistedOnServer: false };
   }
 
-  // Subscribe to PushManager if VAPID public key is configured in env
-  const vapidKey = import.meta.env["VITE_VAPID_PUBLIC_KEY"] as string | undefined;
+  let vapidKey = (import.meta.env["VITE_VAPID_PUBLIC_KEY"] as string | undefined)?.trim();
+  if (!vapidKey && import.meta.env.VITE_STATIC_SPA !== "true") {
+    try {
+      const cfgRes = await fetch("/api/push/config");
+      if (cfgRes.ok) {
+        const cfg = (await cfgRes.json()) as { vapidPublicKey?: string | null };
+        if (cfg.vapidPublicKey) vapidKey = cfg.vapidPublicKey;
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
   let subscribed = false;
+  let persistedOnServer = false;
+
   if (vapidKey && "serviceWorker" in navigator) {
     try {
       const reg = pwaState.registration ?? (await navigator.serviceWorker.ready);
       if (reg?.pushManager) {
-        const existing = await reg.pushManager.getSubscription();
-        if (existing) {
-          subscribed = true;
-        } else {
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
           const keyBytes = urlBase64ToUint8Array(vapidKey);
-          const sub = await reg.pushManager.subscribe({
+          sub = await reg.pushManager.subscribe({
             userVisibleOnly: true,
             applicationServerKey: keyBytes.buffer as ArrayBuffer,
           });
-          subscribed = Boolean(sub);
+        }
+        if (sub) {
+          subscribed = true;
+          const jsonSub = sub.toJSON();
           try {
-            window.localStorage.setItem("rovvela_push_sub", JSON.stringify(sub.toJSON()));
+            window.localStorage.setItem("rovvela_push_sub", JSON.stringify(jsonSub));
           } catch {
             // ignore storage errors
+          }
+          if (
+            import.meta.env.VITE_STATIC_SPA !== "true" &&
+            jsonSub.endpoint &&
+            jsonSub.keys?.["p256dh"] &&
+            jsonSub.keys?.["auth"]
+          ) {
+            try {
+              const headers: Record<string, string> = { "content-type": "application/json" };
+              if (accessToken) headers["authorization"] = `Bearer ${accessToken}`;
+              const saveRes = await fetch("/api/push/subscribe", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ subscription: jsonSub }),
+              });
+              if (saveRes.ok) {
+                const payload = (await saveRes.json()) as { persisted?: boolean };
+                persistedOnServer = Boolean(payload.persisted);
+              }
+            } catch {
+              // Non-fatal: subscription remains active locally
+            }
           }
         }
       }
@@ -218,15 +257,46 @@ export async function enablePushNotifications(): Promise<{
       // Fallback to local service worker / browser notifications
     }
   }
-  return { permission, subscribed };
+  return { permission, subscribed, persistedOnServer };
+}
+
+export async function disablePushNotifications(accessToken?: string | null): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = pwaState.registration ?? (await navigator.serviceWorker.getRegistration());
+      const sub = await reg?.pushManager?.getSubscription();
+      if (sub) {
+        const endpoint = sub.endpoint;
+        await sub.unsubscribe();
+        if (import.meta.env.VITE_STATIC_SPA !== "true" && endpoint) {
+          const headers: Record<string, string> = { "content-type": "application/json" };
+          if (accessToken) headers["authorization"] = `Bearer ${accessToken}`;
+          await fetch("/api/push/unsubscribe", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ endpoint }),
+          }).catch(() => {});
+        }
+      }
+    }
+    window.localStorage.removeItem("rovvela_push_sub");
+  } catch {
+    // ignore cleanup errors
+  }
 }
 
 export async function showBrowserNotification(
   title: string,
   body: string,
   url = "/account/notifications",
+  tag?: string,
 ): Promise<boolean> {
   if (!isPushSupported() || Notification.permission !== "granted") return false;
+  const safeUrl =
+    typeof url === "string" && url.startsWith("/") && !url.startsWith("//")
+      ? url
+      : "/account/notifications";
   try {
     if ("serviceWorker" in navigator) {
       const reg = pwaState.registration ?? (await navigator.serviceWorker.getRegistration());
@@ -235,12 +305,21 @@ export async function showBrowserNotification(
           body,
           icon: "/pwa-192x192.png",
           badge: "/pwa-192x192.png",
-          data: { url },
+          ...(tag ? { tag } : {}),
+          data: { url: safeUrl },
         });
         return true;
       }
     }
-    new Notification(title, { body, icon: "/pwa-192x192.png" });
+    const notif = new Notification(title, {
+      body,
+      icon: "/pwa-192x192.png",
+      ...(tag ? { tag } : {}),
+    });
+    notif.onclick = () => {
+      window.focus();
+      window.location.assign(safeUrl);
+    };
     return true;
   } catch {
     return false;

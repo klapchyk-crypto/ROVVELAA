@@ -59,6 +59,7 @@ function createCompletedBookingWithCommission() {
   setRole("host");
   setBookingStatus(bookingId, "confirmed");
   markBookingCheckedIn(bookingId);
+  updateHostPaymentStatus(bookingId, "owner_confirmed", "Оплачено на місці");
   submitStayConfirmation(bookingId, "host", "confirmed");
 
   setRole("traveler");
@@ -333,6 +334,11 @@ describe("ROVVELA Technical Audit: Settlements, 3-Language i18n, Full PWA & Verc
       resolveBookingDispute(bDispId, "completed", "Узгоджено обома сторонами", {
         accrueCommission: true,
       });
+      // Dispute resolution does NOT fabricate owner_confirmed payment status automatically
+      expect(getState().bookings.find((b) => b.id === bDispId)?.status).toBe("completed");
+      expect(getState().bookings.find((b) => b.id === bDispId)?.hostPaymentStatus).toBe("disputed");
+      setRole("host");
+      updateHostPaymentStatus(bDispId, "owner_confirmed", "Власник підтвердив розрахунок після спору");
       expect(getState().bookings.find((b) => b.id === bDispId)?.hostPaymentStatus).toBe(
         "owner_confirmed",
       );

@@ -1,28 +1,30 @@
-import { t as useMatch } from "./tanstack__react-router4.mjs";
-//#region node_modules/@tanstack/react-router/dist/esm/useParams.js
+import { i as __toESM } from "../_runtime.mjs";
+import { t as require_react } from "./react.mjs";
+import { i as useRouter } from "./@tanstack/react-router~AboutPage-SzXI9OKl~AdminAnalyticsAndPeople-BnCr9yP-~AdminFinan~h0pq2mil+[...].mjs";
+//#region node_modules/@tanstack/react-router/dist/esm/useNavigate.js
+var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 /**
-* Access the current route's path parameters with type-safety.
+* Imperative navigation hook.
+*
+* Returns a stable `navigate(options)` function to change the current location
+* programmatically. Prefer the `Link` component for user-initiated navigation,
+* and use this hook from effects, callbacks, or handlers where imperative
+* navigation is required.
 *
 * Options:
-* - `from`/`strict`: Specify the matched route and whether to enforce strict typing
-* - `select`: Project the params object to a derived value for memoized renders
-* - `structuralSharing`: Enable structural sharing for stable references
-* - `shouldThrow`: Throw if the route is not found in strict contexts
+* - `from`: Optional route base used to resolve relative `to` paths.
 *
-* @returns The params object (or selected value) for the matched route.
-* @link https://tanstack.com/router/latest/docs/framework/react/api/router/useParamsHook
+* @returns A function that accepts `NavigateOptions`.
+* @link https://tanstack.com/router/latest/docs/framework/react/api/router/useNavigateHook
 */
-function useParams(opts) {
-	return useMatch({
-		from: opts.from,
-		shouldThrow: opts.shouldThrow,
-		structuralSharing: opts.structuralSharing,
-		strict: opts.strict,
-		select: (match) => {
-			const params = opts.strict === false ? match.params : match._strictParams;
-			return opts.select ? opts.select(params) : params;
-		}
-	});
+function useNavigate(_defaultOpts) {
+	const router = useRouter();
+	return import_react.useCallback((options) => {
+		return router.navigate({
+			...options,
+			from: options.from ?? _defaultOpts?.from
+		});
+	}, [_defaultOpts?.from, router]);
 }
 //#endregion
-export { useParams as t };
+export { useNavigate as t };

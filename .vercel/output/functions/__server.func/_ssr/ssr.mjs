@@ -2276,6 +2276,339 @@ async function verifyBearerAuth(request) {
 	if (!token) return null;
 	return verifySupabaseToken(token);
 }
+function getVapidConfig() {
+	const publicKey = process.env["VAPID_PUBLIC_KEY"]?.trim() || process.env["VITE_VAPID_PUBLIC_KEY"]?.trim() || null;
+	const privateKey = process.env["VAPID_PRIVATE_KEY"]?.trim() || null;
+	const subject = process.env["VAPID_SUBJECT"]?.trim() || "mailto:noreply@rovvela.com";
+	return {
+		configured: Boolean(publicKey && privateKey),
+		publicKey,
+		privateKey,
+		subject
+	};
+}
+var ALLOWED_PUSH_EXACT_HOSTS = /* @__PURE__ */ new Set([
+	"fcm.googleapis.com",
+	"android.googleapis.com",
+	"updates.push.services.mozilla.com",
+	"push.services.mozilla.com",
+	"web.push.apple.com"
+]);
+var ALLOWED_PUSH_SUFFIXES = [
+	".push.apple.com",
+	".notify.windows.com",
+	".wns.windows.com",
+	".push.services.mozilla.com",
+	".push.samsungosp.com",
+	".push.opera.com"
+];
+function isAllowedWebPushHost(host) {
+	if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+	return ALLOWED_PUSH_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
+}
+function validatePushEndpoint(endpoint) {
+	const trimmed = String(endpoint ?? "").trim();
+	if (!trimmed || trimmed.length > 2048) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol !== "https:") return null;
+		if (parsed.username || parsed.password) return null;
+		if (parsed.port && parsed.port !== "443") return null;
+		const host = parsed.hostname.toLowerCase();
+		if (!host || host.includes(":") || host.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^127\./.test(host) || /^0\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return null;
+		if (!isAllowedWebPushHost(host)) return null;
+		return parsed.toString();
+	} catch {
+		return null;
+	}
+}
+function sanitizeRelativePushUrl(rawUrl) {
+	const clean = String(rawUrl ?? "").trim();
+	if (!clean || !clean.startsWith("/") || clean.startsWith("//") || /[\r\n]/.test(clean)) return "/account/notifications";
+	return clean.slice(0, 300);
+}
+async function savePushSubscription(params) {
+	const validEndpoint = validatePushEndpoint(params.subscription.endpoint);
+	const p256dh = String(params.subscription.keys?.p256dh ?? "").trim();
+	const auth = String(params.subscription.keys?.auth ?? "").trim();
+	if (!validEndpoint || p256dh.length < 16 || auth.length < 8) return {
+		ok: false,
+		persisted: false,
+		error: "Некоректні параметри підписки Web Push"
+	};
+	const ua = String(params.userAgent ?? "").slice(0, 300);
+	try {
+		if (isSupabaseServerConfigured()) {
+			const sb = getSupabaseAdmin();
+			if (sb) {
+				const { error } = await sb.from("push_subscriptions").upsert({
+					user_auth_uid: params.userAuthUid,
+					user_id: params.userId,
+					endpoint: validEndpoint,
+					p256dh,
+					auth,
+					user_agent: ua,
+					updated_at: (/* @__PURE__ */ new Date()).toISOString()
+				}, { onConflict: "endpoint" });
+				if (error) {
+					if (/does not exist|schema cache|relation/i.test(error.message)) return {
+						ok: true,
+						persisted: false
+					};
+					return {
+						ok: false,
+						persisted: false,
+						error: error.message
+					};
+				}
+				return {
+					ok: true,
+					persisted: true
+				};
+			}
+		}
+		const sql = getPgAdmin();
+		if (sql) {
+			await sql`
+        insert into public.push_subscriptions (user_auth_uid, user_id, endpoint, p256dh, auth, user_agent, updated_at)
+        values (${params.userAuthUid}::uuid, ${params.userId}, ${validEndpoint}, ${p256dh}, ${auth}, ${ua}, now())
+        on conflict (endpoint) do update set
+          user_auth_uid = excluded.user_auth_uid,
+          user_id = excluded.user_id,
+          p256dh = excluded.p256dh,
+          auth = excluded.auth,
+          user_agent = excluded.user_agent,
+          updated_at = now()
+      `;
+			return {
+				ok: true,
+				persisted: true
+			};
+		}
+		return {
+			ok: true,
+			persisted: false
+		};
+	} catch (err) {
+		return {
+			ok: false,
+			persisted: false,
+			error: err instanceof Error ? err.message : "Помилка збереження push-підписки"
+		};
+	}
+}
+async function removePushSubscription(params) {
+	const validEndpoint = validatePushEndpoint(params.endpoint);
+	if (!validEndpoint) return { ok: true };
+	try {
+		if (isSupabaseServerConfigured()) {
+			const sb = getSupabaseAdmin();
+			if (sb) {
+				await sb.from("push_subscriptions").delete().eq("user_auth_uid", params.userAuthUid).eq("endpoint", validEndpoint);
+				return { ok: true };
+			}
+		}
+		const sql = getPgAdmin();
+		if (sql) await sql`
+        delete from public.push_subscriptions
+        where user_auth_uid = ${params.userAuthUid}::uuid and endpoint = ${validEndpoint}
+      `;
+		return { ok: true };
+	} catch {
+		return { ok: true };
+	}
+}
+var SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+async function listUserPushSubscriptions(targetUserId, targetUserUid) {
+	const cleanUserId = SAFE_ID_RE.test(targetUserId) ? targetUserId : "";
+	const cleanUserUid = targetUserUid && SAFE_ID_RE.test(targetUserUid) ? targetUserUid : void 0;
+	if (!cleanUserId && !cleanUserUid) return [];
+	try {
+		if (isSupabaseServerConfigured()) {
+			const sb = getSupabaseAdmin();
+			if (sb) {
+				const query = sb.from("push_subscriptions").select("id, endpoint, p256dh, auth");
+				const { data, error } = cleanUserId && cleanUserUid ? await query.or(`user_id.eq.${cleanUserId},user_auth_uid.eq.${cleanUserUid}`) : cleanUserId ? await query.eq("user_id", cleanUserId) : await query.eq("user_auth_uid", cleanUserUid);
+				if (error || !data) return [];
+				return data.map((row) => ({
+					id: String(row["id"] ?? ""),
+					endpoint: String(row["endpoint"] ?? ""),
+					p256dh: String(row["p256dh"] ?? ""),
+					auth: String(row["auth"] ?? "")
+				}));
+			}
+		}
+		const sql = getPgAdmin();
+		if (sql) return targetUserUid ? await sql`
+            select id::text, endpoint, p256dh, auth
+            from public.push_subscriptions
+            where user_id = ${targetUserId} or user_auth_uid::text = ${targetUserUid}
+          ` : await sql`
+            select id::text, endpoint, p256dh, auth
+            from public.push_subscriptions
+            where user_id = ${targetUserId}
+          `;
+	} catch {
+		return [];
+	}
+	return [];
+}
+async function deleteStaleEndpoints(endpoints) {
+	if (endpoints.length === 0) return;
+	try {
+		if (isSupabaseServerConfigured()) {
+			const sb = getSupabaseAdmin();
+			if (sb) {
+				await sb.from("push_subscriptions").delete().in("endpoint", endpoints);
+				return;
+			}
+		}
+		const sql = getPgAdmin();
+		if (sql) await sql`delete from public.push_subscriptions where endpoint = any(${endpoints}::text[])`;
+	} catch {}
+}
+async function dispatchWebPushNotification(params) {
+	const vapid = getVapidConfig();
+	if (!vapid.configured || !vapid.publicKey || !vapid.privateKey) return {
+		delivered: false,
+		pushStatus: "unconfigured",
+		sentCount: 0,
+		removedStale: 0,
+		note: "Серверні VAPID-ключі не налаштовані (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY)."
+	};
+	const subs = await listUserPushSubscriptions(params.targetUserId, params.targetUserUid);
+	if (subs.length === 0) return {
+		delivered: false,
+		pushStatus: "not_applicable",
+		sentCount: 0,
+		removedStale: 0,
+		note: "Користувач не має активних Web Push підписок."
+	};
+	try {
+		const webpushMod = await import("../_libs/web-push.mjs").then((n) => n.t);
+		const webpush = webpushMod.default ?? webpushMod;
+		webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+		const payload = JSON.stringify({
+			title: params.title.slice(0, 140),
+			body: params.body.slice(0, 400),
+			url: sanitizeRelativePushUrl(params.url),
+			tag: (params.tag || `rovvela-${params.bookingId || "notice"}`).slice(0, 120),
+			bookingId: params.bookingId ?? null
+		});
+		let sentCount = 0;
+		const staleEndpoints = [];
+		await Promise.all(subs.map(async (sub) => {
+			const validEndpoint = validatePushEndpoint(sub.endpoint);
+			if (!validEndpoint) return;
+			try {
+				await webpush.sendNotification({
+					endpoint: validEndpoint,
+					keys: {
+						p256dh: sub.p256dh,
+						auth: sub.auth
+					}
+				}, payload, { TTL: 86400 });
+				sentCount += 1;
+			} catch (err) {
+				const statusCode = typeof err === "object" && err !== null && "statusCode" in err ? Number(err.statusCode) : 0;
+				if (statusCode === 404 || statusCode === 410) staleEndpoints.push(validEndpoint);
+			}
+		}));
+		if (staleEndpoints.length > 0) await deleteStaleEndpoints(staleEndpoints);
+		return {
+			delivered: sentCount > 0,
+			pushStatus: sentCount > 0 ? "sent" : "failed",
+			sentCount,
+			removedStale: staleEndpoints.length,
+			note: sentCount > 0 ? `Web Push надіслано на ${sentCount} пристр.` : "Не вдалося доставити Web Push на активні підписки."
+		};
+	} catch (err) {
+		return {
+			delivered: false,
+			pushStatus: "failed",
+			sentCount: 0,
+			removedStale: 0,
+			note: err instanceof Error ? err.message : "Помилка відправки Web Push"
+		};
+	}
+}
+var AUTOMATION_PUSH_EVENTS = [
+	"checkin_day_prompt",
+	"checkin_reminder",
+	"stay_confirmation_request",
+	"stay_confirmation_reminder",
+	"stay_needs_review",
+	"commission_overdue",
+	"commission_due_reminder"
+];
+/**
+* Dispatches real Web Push notifications for newly created automation rows
+* (invoked right after run_stay_and_commission_automation in Vercel Cron / admin trigger).
+*/
+async function dispatchPendingAutomationPushNotifications(sinceIso) {
+	if (!getVapidConfig().configured) return {
+		attempted: 0,
+		sent: 0,
+		unconfigured: true
+	};
+	let rows = [];
+	try {
+		if (isSupabaseServerConfigured()) {
+			const sb = getSupabaseAdmin();
+			if (sb) {
+				const { data } = await sb.from("notifications").select("id, user_id, user_auth_uid, title, body, link, booking_id, dedupe_key").eq("push_status", "not_applicable").in("event", [...AUTOMATION_PUSH_EVENTS]).gte("created_at", sinceIso).limit(100);
+				rows = data ?? [];
+			}
+		} else {
+			const sql = getPgAdmin();
+			if (sql) rows = await sql`
+          select id, user_id, user_auth_uid::text as user_auth_uid, title, body, link, booking_id, dedupe_key
+          from public.notifications
+          where push_status = 'not_applicable'
+            and event = any(${[...AUTOMATION_PUSH_EVENTS]}::text[])
+            and created_at >= ${sinceIso}::timestamptz
+          limit 100
+        `;
+		}
+	} catch {
+		return {
+			attempted: 0,
+			sent: 0,
+			unconfigured: false
+		};
+	}
+	let sent = 0;
+	for (const row of rows) {
+		const res = await dispatchWebPushNotification({
+			targetUserId: row.user_id,
+			...row.user_auth_uid ? { targetUserUid: row.user_auth_uid } : {},
+			title: row.title,
+			body: row.body,
+			url: sanitizeRelativePushUrl(row.link ?? void 0),
+			...row.dedupe_key ? { tag: row.dedupe_key } : {},
+			...row.booking_id ? { bookingId: row.booking_id } : {}
+		});
+		if (res.delivered) sent += 1;
+		try {
+			if (isSupabaseServerConfigured()) {
+				const sb = getSupabaseAdmin();
+				if (sb) await sb.from("notifications").update({ push_status: res.pushStatus }).eq("id", row.id);
+			} else {
+				const sql = getPgAdmin();
+				if (sql) await sql`
+            update public.notifications
+            set push_status = ${res.pushStatus}
+            where id = ${row.id}
+          `;
+			}
+		} catch {}
+	}
+	return {
+		attempted: rows.length,
+		sent,
+		unconfigured: false
+	};
+}
 /**
 * Monotonic payment state machine preventing out-of-order webhooks or stale retries
 * from downgrading paid/partial_refund/refunded/cancelled financial states.
@@ -3412,10 +3745,14 @@ async function handleCommercialApi(request) {
 		const cfg = getEnvConfig(url.origin);
 		const modeFlags = await getPlatformModeFlags();
 		const notice = "Оплата проживання на ROVVELA здійснюється безпосередньо власнику при заселенні або за взаємною домовленістю. Онлайн-оплата проживання вимкнена (livePaymentsEnabled = false). Дохід ROVVELA формується за рахунок комісії власників за фактично завершені проживання.";
+		const vapid = getVapidConfig();
 		return json({
 			...cfg,
 			defaultProviderFeePct: 0,
 			dbAdminConfigured: isPgAdminConfigured() || isSupabaseServerConfigured(),
+			pushConfigured: vapid.configured,
+			vapidPublicKeyConfigured: Boolean(vapid.publicKey),
+			cronSecretConfigured: Boolean(process.env["CRON_SECRET"]?.trim()),
 			showDemoListings: modeFlags.showDemoListings,
 			testModeEnabled: modeFlags.testModeEnabled,
 			livePaymentsEnabled: false,
@@ -3424,6 +3761,109 @@ async function handleCommercialApi(request) {
 			hostCommissionOnlinePayEnabled: false,
 			notice
 		});
+	}
+	if (path === "/api/push/config" && method === "GET") {
+		const vapid = getVapidConfig();
+		return json({
+			configured: vapid.configured,
+			vapidPublicKey: vapid.publicKey
+		}, 200, { "cache-control": "no-store" });
+	}
+	if (path === "/api/push/subscribe" && method === "POST") {
+		const caller = await verifyBearerAuth(request);
+		if (!caller) return json({ error: "Потрібна авторизація для активації push-сповіщень" }, 401);
+		try {
+			const body = await request.json();
+			if (!body.subscription?.endpoint || !body.subscription?.keys?.p256dh || !body.subscription?.keys?.auth) return json({ error: "Відсутні дані push-підписки" }, 400);
+			const res = await savePushSubscription({
+				userAuthUid: caller.uid,
+				userId: caller.uid,
+				subscription: body.subscription,
+				userAgent: request.headers.get("user-agent") ?? ""
+			});
+			if (!res.ok) return json({ error: res.error || "Не вдалося зберегти push-підписку" }, 400);
+			return json({
+				ok: true,
+				persisted: res.persisted
+			});
+		} catch {
+			return json({ error: "Некоректний JSON у запиті push-підписки" }, 400);
+		}
+	}
+	if (path === "/api/push/unsubscribe" && method === "POST") {
+		const caller = await verifyBearerAuth(request);
+		if (!caller) return json({ error: "Потрібна авторизація" }, 401);
+		try {
+			const body = await request.json();
+			await removePushSubscription({
+				userAuthUid: caller.uid,
+				endpoint: String(body.endpoint ?? "")
+			});
+			return json({ ok: true });
+		} catch {
+			return json({ error: "Некоректний JSON у запиті відписки" }, 400);
+		}
+	}
+	if (path === "/api/push/send" && method === "POST") {
+		const caller = await verifyBearerAuth(request);
+		if (!caller) return json({ error: "Потрібна авторизація для надсилання push-сповіщень" }, 401);
+		try {
+			const body = await request.json();
+			const title = String(body.title ?? "").trim().slice(0, 140);
+			const text = String(body.body ?? "").trim().slice(0, 400);
+			if (!title || !text) return json({ error: "Потрібні заголовок та текст push-сповіщення" }, 400);
+			let resolvedTargetUserId = String(body.targetUserId ?? caller.uid).trim();
+			let resolvedTargetUserUid = body.targetUserUid ? String(body.targetUserUid).trim() : void 0;
+			const isSelfTarget = resolvedTargetUserId === caller.uid || resolvedTargetUserUid === caller.uid;
+			if (!caller.isAdmin && !isSelfTarget) {
+				const bookingId = String(body.bookingId ?? "").trim();
+				if (!bookingId) return json({ error: "Надсилання push стороннім користувачам заборонено" }, 403);
+				let bRow = null;
+				if (isSupabaseServerConfigured()) {
+					const sb = getSupabaseAdmin();
+					if (sb) {
+						const { data } = await sb.from("bookings").select("host_id, host_auth_uid, traveler_id, traveler_auth_uid").eq("id", bookingId).maybeSingle();
+						if (data) bRow = {
+							host_id: data["host_id"] ?? null,
+							host_auth_uid: data["host_auth_uid"] ?? null,
+							traveler_id: data["traveler_id"] ?? null,
+							traveler_auth_uid: data["traveler_auth_uid"] ?? null
+						};
+					}
+				} else {
+					const sql = getPgAdmin();
+					if (sql) {
+						const [row] = await sql`
+              select host_id, host_auth_uid::text as host_auth_uid, traveler_id, traveler_auth_uid::text as traveler_auth_uid
+              from public.bookings
+              where id = ${bookingId}
+              limit 1
+            `;
+						bRow = row ?? null;
+					}
+				}
+				if (!bRow) return json({ error: "Не вдалося підтвердити участь у цьому бронюванні" }, 403);
+				const callerIsHost = bRow.host_auth_uid === caller.uid;
+				const callerIsTraveler = bRow.traveler_auth_uid === caller.uid;
+				if (!callerIsHost && !callerIsTraveler) return json({ error: "Ви не є учасником цього бронювання" }, 403);
+				const counterpartId = callerIsHost ? bRow.traveler_id : bRow.host_id;
+				const counterpartUid = callerIsHost ? bRow.traveler_auth_uid : bRow.host_auth_uid;
+				if (!(counterpartUid && (resolvedTargetUserUid === counterpartUid || resolvedTargetUserId === counterpartUid) || counterpartId && resolvedTargetUserId === counterpartId) || !counterpartId && !counterpartUid) return json({ error: "Отримувач не є другою стороною цього бронювання" }, 403);
+				resolvedTargetUserId = counterpartId ?? counterpartUid ?? resolvedTargetUserId;
+				resolvedTargetUserUid = counterpartUid ?? void 0;
+			}
+			return json(await dispatchWebPushNotification({
+				targetUserId: resolvedTargetUserId,
+				...resolvedTargetUserUid ? { targetUserUid: resolvedTargetUserUid } : {},
+				title,
+				body: text,
+				url: sanitizeRelativePushUrl(body.url),
+				...body.tag ? { tag: String(body.tag).slice(0, 120) } : {},
+				...body.bookingId ? { bookingId: String(body.bookingId).slice(0, 64) } : {}
+			}), 200, { "cache-control": "no-store" });
+		} catch {
+			return json({ error: "Некоректний JSON у запиті push-сповіщення" }, 400);
+		}
 	}
 	if (path === "/api/payments/audit" && method === "GET") {
 		const caller = await verifyBearerAuth(request);
@@ -4329,7 +4769,7 @@ async function handleCommercialApi(request) {
 	} catch {
 		return json({ error: "Невірний JSON у запиті розрахунку комісії" }, 400);
 	}
-	if (path === "/api/automation/run" && method === "POST") {
+	if (path === "/api/automation/run" && (method === "GET" || method === "POST")) {
 		const authHeader = request.headers.get("authorization") ?? "";
 		const cronHeader = request.headers.get("x-cron-secret")?.trim() ?? "";
 		const cronSecret = process.env["CRON_SECRET"]?.trim();
@@ -4342,11 +4782,13 @@ async function handleCommercialApi(request) {
 		}
 		if (!authorizedByCron) {
 			const caller = await verifyBearerAuth(request);
-			if (!caller) return json({ error: "Потрібна авторизація адміністратора або CRON_SECRET" }, 401);
-			if (!caller.isAdmin) return json({ error: "Запуск автоматичної перевірки дозволено лише адміністратору" }, 403);
+			if (!caller) return json({ error: "Потрібна авторизація адміністратора або CRON_SECRET" }, 401, { "cache-control": "no-store" });
+			if (!caller.isAdmin) return json({ error: "Запуск автоматичної перевірки дозволено лише адміністратору" }, 403, { "cache-control": "no-store" });
 		}
 		let referenceDate = null;
-		try {
+		const queryRefDate = url.searchParams.get("referenceDate")?.trim() ?? "";
+		if (queryRefDate && /^\d{4}-\d{2}-\d{2}$/.test(queryRefDate)) referenceDate = queryRefDate;
+		if (method === "POST") try {
 			const text = await request.text();
 			if (text.trim()) {
 				const parsed = JSON.parse(text);
@@ -4355,17 +4797,19 @@ async function handleCommercialApi(request) {
 		} catch {
 			return json({ error: "Некоректний JSON у тілі запиту" }, 400);
 		}
+		const startedAtIso = (/* @__PURE__ */ new Date()).toISOString();
 		try {
 			if (isSupabaseServerConfigured()) {
 				const sb = getSupabaseAdmin();
 				if (sb) {
 					const { data, error } = await sb.rpc("run_stay_and_commission_automation", { p_reference_date: referenceDate });
-					if (error) return json({ error: error.message }, 500);
+					if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
 					return json({
 						ok: true,
 						mode: "supabase_rpc",
-						result: data
-					});
+						result: data,
+						pushDispatch: await dispatchPendingAutomationPushNotifications(startedAtIso)
+					}, 200, { "cache-control": "no-store" });
 				}
 			}
 			const sql = getPgAdmin();
@@ -4373,26 +4817,28 @@ async function handleCommercialApi(request) {
 				const [row] = await sql`
           select public.run_stay_and_commission_automation(${referenceDate}::date) as result
         `;
+				const pushDispatch = await dispatchPendingAutomationPushNotifications(startedAtIso);
 				return json({
 					ok: true,
 					mode: "postgres_rpc",
-					result: row?.result ?? {}
-				});
+					result: row?.result ?? {},
+					pushDispatch
+				}, 200, { "cache-control": "no-store" });
 			}
 			return json({
 				ok: true,
 				mode: "local_only",
 				note: "Серверні змінні SUPABASE_SERVICE_ROLE_KEY / DATABASE_URL не налаштовані; використовується локальна перевірка у браузері адміністратора."
-			});
+			}, 200, { "cache-control": "no-store" });
 		} catch (err) {
-			return json({ error: err instanceof Error ? err.message : "Помилка запуску автоматичної перевірки" }, 500);
+			return json({ error: err instanceof Error ? err.message : "Помилка запуску автоматичної перевірки" }, 500, { "cache-control": "no-store" });
 		}
 	}
 	return json({ error: `Маршрут ${path} не знайдено` }, 404);
 }
 var serverEntryPromise;
 async function getServerEntry() {
-	if (!serverEntryPromise) serverEntryPromise = import("./server-rIVwuiQ8.mjs").then((m) => m.default ?? m);
+	if (!serverEntryPromise) serverEntryPromise = import("./server-uccH2oP6.mjs").then((m) => m.default ?? m);
 	return serverEntryPromise;
 }
 function escapeJsonForHtmlScript(value) {

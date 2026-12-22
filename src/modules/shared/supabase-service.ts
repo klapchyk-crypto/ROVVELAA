@@ -15,6 +15,7 @@ import type {
   AuditEntry,
   Booking,
   BookingDisputeType,
+  BookingLifecycleEvent,
   BookingLock,
   BookingStatus,
   CategoryId,
@@ -26,6 +27,7 @@ import type {
   CommissionSettlementClaim,
   DirectPaymentMethod,
   Draft,
+  HostCheckInStatus,
   HostNotice,
   HostPaymentStatus,
   HostStayConfirmation,
@@ -35,6 +37,7 @@ import type {
   LegalDocumentVersion,
   Listing,
   ListingStatus,
+  NotificationPushStatus,
   Payment,
   PayoutRequest,
   Region,
@@ -44,6 +47,7 @@ import type {
   Settings,
   Thread,
   Ticket,
+  TravelerCheckInStatus,
   TravelerStayConfirmation,
   User,
   UserLegalConsent,
@@ -391,6 +395,30 @@ function mapBookingRow(row: Record<string, unknown>): Booking {
     ...(typeof row["dispute_resolved_at"] === "string"
       ? { disputeResolvedAt: row["dispute_resolved_at"] }
       : {}),
+    ...(typeof row["host_checkin_status"] === "string"
+      ? { hostCheckInStatus: row["host_checkin_status"] as HostCheckInStatus }
+      : {}),
+    ...(typeof row["host_checkin_confirmed_at"] === "string"
+      ? { hostCheckInConfirmedAt: row["host_checkin_confirmed_at"] }
+      : {}),
+    ...(typeof row["host_checkin_note"] === "string" && row["host_checkin_note"]
+      ? { hostCheckInNote: row["host_checkin_note"] }
+      : {}),
+    ...(typeof row["traveler_checkin_status"] === "string"
+      ? { travelerCheckInStatus: row["traveler_checkin_status"] as TravelerCheckInStatus }
+      : {}),
+    ...(typeof row["traveler_checkin_confirmed_at"] === "string"
+      ? { travelerCheckInConfirmedAt: row["traveler_checkin_confirmed_at"] }
+      : {}),
+    ...(typeof row["traveler_checkin_note"] === "string" && row["traveler_checkin_note"]
+      ? { travelerCheckInNote: row["traveler_checkin_note"] }
+      : {}),
+    ...(typeof row["mutual_checkin_confirmed_at"] === "string"
+      ? { mutualCheckInConfirmedAt: row["mutual_checkin_confirmed_at"] }
+      : {}),
+    ...(Array.isArray(row["lifecycle_events"])
+      ? { lifecycleEvents: row["lifecycle_events"] as BookingLifecycleEvent[] }
+      : {}),
     ...(row["actual_nights"] != null ? { actualNights: Number(row["actual_nights"]) } : {}),
     ...((row["actual_total_amount"] ?? row["actual_total"]) != null
       ? {
@@ -486,6 +514,12 @@ function mapNotificationRow(row: Record<string, unknown>): AppNotification {
     channel: row["channel"] === "email" ? "email" : "in_app",
     emailStatus: String(row["email_status"] ?? "not_applicable") as AppNotification["emailStatus"],
     ...(typeof row["email_to"] === "string" ? { emailTo: row["email_to"] } : {}),
+    ...(typeof row["push_status"] === "string"
+      ? { pushStatus: row["push_status"] as NotificationPushStatus }
+      : {}),
+    ...(typeof row["dedupe_key"] === "string" && row["dedupe_key"]
+      ? { dedupeKey: row["dedupe_key"] }
+      : {}),
     read: Boolean(row["is_read"]),
     createdAt: String(row["created_at"] ?? nowIso()),
     ...(typeof row["link"] === "string" ? { link: row["link"] } : {}),
@@ -2096,27 +2130,30 @@ export async function persistTicketPatch(
 
 export async function persistAppNotification(notif: AppNotification): Promise<void> {
   const client = getClient();
-  await client
-    .from("notifications")
-    .upsert(
-      {
-        id: notif.id,
-        user_id: notif.userId,
-        user_auth_uid: notif.userUid || null,
-        role: notif.role,
-        event: notif.event,
-        title: notif.title,
-        body: notif.body,
-        channel: notif.channel,
-        email_status: notif.emailStatus,
-        email_to: notif.emailTo ?? null,
-        link: notif.link ?? null,
-        is_read: notif.read,
-        is_test: Boolean(notif.isTest),
-        created_at: notif.createdAt,
-      },
-      { onConflict: "id" },
-    );
+  const baseRow: Record<string, unknown> = {
+    id: notif.id,
+    user_id: notif.userId,
+    user_auth_uid: notif.userUid || null,
+    role: notif.role,
+    event: notif.event,
+    title: notif.title,
+    body: notif.body,
+    channel: notif.channel,
+    email_status: notif.emailStatus,
+    email_to: notif.emailTo ?? null,
+    link: notif.link ?? null,
+    is_read: notif.read,
+    is_test: Boolean(notif.isTest),
+    created_at: notif.createdAt,
+    ...(notif.dedupeKey ? { dedupe_key: notif.dedupeKey } : {}),
+    ...(notif.pushStatus ? { push_status: notif.pushStatus } : {}),
+  };
+  const { error } = await client.from("notifications").upsert(baseRow, { onConflict: "id" });
+  if (error && /dedupe_key|push_status|schema cache|column/i.test(error.message)) {
+    delete baseRow["dedupe_key"];
+    delete baseRow["push_status"];
+    await client.from("notifications").upsert(baseRow, { onConflict: "id" });
+  }
 }
 
 export async function persistNotificationsRead(ids: string[]): Promise<void> {
@@ -2222,6 +2259,34 @@ export async function persistMarkCheckedIn(bookingId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+export async function persistConfirmCheckIn(params: {
+  bookingId: string;
+  outcome: "confirmed" | "no_show" | "issue";
+  note?: string;
+}): Promise<void> {
+  const client = getClient();
+  const { error } = await client.rpc("confirm_checkin_atomic", {
+    p_booking_id: params.bookingId,
+    p_outcome: params.outcome,
+    p_note: params.note ?? "",
+  });
+  if (error) {
+    if (/Could not find the function|confirm_checkin_atomic|PGRST202/i.test(error.message)) {
+      if (params.outcome === "confirmed") {
+        // Fallback when migration 0015 hasn't been applied remotely yet
+        const fb = await client.rpc("mark_booking_checked_in_atomic", {
+          p_booking_id: params.bookingId,
+        });
+        if (fb.error && !/лише власник|owner/i.test(fb.error.message)) {
+          throw new Error(fb.error.message);
+        }
+      }
+      return;
+    }
+    throw new Error(error.message);
+  }
+}
+
 export async function persistUpdateHostPaymentStatus(
   bookingId: string,
   status: HostPaymentStatus,
@@ -2269,7 +2334,7 @@ export async function persistOpenBookingDispute(
 
 export async function persistResolveBookingDispute(params: {
   bookingId: string;
-  finalStatus: "completed" | "cancelled" | "no_show";
+  finalStatus: "completed" | "early_checkout" | "cancelled" | "no_show";
   resolution: string;
   accrueCommission: boolean;
   adjustedTotal?: number;

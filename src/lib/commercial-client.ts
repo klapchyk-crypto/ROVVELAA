@@ -47,6 +47,9 @@ export interface IntegrationStatusResponse {
   hostCommissionOnlinePayEnabled?: boolean;
   emailConfigured: boolean;
   emailProvider: "resend" | "webhook" | "none";
+  pushConfigured?: boolean;
+  vapidPublicKeyConfigured?: boolean;
+  cronSecretConfigured?: boolean;
   payoutApiConfigured: boolean;
   automatedPayoutsAvailable?: boolean;
   payoutApiStatus?: "connected" | "not_connected";
@@ -441,6 +444,56 @@ export async function dispatchEmailNotification(payload: {
       emailStatus: "queued_unconfigured",
       provider: "none",
       note: "Серверний поштовий шлюз недоступний у поточному середовищі.",
+    };
+  }
+}
+
+export interface PushDispatchResponse {
+  delivered: boolean;
+  pushStatus: "sent" | "unconfigured" | "not_applicable" | "failed";
+  sentCount: number;
+  note: string;
+}
+
+export async function dispatchPushNotification(payload: {
+  targetUserId: string;
+  targetUserUid?: string;
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+  bookingId?: string;
+}): Promise<PushDispatchResponse> {
+  if (IS_STATIC_SPA) {
+    return {
+      delivered: false,
+      pushStatus: "unconfigured",
+      sentCount: 0,
+      note: "Серверний Web Push недоступний у статичному режимі.",
+    };
+  }
+  try {
+    const res = await fetch("/api/push/send", {
+      method: "POST",
+      headers: await buildAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = await readJsonSafely<PushDispatchResponse>(res);
+    if (!res.ok || !data) {
+      return {
+        delivered: false,
+        pushStatus: "failed",
+        sentCount: 0,
+        note: "Не вдалося надіслати Web Push сповіщення.",
+      };
+    }
+    return data;
+  } catch {
+    return {
+      delivered: false,
+      pushStatus: "unconfigured",
+      sentCount: 0,
+      note: "Серверний Web Push недоступний у поточному середовищі.",
     };
   }
 }

@@ -1,25 +1,34 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as require_react } from "./react.mjs";
-//#region node_modules/@tanstack/react-router/dist/esm/routerContext.js
+import { g as invariant, i as useRouter, j as replaceEqualDeep, n as dummyMatchContext, r as matchContext } from "./@tanstack/react-router~AboutPage-SzXI9OKl~AdminAnalyticsAndPeople-BnCr9yP-~AdminFinan~h0pq2mil+[...].mjs";
+import "./@tanstack/react-router~AdminAnalyticsAndPeople-BnCr9yP-~AdminFinanceDisputesAndSystem~kz1b2jbk+[...].mjs";
+//#region node_modules/@tanstack/react-router/dist/esm/useMatch.js
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
-var routerContext = import_react.createContext(null);
-//#endregion
-//#region node_modules/@tanstack/react-router/dist/esm/useRouter.js
-/**
-* Access the current TanStack Router instance from React context.
-* Must be used within a `RouterProvider`.
-*
-* Options:
-* - `warn`: Log a warning if no router context is found (default: true).
-*
-* @returns The registered router instance.
-* @link https://tanstack.com/router/latest/docs/framework/react/api/router/useRouterHook
-*/
-function useRouter(opts) {
-	const value = import_react.useContext(routerContext);
-	if (!value) warnMissingRouter(opts);
-	return value;
+function useStructuralSharing(opts, router) {
+	const previousResult = import_react.useRef();
+	return (slice) => {
+		const selected = opts?.select ? opts.select(slice) : slice;
+		if (opts?.structuralSharing ?? router.options.defaultStructuralSharing) return previousResult.current = replaceEqualDeep(previousResult.current, selected);
+		return selected;
+	};
 }
-function warnMissingRouter(opts) {}
+/**
+* Read and select the nearest or targeted route match.
+* @link https://tanstack.com/router/latest/docs/framework/react/api/router/useMatchHook
+*/
+function useMatch(opts) {
+	const router = useRouter();
+	const nearestRouteId = import_react.useContext(opts.from ? dummyMatchContext : matchContext);
+	const routeId = opts.from ?? nearestRouteId;
+	const matchStore = router.stores.getMatchStore(routeId);
+	{
+		const match = matchStore.get();
+		if (!match) {
+			if (opts.shouldThrow ?? true) invariant();
+			return;
+		}
+		return opts.select ? opts.select(match) : match;
+	}
+}
 //#endregion
-export { routerContext as n, useRouter as t };
+export { useStructuralSharing as n, useMatch as t };

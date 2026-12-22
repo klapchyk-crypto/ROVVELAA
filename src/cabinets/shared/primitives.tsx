@@ -1,5 +1,15 @@
-import { Home, Search, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRouterState } from "@tanstack/react-router";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  History,
+  Home,
+  Search,
+  type LucideIcon,
+} from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
@@ -8,15 +18,44 @@ import { STATUS_LABELS } from "@/modules/shared/catalog";
 import { fmtDate } from "@/modules/shared/format";
 import type {
   Booking,
+  BookingLifecycleEvent,
   BookingStatus,
   CommissionEntryStatus,
+  HostCheckInStatus,
   HostStayConfirmation,
   ListingStatus,
+  TravelerCheckInStatus,
   TravelerStayConfirmation,
 } from "@/modules/shared/types";
 
 export function fmtRange(from: string, to: string): string {
   return `${fmtDate(from)} — ${fmtDate(to)}`;
+}
+
+export function fmtDateTimeShort(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace("T", " ");
+  const datePart = fmtDate(iso);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${datePart}, ${hh}:${mm}`;
+}
+
+/** Reads ?booking=<id> from TanStack Router location (SSR, browser, and memory history safe). */
+export function useBookingDeepLinkParam(): string | null {
+  const searchStr = useRouterState({
+    select: (state) => state.location.searchStr ?? "",
+  });
+  return useMemo(() => {
+    if (!searchStr) return null;
+    try {
+      const val = new URLSearchParams(searchStr).get("booking")?.trim();
+      return val || null;
+    } catch {
+      return null;
+    }
+  }, [searchStr]);
 }
 
 export const fieldInputClass =
@@ -258,6 +297,258 @@ export function BookingStayPaymentSummary({
     </div>
   );
 }
+
+function checkInLabel(status: HostCheckInStatus | TravelerCheckInStatus): string {
+  if (status === "confirmed") return "Підтверджено";
+  if (status === "no_show") return "Незаїзд";
+  if (status === "issue") return "Проблема";
+  return "Очікує";
+}
+
+function checkInTone(status: HostCheckInStatus | TravelerCheckInStatus): string {
+  if (status === "confirmed") return "text-emerald-800";
+  if (status === "no_show" || status === "issue") return "text-red-700";
+  return "text-neutral-700";
+}
+
+/** Dual-side check-in confirmation status row (host + guest + mutual check-in milestone). */
+export function BookingCheckInAndStayBadges({
+  booking,
+  viewerRole = "traveler",
+}: {
+  booking: Booking;
+  viewerRole?: "traveler" | "host" | "admin";
+}) {
+  const hostCi: HostCheckInStatus = booking.hostCheckInStatus ?? "pending";
+  const guestCi: TravelerCheckInStatus = booking.travelerCheckInStatus ?? "pending";
+  const isMutual = Boolean(
+    booking.mutualCheckInConfirmedAt || (hostCi === "confirmed" && guestCi === "confirmed"),
+  );
+  const isPartial =
+    !isMutual &&
+    ((hostCi === "confirmed" && guestCi === "pending") ||
+      (guestCi === "confirmed" && hostCi === "pending"));
+
+  if (booking.status === "pending" || booking.status === "rejected" || booking.status === "cancelled") {
+    return null;
+  }
+
+  return (
+    <div
+      data-testid={`booking-checkin-badges-${booking.id}`}
+      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-neutral-600"
+    >
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5",
+          hostCi === "confirmed"
+            ? "border-emerald-200/80 bg-emerald-50/80"
+            : hostCi === "no_show" || hostCi === "issue"
+              ? "border-red-200/80 bg-red-50/80"
+              : "border-neutral-200/70 bg-neutral-50/90",
+        )}
+      >
+        Заселення · {viewerRole === "host" ? "Власник (ви)" : "Власник"}:{" "}
+        <strong className={cn("font-semibold", checkInTone(hostCi))}>
+          {checkInLabel(hostCi)}
+        </strong>
+      </span>
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5",
+          guestCi === "confirmed"
+            ? "border-emerald-200/80 bg-emerald-50/80"
+            : guestCi === "issue"
+              ? "border-red-200/80 bg-red-50/80"
+              : "border-neutral-200/70 bg-neutral-50/90",
+        )}
+      >
+        Заселення · {viewerRole === "traveler" ? "Гість (ви)" : "Гість"}:{" "}
+        <strong className={cn("font-semibold", checkInTone(guestCi))}>
+          {checkInLabel(guestCi)}
+        </strong>
+      </span>
+      {isMutual && (
+        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/80 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">
+          <CheckCircle2 className="size-3" /> Взаємне заселення зафіксовано
+        </span>
+      )}
+      {isPartial && (
+        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200/90 bg-amber-50/90 px-2 py-0.5 font-medium text-amber-800">
+          <Clock className="size-3" /> Очікує підтвердження другої сторони
+        </span>
+      )}
+    </div>
+  );
+}
+
+const ACTOR_LABELS: Record<BookingLifecycleEvent["actorRole"], string> = {
+  traveler: "Гість",
+  host: "Власник",
+  admin: "Адміністратор",
+  system: "Система",
+};
+
+const EVENT_LABELS: Record<string, string> = {
+  booking_created: "Створено заявку на бронювання",
+  booking_confirmed: "Бронювання підтверджено власником",
+  booking_rejected: "Заявку відхилено власником",
+  booking_cancelled: "Бронювання скасовано",
+  host_checkin_confirmed: "Власник підтвердив заселення",
+  traveler_checkin_confirmed: "Гість підтвердив заселення",
+  mutual_checkin_confirmed: "Заселення взаємно підтверджено обома сторонами",
+  checkin_issue_reported: "Повідомлено про проблему або незаїзд при заселенні",
+  host_stay_confirmed: "Власник зафіксував підсумок проживання",
+  traveler_stay_confirmed: "Гість зафіксував підсумок проживання",
+  stay_completed: "Проживання взаємно підтверджено та завершено",
+  stay_early_checkout: "Зафіксовано достроковий виїзд",
+  booking_no_show: "Зафіксовано незаїзд",
+  stay_needs_review: "Передано на перевірку адміністратору",
+  dispute_opened: "Відкрито спір щодо бронювання",
+  dispute_resolved: "Спір врегульовано адміністратором",
+  commission_accrued: "Нараховано комісію платформи",
+};
+
+function synthesizeLegacyEvents(booking: Booking): BookingLifecycleEvent[] {
+  const list: BookingLifecycleEvent[] = [];
+  if (booking.createdAt) {
+    list.push({
+      id: `${booking.id}-created`,
+      type: "booking_created",
+      actorRole: "traveler",
+      at: booking.createdAt,
+    });
+  }
+  if (booking.hostCheckInConfirmedAt) {
+    list.push({
+      id: `${booking.id}-host-ci`,
+      type: "host_checkin_confirmed",
+      actorRole: "host",
+      at: booking.hostCheckInConfirmedAt,
+      ...(booking.hostCheckInNote ? { note: booking.hostCheckInNote } : {}),
+    });
+  }
+  if (booking.travelerCheckInConfirmedAt) {
+    list.push({
+      id: `${booking.id}-guest-ci`,
+      type: "traveler_checkin_confirmed",
+      actorRole: "traveler",
+      at: booking.travelerCheckInConfirmedAt,
+      ...(booking.travelerCheckInNote ? { note: booking.travelerCheckInNote } : {}),
+    });
+  }
+  if (booking.mutualCheckInConfirmedAt) {
+    list.push({
+      id: `${booking.id}-mutual-ci`,
+      type: "mutual_checkin_confirmed",
+      actorRole: "system",
+      at: booking.mutualCheckInConfirmedAt,
+    });
+  }
+  if (booking.hostStayConfirmedAt) {
+    list.push({
+      id: `${booking.id}-host-stay`,
+      type: "host_stay_confirmed",
+      actorRole: "host",
+      at: booking.hostStayConfirmedAt,
+      ...(booking.hostStayNote ? { note: booking.hostStayNote } : {}),
+    });
+  }
+  if (booking.travelerStayConfirmedAt) {
+    list.push({
+      id: `${booking.id}-guest-stay`,
+      type: "traveler_stay_confirmed",
+      actorRole: "traveler",
+      at: booking.travelerStayConfirmedAt,
+      ...(booking.travelerStayNote ? { note: booking.travelerStayNote } : {}),
+    });
+  }
+  if (booking.disputeOpenedAt) {
+    list.push({
+      id: `${booking.id}-dispute-open`,
+      type: "dispute_opened",
+      actorRole: "system",
+      at: booking.disputeOpenedAt,
+      ...(booking.disputeReason ? { note: booking.disputeReason } : {}),
+    });
+  }
+  if (booking.disputeResolvedAt) {
+    list.push({
+      id: `${booking.id}-dispute-resolved`,
+      type: "dispute_resolved",
+      actorRole: "admin",
+      at: booking.disputeResolvedAt,
+      ...(booking.disputeResolution ? { note: booking.disputeResolution } : {}),
+    });
+  }
+  return list.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** Collapsible chronological lifecycle event timeline for a booking. */
+export function BookingLifecycleTimeline({
+  booking,
+  defaultOpen = false,
+}: {
+  booking: Booking;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const events = useMemo(() => {
+    const raw =
+      booking.lifecycleEvents && booking.lifecycleEvents.length > 0
+        ? booking.lifecycleEvents
+        : synthesizeLegacyEvents(booking);
+    return [...raw].sort((a, b) => a.at.localeCompare(b.at));
+  }, [booking]);
+
+  if (events.length === 0) return null;
+
+  return (
+    <div
+      data-testid={`booking-timeline-${booking.id}`}
+      className="rounded-xl border border-neutral-200/70 bg-neutral-50/60"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex min-h-[38px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-neutral-700 hover:text-neutral-950"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <History className="size-3.5 text-[#0F4C45]" />
+          Історія подій ({events.length})
+        </span>
+        {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+      </button>
+
+      {open && (
+        <ol className="space-y-2 border-t border-neutral-200/70 px-3.5 py-3 text-xs">
+          {events.map((ev) => (
+            <li key={ev.id} className="flex items-start gap-2.5">
+              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#0F4C45]" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-neutral-900">
+                    {EVENT_LABELS[ev.type] ?? ev.type}
+                  </span>
+                  <span className="text-[11px] text-neutral-500">
+                    {ACTOR_LABELS[ev.actorRole] ?? ev.actorRole}
+                  </span>
+                  <span className="text-[11px] text-neutral-400 tabular-nums">
+                    {fmtDateTimeShort(ev.at)}
+                  </span>
+                </div>
+                {ev.note && (
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600">{ev.note}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 
 export function ListingStatusLabel({ status }: { status: ListingStatus }) {
   const tone: "neutral" | "positive" | "warning" | "danger" | "info" =

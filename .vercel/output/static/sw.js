@@ -128,6 +128,8 @@ self.addEventListener("push", (event) => {
     title: "ROVVELA",
     body: "Нове сповіщення у вашому кабінеті ROVVELA.",
     url: "/account/notifications",
+    tag: "rovvela-notification",
+    bookingId: null,
   };
   if (event.data) {
     try {
@@ -138,35 +140,46 @@ self.addEventListener("push", (event) => {
       if (text) data.body = text;
     }
   }
+  const safeUrl =
+    typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//")
+      ? data.url
+      : "/account/notifications";
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
       icon: "/pwa-192x192.png",
       badge: "/pwa-192x192.png",
-      tag: data.tag || "rovvela-notification",
-      data: { url: data.url || "/account/notifications" },
+      tag: data.tag || (data.bookingId ? `rovvela-${data.bookingId}` : "rovvela-notification"),
+      renotify: false,
+      data: { url: safeUrl, bookingId: data.bookingId || null },
     }),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl =
+  const rawUrl =
     (event.notification.data && event.notification.data.url) || "/account/notifications";
+  const safeRelativeUrl =
+    typeof rawUrl === "string" && rawUrl.startsWith("/") && !rawUrl.startsWith("//")
+      ? rawUrl
+      : "/account/notifications";
+  const targetAbsoluteUrl = new URL(safeRelativeUrl, self.location.origin).toString();
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ("focus" in client) {
-          client.focus();
-          if ("navigate" in client) {
-            return client.navigate(targetUrl);
-          }
-          return client;
+        if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          return client.focus().then((focused) => {
+            if (focused && "navigate" in focused) {
+              return focused.navigate(targetAbsoluteUrl);
+            }
+            return focused;
+          });
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(targetAbsoluteUrl);
       }
       return undefined;
     }),

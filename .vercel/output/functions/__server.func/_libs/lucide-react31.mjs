@@ -5,19 +5,19 @@ import { t as createLucideIcon } from "./lucide-react.mjs";
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var ExternalLink = createLucideIcon("external-link", [
+var Download = createLucideIcon("download", [
 	["path", {
-		d: "M15 3h6v6",
-		key: "1q9fwt"
+		d: "M12 15V3",
+		key: "m9g1x1"
 	}],
 	["path", {
-		d: "M10 14 21 3",
-		key: "gplh6r"
+		d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+		key: "ih7n3h"
 	}],
 	["path", {
-		d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
-		key: "a6xqqp"
+		d: "m7 10 5 5 5-5",
+		key: "brsn70"
 	}]
 ]);
 //#endregion
-export { ExternalLink as t };
+export { Download as t };
