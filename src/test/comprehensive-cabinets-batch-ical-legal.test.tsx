@@ -595,7 +595,8 @@ describe("ROVVELA Comprehensive Upgrade — Cabinets, Batch Commissions, Admin E
     expect(allLegalText).toMatch(/самостійне зобов’язання перед ROVVELA зі сплати комісії платформи/i);
     expect(allLegalText).toMatch(/НЕ є власником, орендодавцем/i);
     expect(allLegalText).toMatch(/НЕ приймає оплату за проживання/i);
-    expect(allLegalText).toMatch(/не виступає судовим чи арбітражним органом/i);
+    expect(allLegalText).toMatch(/не виступає медіатором, судовим чи арбітражним органом/i);
+    expect(allLegalText).toMatch(/не вирішує жодних спорів/i);
     expect(allLegalText).toMatch(/пакетним \(batch\) платежем/i);
     expect(allLegalText).toMatch(/iCal/);
     expect(allLegalText).not.toMatch(/ПРОЄКТ РЕДАКЦІЇ|ліцензованим юристом України|ROVVELAA/i);

@@ -290,3 +290,76 @@ export function pickBestProfileRow<T extends ProfileLookupRowLike>(
   });
   return sorted[0] ?? null;
 }
+
+/** Canonical email of the project owner / Primary Administrator. */
+export const PRIMARY_ADMIN_EMAIL = "klapchyk@gmail.com";
+
+export function isPrimaryAdminEmail(email?: string | null): boolean {
+  return typeof email === "string" && email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL;
+}
+
+export interface AdminUserLike {
+  id?: string | null | undefined;
+  uid?: string | null | undefined;
+  email?: string | null | undefined;
+  role?: string | null | undefined;
+  status?: string | null | undefined;
+  isPrimaryAdmin?: boolean | null | undefined;
+}
+
+/**
+ * Returns true strictly for the active Primary Administrator (project owner).
+ * Checks explicit DB flag `isPrimaryAdmin` first, with safe canonical email fallback
+ * so production works seamlessly even before Migration 0018 is applied.
+ */
+export function isPrimaryAdminUser(user?: AdminUserLike | null): boolean {
+  if (!user) return false;
+  if (user.role !== "admin") return false;
+  if (user.status === "blocked") return false;
+  return Boolean(user.isPrimaryAdmin) || isPrimaryAdminEmail(user.email);
+}
+
+/**
+ * Returns true if the target account represents the Primary Administrator
+ * regardless of current status check (used to protect the owner account from any mutation/deletion).
+ */
+export function isProtectedPrimaryAdminTarget(target?: AdminUserLike | null): boolean {
+  if (!target) return false;
+  return Boolean(target.isPrimaryAdmin) || (target.role === "admin" && isPrimaryAdminEmail(target.email));
+}
+
+/**
+ * Enforces strict separation between Primary Admin and Appointed Admins:
+ * - No one can demote, block, or delete the Primary Admin or themselves.
+ * - Only the Primary Admin can appoint, demote, block, unblock, or delete another admin.
+ * - Appointed admins can manage regular travelers and hosts only.
+ */
+export function canActorManageTargetAdmin(
+  actorIsPrimaryAdmin: boolean,
+  actorUidOrId: string | null | undefined,
+  target: AdminUserLike,
+): { allowed: boolean; reason?: string } {
+  if (isProtectedPrimaryAdminTarget(target)) {
+    return {
+      allowed: false,
+      reason: "Неможливо змінювати права, блокувати або видаляти головного адміністратора.",
+    };
+  }
+  if (
+    actorUidOrId &&
+    (target.id === actorUidOrId || target.uid === actorUidOrId)
+  ) {
+    return {
+      allowed: false,
+      reason: "Неможливо змінювати власну роль адміністратора або блокувати власний акаунт.",
+    };
+  }
+  if (target.role === "admin" && !actorIsPrimaryAdmin) {
+    return {
+      allowed: false,
+      reason: "Лише головний адміністратор має право керувати іншими адміністраторами.",
+    };
+  }
+  return { allowed: true };
+}
+

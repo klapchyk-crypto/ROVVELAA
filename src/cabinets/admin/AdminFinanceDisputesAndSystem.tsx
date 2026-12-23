@@ -6,6 +6,7 @@ import {
   Edit3,
   FileText,
   History,
+  KeyRound,
   MessageSquare,
   Percent,
   RefreshCw,
@@ -39,7 +40,10 @@ import { isListingDeleted } from "@/modules/shared/rules";
 import {
   adjustCommissionEntry,
   approveCommissionSettlementClaim,
+  changeCurrentAccountPassword,
+  currentUser,
   getCommissionSettlementClaims,
+  isCurrentUserPrimaryAdmin,
   isSettlementClaimTicket,
   recordCommissionPayment,
   rejectCommissionSettlementClaim,
@@ -53,6 +57,7 @@ import {
   updateLegalDocument,
   updateSettings,
   useApp,
+  useAuthSession,
 } from "@/modules/shared/store";
 import type { CategoryId, CommissionPaymentMethod, LegalDocSlug } from "@/modules/shared/types";
 
@@ -69,6 +74,161 @@ function downloadCsvFile(filename: string, csvContent: string) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+function AdminPasswordChangeCard() {
+  const app = useApp();
+  const session = useAuthSession();
+  const me = currentUser(app);
+  const isPrimaryAdmin = isCurrentUserPrimaryAdmin(app, session);
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!currentPassword) {
+      setErrorMsg("Введіть поточний пароль для підтвердження.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setErrorMsg("Новий пароль має містити щонайменше 8 символів.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg("Новий пароль і підтвердження не збігаються.");
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setErrorMsg("Новий пароль має відрізнятися від поточного.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await changeCurrentAccountPassword(currentPassword, newPassword, confirmPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setSuccessMsg("Пароль успішно оновлено.");
+      toast.success("Пароль адміністратора успішно змінено");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Не вдалося змінити пароль.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      data-testid="admin-password-change-card"
+      className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs lg:col-span-2"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
+            <KeyRound className="size-4 text-[#0F4C45]" />
+            Безпека акаунта · Зміна пароля
+          </h2>
+          <p className="text-xs text-slate-500">
+            {me?.email ?? session.email ?? "Поточний адміністратор"} ·{" "}
+            <strong className="font-semibold text-slate-700">
+              {isPrimaryAdmin ? "Головний адміністратор" : "Адміністратор"}
+            </strong>{" "}
+            — для зміни пароля обов&apos;язково підтвердіть чинний пароль.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium text-slate-700">Поточний пароль</span>
+          <Input
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Введіть поточний пароль"
+            data-testid="admin-current-password-input"
+            className="h-11 rounded-xl bg-white"
+            disabled={submitting}
+          />
+        </label>
+
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium text-slate-700">Новий пароль</span>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Мінімум 8 символів"
+            data-testid="admin-new-password-input"
+            className="h-11 rounded-xl bg-white"
+            disabled={submitting}
+          />
+        </label>
+
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium text-slate-700">Підтвердіть новий пароль</span>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Повторіть новий пароль"
+            data-testid="admin-confirm-password-input"
+            className="h-11 rounded-xl bg-white"
+            disabled={submitting}
+          />
+        </label>
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          data-testid="admin-password-error"
+          className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div
+          role="status"
+          data-testid="admin-password-success"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-900"
+        >
+          {successMsg}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-500">
+          Використовуйте надійний пароль від 8 символів. Зміна діє лише для вашого власного акаунта.
+        </p>
+        <Button
+          type="submit"
+          disabled={submitting}
+          data-testid="admin-change-password-submit"
+          className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
+        >
+          {submitting ? "Оновлення..." : "Змінити пароль"}
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -1795,9 +1955,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         </div>
       )}
 
-      {/* TAB 3: PLATFORM SETTINGS, OPERATOR REQUISITES, CATEGORIES & REGIONS */}
+      {/* TAB 3: PLATFORM SETTINGS, ACCOUNT SECURITY, OPERATOR REQUISITES, CATEGORIES & REGIONS */}
       {tab === "settings" && (
         <div className="grid gap-6 lg:grid-cols-2">
+          <AdminPasswordChangeCard />
           <form
             onSubmit={handleSaveSettings}
             className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"

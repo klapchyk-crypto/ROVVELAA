@@ -598,6 +598,7 @@ export async function cleanupTestDataRemote(): Promise<TestCleanupResult> {
 export interface ServerAdminAccessResult {
   authorized: boolean;
   verifiedByServer: boolean;
+  isPrimaryAdmin?: boolean;
   role?: string;
   error?: string;
 }
@@ -622,11 +623,17 @@ export async function verifyServerAdminAccess(): Promise<ServerAdminAccessResult
     }
     const data = (await res.json()) as {
       authorized?: boolean;
+      isPrimaryAdmin?: boolean;
       role?: string;
       error?: string;
     };
     if (res.ok && data.authorized === true) {
-      return { authorized: true, verifiedByServer: true, role: data.role ?? "admin" };
+      return {
+        authorized: true,
+        verifiedByServer: true,
+        isPrimaryAdmin: Boolean(data.isPrimaryAdmin),
+        role: data.role ?? "admin",
+      };
     }
     return {
       authorized: false,
@@ -702,3 +709,62 @@ export async function triggerAutomationRunRemote(referenceDate?: string): Promis
     ...(data.note ? { note: data.note } : {}),
   };
 }
+
+export type AdminManageAction = "grant" | "revoke" | "block" | "unblock" | "delete";
+
+export interface AdminManageRemoteResult {
+  ok: boolean;
+  persistedByServer: boolean;
+  role?: "traveler" | "host" | "admin";
+  canHost?: boolean;
+  status?: "active" | "blocked";
+  deleted?: boolean;
+  error?: string;
+}
+
+/**
+ * Calls server-authoritative POST /api/admin/admins (Primary Admin only).
+ * Returns `persistedByServer: false` ONLY when server route is unavailable (404 / static SPA / unconfigured DB),
+ * while strictly throwing on HTTP 400/401/403/409 security or validation rejections.
+ */
+export async function requestAdminManageAction(payload: {
+  userId: string;
+  action: AdminManageAction;
+  reason?: string;
+}): Promise<AdminManageRemoteResult> {
+  if (IS_STATIC_SPA) {
+    return { ok: false, persistedByServer: false };
+  }
+  const res = await fetch("/api/admin/admins", {
+    method: "POST",
+    headers: await buildAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = await readJsonSafely<{
+    ok?: boolean;
+    role?: "traveler" | "host" | "admin";
+    canHost?: boolean;
+    status?: "active" | "blocked";
+    deleted?: boolean;
+    fallbackAllowed?: boolean;
+    error?: string;
+  }>(res);
+  if (res.status === 404 || !data) {
+    return { ok: false, persistedByServer: false };
+  }
+  if (res.status === 503 && data.fallbackAllowed) {
+    return { ok: false, persistedByServer: false };
+  }
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || "Недостатньо прав або помилка керування адміністраторами.");
+  }
+  return {
+    ok: true,
+    persistedByServer: true,
+    ...(data.role ? { role: data.role } : {}),
+    ...(typeof data.canHost === "boolean" ? { canHost: data.canHost } : {}),
+    ...(data.status ? { status: data.status } : {}),
+    ...(data.deleted ? { deleted: true } : {}),
+  };
+}
+

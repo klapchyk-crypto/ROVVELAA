@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
+  changeUserPasswordWithCurrent,
   getCurrentAuthUser,
   isSupabaseConfigured,
   logOut,
@@ -21,6 +22,7 @@ import {
 import {
   dispatchEmailNotification,
   dispatchPushNotification,
+  requestAdminManageAction,
   requestServerRefund,
 } from "@/lib/commercial-client";
 import { showBrowserNotification } from "@/lib/pwa";
@@ -44,9 +46,13 @@ import {
   validatePayoutRequisites,
 } from "./pricing";
 import {
+  canActorManageTargetAdmin,
   DECISIONS,
   evaluateListingSafety,
   isListingDeleted,
+  isPrimaryAdminEmail,
+  isPrimaryAdminUser,
+  isProtectedPrimaryAdminTarget,
   isVisibleToTravelers,
   validateForm,
   type Decision,
@@ -275,6 +281,7 @@ const INITIAL_AUTH: AuthSession = {
   displayName: null,
   photoURL: null,
   isAdmin: false,
+  isPrimaryAdmin: false,
   accountRole: null,
   canHost: false,
   isTester: false,
@@ -458,7 +465,13 @@ export function getAuthSession(): AuthSession {
 
 export function setAuthSessionForTests(patch: Partial<AuthSession>): void {
   if (!isTestEnvironment()) return;
-  authSession = { ...authSession, ...patch };
+  const merged: AuthSession = { ...authSession, ...patch };
+  if (patch.isPrimaryAdmin === undefined) {
+    merged.isPrimaryAdmin = Boolean(
+      merged.isAdmin && isPrimaryAdminEmail(merged.email),
+    );
+  }
+  authSession = merged;
   activeAuthUser = authSession.uid
     ? {
         uid: authSession.uid,
@@ -714,6 +727,7 @@ export async function refreshFromSupabase() {
         displayName: userSnapshot.displayName,
         photoURL: userSnapshot.photoURL,
         isAdmin: loadedData.isAdmin,
+        isPrimaryAdmin: Boolean(loadedData.isPrimaryAdmin),
         accountRole,
         canHost,
         isTester: Boolean(loadedData.isAdmin || loadedData.currentUserRecord.isTester),
@@ -941,6 +955,60 @@ export async function completePasswordReset(newPassword: string): Promise<void> 
   emitAuth();
 }
 
+let passwordChangeHandlerForTests:
+  | ((currentPassword: string, newPassword: string) => Promise<void>)
+  | null = null;
+
+/** Test-only hook for verifying self-service password change without hitting live Supabase Auth. */
+export function setPasswordChangeHandlerForTests(
+  handler: ((currentPassword: string, newPassword: string) => Promise<void>) | null,
+): void {
+  if (!isTestEnvironment()) return;
+  passwordChangeHandlerForTests = handler;
+}
+
+/**
+ * Allows an authenticated administrator (or signed-in user) to change their own password
+ * after confirming their current password. Never logs or stores plaintext passwords.
+ */
+export async function changeCurrentAccountPassword(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string,
+): Promise<void> {
+  assertVerifiedSession();
+  if (!currentPassword) {
+    throw new Error("Введіть поточний пароль для підтвердження.");
+  }
+  if (newPassword.length < 8) {
+    throw new Error("Новий пароль має містити щонайменше 8 символів.");
+  }
+  if (newPassword !== confirmPassword) {
+    throw new Error("Новий пароль і підтвердження не збігаються.");
+  }
+  if (newPassword === currentPassword) {
+    throw new Error("Новий пароль має відрізнятися від поточного.");
+  }
+
+  if (isTestEnvironment() && passwordChangeHandlerForTests) {
+    await passwordChangeHandlerForTests(currentPassword, newPassword);
+  } else {
+    await changeUserPasswordWithCurrent(currentPassword, newPassword);
+  }
+
+  let auditEntry: AuditEntry | undefined;
+  setState((s) => {
+    const me = currentUser(s);
+    const targetLabel = me ? `${me.name} (${me.email})` : authSession.email ?? "Адміністратор";
+    auditEntry = makeAuditEntry(s, "Змінено пароль власного акаунта", targetLabel);
+    return audit(s, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (canWriteSupabase() && auditEntry && authSession.uid) {
+    void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
+  }
+}
+
 export async function registerWithEmailAccount(
   name: string,
   email: string,
@@ -1134,6 +1202,27 @@ function isAdminActor(s: AppState): boolean {
     return s.role === "admin" || authSession.isAdmin;
   }
   return Boolean(authSession.isAdmin);
+}
+
+/**
+ * Returns true strictly when the currently signed-in user is the active Primary Administrator
+ * (project owner), who exclusively holds rights to appoint, revoke, block, or delete other admins.
+ */
+export function isCurrentUserPrimaryAdmin(
+  s: AppState = getState(),
+  session: AuthSession = authSession,
+): boolean {
+  const me = currentUser(s);
+  if (isTestEnvironment()) {
+    const activeAdmin = Boolean(session.isAdmin || s.role === "admin");
+    if (!activeAdmin) return false;
+    if (session.isPrimaryAdmin === true) return true;
+    if (session.isPrimaryAdmin === false) return false;
+    if (isPrimaryAdminUser(me)) return true;
+    return isPrimaryAdminEmail(session.email);
+  }
+  if (!session.isAdmin) return false;
+  return Boolean(session.isPrimaryAdmin) || isPrimaryAdminUser(me);
 }
 
 function assertCanManageListing(s: AppState, listing: Listing): void {
@@ -3305,13 +3394,137 @@ export const adminDeleteBooking = (bookingId: string, reason = ""): Promise<void
 };
 
 /**
- * Safely deletes a test or erroneous user account as admin.
- * Strictly blocks deleting admins, current user, or users with real listings/bookings/financial history.
+ * Primary Administrator only: grants or revokes standard administrator access for a registered user.
+ * - Only the Primary Admin can appoint or demote administrators.
+ * - The Primary Admin account itself and the caller's own account can never be demoted.
+ * - Appointed admins receive full standard admin capabilities (`role: "admin"`, `canHost: true`).
+ */
+export async function setUserAdminRole(
+  userId: string,
+  makeAdmin: boolean,
+  reason = "",
+): Promise<void> {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  if (!isCurrentUserPrimaryAdmin(getState(), authSession)) {
+    throw new Error(
+      "Лише головний адміністратор має право призначати або знімати роль адміністратора.",
+    );
+  }
+
+  let prevUser: User | undefined;
+  let nextRole: Role = "traveler";
+  let nextCanHost = false;
+  let nextActivity: User["activity"] | undefined;
+  let auditEntry: AuditEntry | undefined;
+  const cleanReason = reason.trim();
+
+  setState((s) => {
+    const target = s.users.find((u) => u.id === userId || u.uid === userId);
+    if (!target) {
+      throw new Error("Користувача не знайдено.");
+    }
+    const me = currentUser(s);
+    const actorId = authSession.uid ?? me?.id;
+    const perm = canActorManageTargetAdmin(true, actorId, target);
+    if (!perm.allowed) {
+      throw new Error(perm.reason ?? "Неможливо змінити роль цього облікового запису.");
+    }
+    if (makeAdmin) {
+      if (target.status === "blocked") {
+        throw new Error(
+          "Спочатку розблокуйте користувача перед призначенням адміністратором.",
+        );
+      }
+      if (target.role === "admin") {
+        throw new Error("Цей користувач уже має роль адміністратора.");
+      }
+      nextRole = "admin";
+      nextCanHost = true;
+    } else {
+      if (target.role !== "admin") {
+        throw new Error("Цей користувач не є адміністратором.");
+      }
+      const uidMatch = target.uid ?? target.id;
+      const hasActiveListings = s.listings.some(
+        (l) => !isListingDeleted(l) && (l.hostId === target.id || l.hostUid === uidMatch),
+      );
+      nextRole = hasActiveListings ? "host" : "traveler";
+      nextCanHost = hasActiveListings;
+    }
+
+    prevUser = target;
+    const note = makeAdmin
+      ? `Призначено адміністратором ROVVELA${cleanReason ? `: ${cleanReason}` : ""}`
+      : `Знято роль адміністратора${cleanReason ? `: ${cleanReason}` : ""}`;
+    nextActivity = [{ at: now(), text: note }, ...target.activity];
+
+    const nextState: AppState = {
+      ...s,
+      users: s.users.map((u) =>
+        u.id === target.id
+          ? {
+              ...u,
+              role: nextRole,
+              canHost: nextCanHost,
+              activity: nextActivity ?? u.activity,
+            }
+          : u,
+      ),
+    };
+    auditEntry = makeAuditEntry(
+      nextState,
+      makeAdmin ? "Призначено адміністратора" : "Знято роль адміністратора",
+      `${target.name} (${target.email})${cleanReason ? ` — ${cleanReason}` : ""}`,
+    );
+    return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (prevUser && canWriteSupabase()) {
+    const snapshot = prevUser;
+    try {
+      const remote = await requestAdminManageAction({
+        userId: snapshot.id,
+        action: makeAdmin ? "grant" : "revoke",
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      });
+      if (!remote.persistedByServer) {
+        await persistUserFields(snapshot.id, {
+          role: nextRole,
+          canHost: nextCanHost,
+          ...(nextActivity ? { activity: nextActivity } : {}),
+        });
+        if (auditEntry && authSession.uid) {
+          void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
+        }
+      }
+    } catch (err) {
+      setState((s) => ({
+        ...s,
+        users: s.users.map((u) => (u.id === snapshot.id ? snapshot : u)),
+      }));
+      reportAsyncError(
+        err,
+        makeAdmin
+          ? "Не вдалося призначити адміністратора"
+          : "Не вдалося зняти роль адміністратора",
+      );
+      await refreshFromSupabase();
+      throw err;
+    }
+  }
+}
+
+/**
+ * Safely deletes a user account as admin.
+ * - Never allows deleting the Primary Admin or the current active account.
+ * - Only the Primary Admin may delete an appointed administrator.
+ * - Strictly blocks deleting users with real listings, bookings, or commission history.
  */
 export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
   assertCommercialWriteAllowed({ adminOnly: true });
   let prevUser: User | undefined;
   let removed = false;
+  let targetWasAdmin = false;
   let auditEntry: AuditEntry | undefined;
   const cleanReason = reason.trim();
 
@@ -3321,13 +3534,13 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
       throw new Error("Користувача не знайдено");
     }
     const me = currentUser(s);
-    if (
-      target.role === "admin" ||
-      target.id === me?.id ||
-      (authSession.uid && (target.id === authSession.uid || target.uid === authSession.uid))
-    ) {
+    const actorIsPrimary = isCurrentUserPrimaryAdmin(s, authSession);
+    const actorId = authSession.uid ?? me?.id;
+    const perm = canActorManageTargetAdmin(actorIsPrimary, actorId, target);
+    if (!perm.allowed) {
       throw new Error(
-        "Неможливо видалити обліковий запис адміністратора або поточний активний акаунт.",
+        perm.reason ??
+          "Неможливо видалити обліковий запис адміністратора або поточний активний акаунт.",
       );
     }
 
@@ -3369,6 +3582,7 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
     }
 
     prevUser = target;
+    targetWasAdmin = target.role === "admin";
     removed = true;
     const next: AppState = {
       ...s,
@@ -3379,7 +3593,7 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
     };
     auditEntry = makeAuditEntry(
       next,
-      "Видалено обліковий запис користувача",
+      targetWasAdmin ? "Видалено адміністратора" : "Видалено обліковий запис користувача",
       `${target.name} (${target.email})${cleanReason ? ` — ${cleanReason}` : ""}`,
     );
     return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
@@ -3387,11 +3601,23 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
 
   if (removed && prevUser && canWriteSupabase()) {
     const deletedSnapshot = prevUser;
-    return persistAdminDeleteUser(
-      deletedSnapshot.id,
-      auditEntry,
-      authSession.uid ?? undefined,
-    ).catch(async (err) => {
+    const persistDeletion = async () => {
+      if (targetWasAdmin) {
+        const remote = await requestAdminManageAction({
+          userId: deletedSnapshot.id,
+          action: "delete",
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        });
+        if (remote.persistedByServer) return;
+      }
+      await persistAdminDeleteUser(
+        deletedSnapshot.id,
+        auditEntry,
+        authSession.uid ?? undefined,
+      );
+    };
+
+    return persistDeletion().catch(async (err) => {
       setState((s) => ({
         ...s,
         users: s.users.some((u) => u.id === deletedSnapshot.id)
@@ -3408,12 +3634,24 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
 
 export const setUserStatus = (id: string, status: User["status"], reason: string) => {
   assertCommercialWriteAllowed({ adminOnly: true });
+  let prevUser: User | undefined;
+  let targetIsAdmin = false;
   let activity: User["activity"] | undefined;
   let auditEntry: AuditEntry | undefined;
 
   setState((s) => {
     const u = s.users.find((x) => x.id === id);
     if (!u) return s;
+    const me = currentUser(s);
+    const actorIsPrimary = isCurrentUserPrimaryAdmin(s, authSession);
+    const actorId = authSession.uid ?? me?.id;
+    const perm = canActorManageTargetAdmin(actorIsPrimary, actorId, u);
+    if (!perm.allowed) {
+      throw new Error(perm.reason ?? "Недостатньо прав для зміни статусу цього користувача.");
+    }
+
+    prevUser = u;
+    targetIsAdmin = u.role === "admin";
     const text = status === "blocked" ? `Доступ заблоковано: ${reason}` : "Доступ відновлено";
     activity = [{ at: now(), text }, ...u.activity];
     const next = {
@@ -3430,13 +3668,30 @@ export const setUserStatus = (id: string, status: User["status"], reason: string
     return audit(next, auditEntry.action, auditEntry.target, "success", auditEntry);
   });
 
-  if (canWriteSupabase() && activity) {
-    void persistUserFields(id, { status, activity }).catch((err) =>
-      reportAsyncError(err, "Не вдалося змінити статус користувача"),
-    );
-    if (auditEntry && authSession.uid) {
-      void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
-    }
+  if (canWriteSupabase() && activity && prevUser) {
+    const snapshot = prevUser;
+    const activitySnapshot = activity;
+    const persistStatus = async () => {
+      if (targetIsAdmin) {
+        const remote = await requestAdminManageAction({
+          userId: id,
+          action: status === "blocked" ? "block" : "unblock",
+          reason,
+        });
+        if (remote.persistedByServer) return;
+      }
+      await persistUserFields(id, { status, activity: activitySnapshot });
+      if (auditEntry && authSession.uid) {
+        void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
+      }
+    };
+    void persistStatus().catch((err) => {
+      setState((s) => ({
+        ...s,
+        users: s.users.map((x) => (x.id === snapshot.id ? snapshot : x)),
+      }));
+      reportAsyncError(err, "Не вдалося змінити статус користувача");
+    });
   }
 };
 
@@ -7846,6 +8101,12 @@ export function setHostCommissionOverride(
   setState((s) => {
     const host = s.users.find((u) => u.id === hostId || u.uid === hostId);
     if (!host) throw new Error("Власника не знайдено.");
+    if (
+      (host.role === "admin" || isProtectedPrimaryAdminTarget(host)) &&
+      !isCurrentUserPrimaryAdmin(s, authSession)
+    ) {
+      throw new Error("Лише головний адміністратор може змінювати налаштування іншого адміністратора.");
+    }
     resolvedHostId = host.id;
     const actor = currentUser(s)?.name ?? "Адміністратор";
     const ts = now();
@@ -7913,6 +8174,12 @@ export function setHostBookingRestriction(
   setState((s) => {
     const host = s.users.find((u) => u.id === hostId || u.uid === hostId);
     if (!host) throw new Error("Власника не знайдено.");
+    if (isProtectedPrimaryAdminTarget(host)) {
+      throw new Error("Неможливо обмежувати головного адміністратора.");
+    }
+    if (host.role === "admin" && !isCurrentUserPrimaryAdmin(s, authSession)) {
+      throw new Error("Лише головний адміністратор може обмежувати іншого адміністратора.");
+    }
     targetHost = host;
     const ts = now();
     const nextUsers = s.users.map((u) => {

@@ -1387,6 +1387,48 @@ export async function updateUserPassword(newPassword: string): Promise<void> {
   }
 }
 
+/**
+ * Secure self-service password change:
+ * 1. Reads the currently authenticated user email from Supabase session (never trusts form input).
+ * 2. Verifies the current password via Supabase Auth re-authentication before allowing a change.
+ * 3. Updates the user's password only if current password verification succeeds.
+ */
+export async function changeUserPasswordWithCurrent(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  if (!currentPassword) {
+    throw new Error("Введіть поточний пароль для підтвердження.");
+  }
+  if (newPassword.length < 8) {
+    throw new Error("Новий пароль має містити щонайменше 8 символів.");
+  }
+  if (newPassword === currentPassword) {
+    throw new Error("Новий пароль має відрізнятися від поточного.");
+  }
+  const client = await requireClient();
+  const { data: userData, error: userErr } = await client.auth.getUser();
+  const email = userData.user?.email?.trim();
+  if (userErr || !email) {
+    throw new Error("Не вдалося підтвердити поточну сесію. Увійдіть повторно.");
+  }
+  const { error: verifyErr } = await client.auth.signInWithPassword({
+    email,
+    password: currentPassword,
+  });
+  if (verifyErr) {
+    const raw = (verifyErr.message ?? "").toLowerCase();
+    if (raw.includes("invalid login") || raw.includes("invalid credentials")) {
+      throw new Error("Невірний поточний пароль.");
+    }
+    throw new Error(formatAuthError(verifyErr));
+  }
+  const { error: updateErr } = await client.auth.updateUser({ password: newPassword });
+  if (updateErr) {
+    throw new Error(formatAuthError(updateErr));
+  }
+}
+
 export async function reloadCurrentUser(): Promise<SupabaseAuthUser | null> {
   const client = getSupabaseBrowserClient();
   if (!client) return null;

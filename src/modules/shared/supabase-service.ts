@@ -6,9 +6,9 @@ import {
   type SupabaseAuthUser,
 } from "@/lib/supabase";
 import { addDays, toISODate } from "./format";
-import { DEFAULT_LEGAL_DOCS } from "./legal-defaults";
+import { DEFAULT_LEGAL_DOCS, getLegalDocList } from "./legal-defaults";
 import { resolveListingPhotoUrl } from "./photos";
-import { pickBestProfileRow } from "./rules";
+import { isPrimaryAdminEmail, isPrimaryAdminUser, pickBestProfileRow } from "./rules";
 import { buildSeed, isDemoEmail, isLegacyDemoListingId } from "./seed";
 import type {
   AppNotification,
@@ -73,14 +73,18 @@ function mapProfileRow(row: Record<string, unknown>): User {
   const id = String(row["id"] ?? "");
   const authUid = typeof row["auth_user_id"] === "string" ? row["auth_user_id"] : undefined;
   const role = (row["role"] === "admin" || row["role"] === "host" ? row["role"] : "traveler") as Role;
+  const email = String(row["email"] ?? "");
+  const isPrimaryAdmin =
+    role === "admin" && (Boolean(row["is_primary_admin"]) || isPrimaryAdminEmail(email));
   const canHost = Boolean(row["can_host"]) || role === "host" || role === "admin";
   return {
     id,
     ...(authUid ? { uid: authUid } : {}),
     name: String(row["full_name"] ?? ""),
-    email: String(row["email"] ?? ""),
+    email,
     phone: String(row["phone"] ?? ""),
     role,
+    ...(isPrimaryAdmin ? { isPrimaryAdmin: true } : {}),
     canHost,
     status: row["status"] === "blocked" ? "blocked" : "active",
     city: String(row["city"] ?? ""),
@@ -718,7 +722,7 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
         : fallback.regions,
     legalDocs:
       Array.isArray(row["legal_docs"]) && row["legal_docs"].length > 0
-        ? (row["legal_docs"] as LegalDocument[])
+        ? getLegalDocList(row["legal_docs"] as LegalDocument[])
         : DEFAULT_LEGAL_DOCS,
   };
 }
@@ -948,6 +952,7 @@ export async function loadPublicCatalog(): Promise<PublicCatalogLoadResult> {
 export interface AuthenticatedLoadResult {
   dbSeeded: boolean;
   isAdmin: boolean;
+  isPrimaryAdmin?: boolean;
   currentUserRecord: User;
   favorites: string[];
   draft: Draft | null;
@@ -1027,6 +1032,7 @@ export async function loadAuthenticatedUserData(
       };
 
   const isAdmin = currentUserRecord.role === "admin" && currentUserRecord.status === "active";
+  const isPrimaryAdmin = isAdmin && isPrimaryAdminUser(currentUserRecord);
   const rawDraft = profileRow ? (profileRow as Record<string, unknown>)["draft"] : null;
   const draft =
     rawDraft &&
@@ -1266,6 +1272,7 @@ export async function loadAuthenticatedUserData(
   return {
     dbSeeded,
     isAdmin,
+    isPrimaryAdmin,
     currentUserRecord,
     favorites,
     draft,

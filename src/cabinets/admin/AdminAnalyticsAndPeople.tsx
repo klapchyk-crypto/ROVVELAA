@@ -4,13 +4,17 @@ import {
   ArrowRight,
   Ban,
   CheckCircle2,
+  Crown,
   Download,
+  Lock,
   Percent,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserCheck,
+  UserMinus,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
@@ -34,15 +38,18 @@ import {
   calcControlCommissionMetrics,
   calcHostCommissionSummary,
 } from "@/modules/shared/pricing";
-import { isListingDeleted } from "@/modules/shared/rules";
+import { isListingDeleted, isProtectedPrimaryAdminTarget } from "@/modules/shared/rules";
 import {
   adminDeleteUser,
   currentUser,
+  isCurrentUserPrimaryAdmin,
   runStayAndCommissionAutomation,
   setHostBookingRestriction,
   setHostCommissionOverride,
+  setUserAdminRole,
   setUserStatus,
   useApp,
+  useAuthSession,
 } from "@/modules/shared/store";
 import type { User } from "@/modules/shared/types";
 
@@ -545,10 +552,17 @@ type UserRoleFilter = "all" | "host" | "traveler" | "admin" | "debtors" | "block
 
 function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }) {
   const app = useApp();
+  const session = useAuthSession();
   const me = currentUser(app);
+  const viewerIsPrimaryAdmin = isCurrentUserPrimaryAdmin(app, session);
   const [filter, setFilter] = useState<UserRoleFilter>(initialFilter);
   const [query, setQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmAdminRole, setConfirmAdminRole] = useState<{
+    userId: string;
+    makeAdmin: boolean;
+  } | null>(null);
+  const [adminActionBusyId, setAdminActionBusyId] = useState<string | null>(null);
 
   // Inline commission editor state
   const [editingRateUserId, setEditingRateUserId] = useState<string | null>(null);
@@ -668,6 +682,29 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
     }
   };
 
+  const handleSetAdminRole = async (u: User, makeAdmin: boolean) => {
+    setAdminActionBusyId(u.id);
+    try {
+      await setUserAdminRole(u.id, makeAdmin);
+      setConfirmAdminRole(null);
+      toast.success(
+        makeAdmin
+          ? `${u.name} призначено адміністратором ROVVELA`
+          : `З ${u.name} знято роль адміністратора`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : makeAdmin
+            ? "Не вдалося призначити адміністратора"
+            : "Не вдалося зняти роль адміністратора",
+      );
+    } finally {
+      setAdminActionBusyId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -712,32 +749,73 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
         />
       </div>
 
+      {filter === "admin" && (
+        <div
+          data-testid="admin-hierarchy-banner"
+          className="flex items-start gap-3 rounded-2xl border border-slate-200/80 bg-white/85 px-4 py-3.5 text-sm text-slate-700 shadow-xs"
+        >
+          {viewerIsPrimaryAdmin ? (
+            <Crown className="mt-0.5 size-4 shrink-0 text-amber-600" />
+          ) : (
+            <Lock className="mt-0.5 size-4 shrink-0 text-slate-500" />
+          )}
+          <p>
+            {viewerIsPrimaryAdmin
+              ? "Ви увійшли як головний адміністратор. Ви можете призначати зареєстрованих користувачів адміністраторами, знімати роль адміністратора, блокувати або видаляти призначених адміністраторів."
+              : "У вас стандартний доступ адміністратора до всіх розділів панелі. Призначення нових адміністраторів, зняття ролей та керування доступом інших адміністраторів доступні лише головному адміністратору."}
+          </p>
+        </div>
+      )}
+
       <div className="divide-y divide-slate-200/70 overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-xs">
         {filtered.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">Користувачів не знайдено.</div>
         ) : (
           filtered.map((u) => {
             const isSelf = me?.id === u.id || (me?.uid && u.uid === me.uid);
+            const targetIsPrimaryAdmin = isProtectedPrimaryAdminTarget(u);
+            const targetIsAdmin = u.role === "admin";
+            const canManageTarget =
+              !isSelf && !targetIsPrimaryAdmin && (!targetIsAdmin || viewerIsPrimaryAdmin);
+            const canManageHostSettings =
+              !targetIsPrimaryAdmin && (!targetIsAdmin || viewerIsPrimaryAdmin);
             const isHostCapable = u.role === "host" || Boolean(u.canHost);
             const fin = hostDebtByUserId.get(u.id);
             const hasOverride = typeof u.commissionOverridePct === "number";
             const effPct = hasOverride ? u.commissionOverridePct! : app.settings.commissionPct;
+            const confirmingAdminGrant =
+              confirmAdminRole?.userId === u.id && confirmAdminRole.makeAdmin === true;
+            const confirmingAdminRevoke =
+              confirmAdminRole?.userId === u.id && confirmAdminRole.makeAdmin === false;
+            const adminBusy = adminActionBusyId === u.id;
 
             return (
-              <div key={u.id} className="space-y-3 p-5">
+              <div key={u.id} data-testid={`user-row-${u.id}`} className="space-y-3 p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-display text-base font-semibold text-slate-950">
                         {u.name}
                       </p>
-                      <span className="text-xs font-medium text-slate-500">
-                        {u.role === "admin"
-                          ? "Адмін"
-                          : isHostCapable
-                            ? "Власник"
-                            : "Мандрівник"}
-                      </span>
+                      {targetIsPrimaryAdmin ? (
+                        <span
+                          data-testid={`primary-admin-badge-${u.id}`}
+                          className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900"
+                        >
+                          <Crown className="size-3" /> Головний адмін
+                        </span>
+                      ) : targetIsAdmin ? (
+                        <span
+                          data-testid={`admin-role-badge-${u.id}`}
+                          className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-xs font-semibold text-white"
+                        >
+                          <ShieldCheck className="size-3" /> Адмін
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500">
+                          {isHostCapable ? "Власник" : "Мандрівник"}
+                        </span>
+                      )}
                       {u.status === "blocked" && (
                         <span className="text-xs font-semibold text-red-700">· Заблоковано</span>
                       )}
@@ -778,7 +856,7 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                    {isHostCapable && (
+                    {isHostCapable && canManageHostSettings && (
                       <>
                         <Button
                           type="button"
@@ -829,12 +907,97 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                       </>
                     )}
 
-                    {!isSelf && (
+                    {/* Primary Admin exclusive controls: appoint or revoke administrator role */}
+                    {viewerIsPrimaryAdmin && !isSelf && !targetIsPrimaryAdmin && (
+                      <>
+                        {!targetIsAdmin && u.status === "active" && (
+                          confirmingAdminGrant ? (
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={adminBusy}
+                                data-testid={`confirm-grant-admin-btn-${u.id}`}
+                                onClick={() => void handleSetAdminRole(u, true)}
+                                className="h-9 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                              >
+                                Підтвердити адміна
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setConfirmAdminRole(null)}
+                                className="h-9 rounded-xl"
+                              >
+                                Ні
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-testid={`grant-admin-btn-${u.id}`}
+                              onClick={() =>
+                                setConfirmAdminRole({ userId: u.id, makeAdmin: true })
+                              }
+                              className="h-9 rounded-xl border-[#0F4C45]/30 bg-white text-[#0F4C45] hover:bg-[#0F4C45]/5"
+                            >
+                              <UserCheck className="size-3.5" /> Призначити адміном
+                            </Button>
+                          )
+                        )}
+
+                        {targetIsAdmin && (
+                          confirmingAdminRevoke ? (
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="destructive"
+                                disabled={adminBusy}
+                                data-testid={`confirm-revoke-admin-btn-${u.id}`}
+                                onClick={() => void handleSetAdminRole(u, false)}
+                                className="h-9 rounded-xl"
+                              >
+                                Зняти роль
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setConfirmAdminRole(null)}
+                                className="h-9 rounded-xl"
+                              >
+                                Ні
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              data-testid={`revoke-admin-btn-${u.id}`}
+                              onClick={() =>
+                                setConfirmAdminRole({ userId: u.id, makeAdmin: false })
+                              }
+                              className="h-9 rounded-xl border-amber-300 bg-white text-amber-900 hover:bg-amber-50"
+                            >
+                              <UserMinus className="size-3.5" /> Зняти адміна
+                            </Button>
+                          )
+                        )}
+                      </>
+                    )}
+
+                    {canManageTarget ? (
                       <>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
+                          data-testid={`toggle-block-btn-${u.id}`}
                           onClick={() => handleToggleBlock(u)}
                           className="h-9 rounded-xl bg-white"
                         >
@@ -855,6 +1018,7 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                               type="button"
                               size="sm"
                               variant="destructive"
+                              data-testid={`confirm-delete-user-btn-${u.id}`}
                               onClick={() => void handleDelete(u)}
                               className="h-9 rounded-xl"
                             >
@@ -875,6 +1039,7 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                             type="button"
                             size="sm"
                             variant="ghost"
+                            data-testid={`delete-user-btn-${u.id}`}
                             onClick={() => setConfirmDeleteId(u.id)}
                             className="h-9 rounded-xl text-red-700 hover:bg-red-50"
                             aria-label="Видалити користувача"
@@ -883,6 +1048,19 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                           </Button>
                         )}
                       </>
+                    ) : (
+                      !isSelf &&
+                      (targetIsPrimaryAdmin || targetIsAdmin) && (
+                        <span
+                          data-testid={`protected-admin-label-${u.id}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500"
+                        >
+                          <Lock className="size-3.5" />
+                          {targetIsPrimaryAdmin
+                            ? "Захищений акаунт власника"
+                            : "Керує головний адмін"}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>

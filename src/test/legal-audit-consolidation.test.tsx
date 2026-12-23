@@ -10,6 +10,7 @@ import {
 } from "@/modules/shared/cookie-consent";
 import {
   DEFAULT_LEGAL_DOCS,
+  getLegalDocList,
   HOST_LEGAL_SLUGS,
   LEGACY_LEGAL_SLUG_REDIRECTS,
   parseLegalDocumentContent,
@@ -100,11 +101,33 @@ describe("ROVVELA Legal Consolidation, Consent Flows & Mobile Host UX", () => {
     const bySlug = Object.fromEntries(DEFAULT_LEGAL_DOCS.map((d) => [d.slug, d]));
     expect(bySlug["terms"]?.content).toContain(platformStatusClause);
     expect(bySlug["terms"]?.content).toContain(hostCommissionClause);
+    expect(bySlug["terms"]?.content).toMatch(/не розглядає, не адмініструє і не вирішує жодних спорів між мандрівником і власником/i);
     expect(bySlug["booking-rules"]?.content).toContain(platformStatusClause);
+    expect(bySlug["booking-rules"]?.content).toMatch(/НЕ розглядає і НЕ вирішує жодних спорів між мандрівником і власником/i);
     expect(bySlug["host-terms"]?.content).toContain(platformStatusClause);
     expect(bySlug["host-terms"]?.content).toContain(hostCommissionClause);
+    expect(bySlug["host-terms"]?.content).toMatch(/не розглядає і не вирішує жодних спорів між Власником і мандрівником/i);
     expect(bySlug["commission-rules"]?.content).toContain(platformStatusClause);
     expect(bySlug["commission-rules"]?.content).toContain(hostCommissionClause);
+    expect(bySlug["commission-rules"]?.content).toMatch(/не розглядає і не вирішує жодних спорів між власником і мандрівником/i);
+
+    // Stale v1.0-draft Supabase seeded rows ("ROVVELA Legal Template" with legacy escrow/dispute text)
+    // must automatically upgrade to the canonical pure-informational-platform v3.0/v4.0 documents.
+    const legacySupabaseRows = DEFAULT_LEGAL_DOCS.map((d) => ({
+      ...d,
+      version: "1.0-draft",
+      updatedBy: "ROVVELA Legal Template",
+      content: "Старий шаблон: Комісія утримується із загальної суми бронювання, медіації Платформи.",
+    }));
+    const upgraded = getLegalDocList(legacySupabaseRows);
+    const upgradedTerms = upgraded.find((d) => d.slug === "terms");
+    const upgradedCommission = upgraded.find((d) => d.slug === "commission-rules");
+    expect(upgradedTerms?.version).toBe("3.0");
+    expect(upgradedTerms?.content).toContain(platformStatusClause);
+    expect(upgradedTerms?.content).not.toMatch(/медіації Платформи/i);
+    expect(upgradedCommission?.version).toBe("4.0");
+    expect(upgradedCommission?.content).toContain(hostCommissionClause);
+    expect(upgradedCommission?.content).not.toMatch(/Комісія утримується із загальної суми/i);
 
     // Legacy & alias slugs resolve seamlessly without 404
     for (const [legacy, target] of Object.entries(LEGACY_LEGAL_SLUG_REDIRECTS)) {

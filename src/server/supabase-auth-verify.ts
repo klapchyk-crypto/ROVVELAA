@@ -1,4 +1,4 @@
-import { pickBestProfileRow } from "../modules/shared/rules";
+import { isPrimaryAdminEmail, pickBestProfileRow } from "../modules/shared/rules";
 import { getPgAdmin } from "./pg-admin";
 import {
   getPublicSupabaseRuntimeConfig,
@@ -10,6 +10,7 @@ export interface VerifiedCaller {
   email: string;
   emailVerified: boolean;
   isAdmin: boolean;
+  isPrimaryAdmin?: boolean;
   canHost?: boolean;
   isTester?: boolean;
   role?: "traveler" | "host" | "admin";
@@ -32,10 +33,12 @@ function extractBearerToken(request: Request): string {
 interface RawProfileRow {
   id?: string | null;
   auth_user_id?: string | null;
+  email?: string | null;
   role?: string | null;
   status?: string | null;
   is_tester?: boolean | null;
   can_host?: boolean | null;
+  is_primary_admin?: boolean | null;
 }
 
 function normalizeResolvedProfile(row: RawProfileRow | null): {
@@ -43,14 +46,21 @@ function normalizeResolvedProfile(row: RawProfileRow | null): {
   status: string;
   isTester: boolean;
   canHost: boolean;
+  isPrimaryAdmin: boolean;
+  email: string;
 } {
   const rawRole = typeof row?.role === "string" ? row.role : "traveler";
   const role: "traveler" | "host" | "admin" =
     rawRole === "admin" || rawRole === "host" ? rawRole : "traveler";
   const status = typeof row?.status === "string" ? row.status : "active";
+  const email = typeof row?.email === "string" ? row.email : "";
   const isTester = Boolean(row?.is_tester);
   const canHost = Boolean(row?.can_host) || role === "host" || role === "admin";
-  return { role, status, isTester, canHost };
+  const isPrimaryAdmin =
+    role === "admin" &&
+    status === "active" &&
+    (Boolean(row?.is_primary_admin) || isPrimaryAdminEmail(email));
+  return { role, status, isTester, canHost, isPrimaryAdmin, email };
 }
 
 async function resolveProfileViaRestWithUserJwt(
@@ -73,14 +83,20 @@ async function resolveProfileViaRestWithUserJwt(
 
   try {
     let resp = await fetch(
-      `${base}/rest/v1/profiles?select=id,auth_user_id,role,status,is_tester,can_host&or=${filter}&limit=5`,
+      `${base}/rest/v1/profiles?select=id,auth_user_id,email,role,status,is_tester,can_host,is_primary_admin&or=${filter}&limit=5`,
       { headers, cache: "no-store" },
     );
 
-    // Graceful fallback if migration 0010 (can_host column) has not yet been applied
+    // Graceful fallback if migration 0018 (is_primary_admin) or 0010 (can_host) has not yet been applied
     if (!resp.ok && resp.status === 400) {
       resp = await fetch(
-        `${base}/rest/v1/profiles?select=id,auth_user_id,role,status,is_tester&or=${filter}&limit=5`,
+        `${base}/rest/v1/profiles?select=id,auth_user_id,email,role,status,is_tester,can_host&or=${filter}&limit=5`,
+        { headers, cache: "no-store" },
+      );
+    }
+    if (!resp.ok && resp.status === 400) {
+      resp = await fetch(
+        `${base}/rest/v1/profiles?select=id,auth_user_id,email,role,status,is_tester&or=${filter}&limit=5`,
         { headers, cache: "no-store" },
       );
     }
@@ -105,25 +121,35 @@ async function resolveProfileRole(
   status: string;
   isTester: boolean;
   canHost: boolean;
+  isPrimaryAdmin: boolean;
+  email: string;
 }> {
   const admin = getSupabaseAdmin();
   if (admin) {
     const initial = await admin
       .from("profiles")
-      .select("id, auth_user_id, role, status, is_tester, can_host")
+      .select("id, auth_user_id, email, role, status, is_tester, can_host, is_primary_admin")
       .or(`auth_user_id.eq.${uid},id.eq.${uid}`)
       .limit(5);
 
     let rows = (initial.data ?? []) as RawProfileRow[];
 
-    // Graceful fallback if migration 0010 (can_host column) has not yet been applied
+    // Graceful fallback if migration 0018 / 0010 columns have not yet been applied
     if (initial.error && /column|schema cache/i.test(initial.error.message)) {
       const retry = await admin
         .from("profiles")
-        .select("id, auth_user_id, role, status, is_tester")
+        .select("id, auth_user_id, email, role, status, is_tester, can_host")
         .or(`auth_user_id.eq.${uid},id.eq.${uid}`)
         .limit(5);
       rows = (retry.data ?? []) as RawProfileRow[];
+      if (retry.error && /column|schema cache/i.test(retry.error.message)) {
+        const retry2 = await admin
+          .from("profiles")
+          .select("id, auth_user_id, email, role, status, is_tester")
+          .or(`auth_user_id.eq.${uid},id.eq.${uid}`)
+          .limit(5);
+        rows = (retry2.data ?? []) as RawProfileRow[];
+      }
     }
 
     const picked = pickBestProfileRow(rows, uid);
@@ -135,12 +161,22 @@ async function resolveProfileRole(
   const sql = getPgAdmin();
   if (sql) {
     try {
-      const rows = await sql<RawProfileRow[]>`
-        select id, auth_user_id::text as auth_user_id, role, status, is_tester
-        from public.profiles
-        where auth_user_id = ${uid}::uuid or id = ${uid}::text
-        limit 5
-      `;
+      let rows: RawProfileRow[] = [];
+      try {
+        rows = await sql<RawProfileRow[]>`
+          select id, auth_user_id::text as auth_user_id, email, role, status, is_tester, can_host, is_primary_admin
+          from public.profiles
+          where auth_user_id = ${uid}::uuid or id = ${uid}::text
+          limit 5
+        `;
+      } catch {
+        rows = await sql<RawProfileRow[]>`
+          select id, auth_user_id::text as auth_user_id, email, role, status, is_tester
+          from public.profiles
+          where auth_user_id = ${uid}::uuid or id = ${uid}::text
+          limit 5
+        `;
+      }
       const picked = pickBestProfileRow(rows, uid);
       if (picked) {
         return normalizeResolvedProfile(picked);
@@ -159,7 +195,14 @@ async function resolveProfileRole(
     return normalizeResolvedProfile(restRow);
   }
 
-  return { role: "traveler", status: "active", isTester: false, canHost: false };
+  return {
+    role: "traveler",
+    status: "active",
+    isTester: false,
+    canHost: false,
+    isPrimaryAdmin: false,
+    email: "",
+  };
 }
 
 /**
@@ -234,6 +277,8 @@ export async function verifySupabaseToken(token: string): Promise<VerifiedCaller
   }
 
   const isAdmin = profile.role === "admin" && profile.status === "active";
+  const isPrimaryAdmin =
+    isAdmin && (profile.isPrimaryAdmin || isPrimaryAdminEmail(email || profile.email));
   const isTester = (profile.isTester || isAdmin) && profile.status === "active";
 
   return {
@@ -241,6 +286,7 @@ export async function verifySupabaseToken(token: string): Promise<VerifiedCaller
     email,
     emailVerified,
     isAdmin,
+    isPrimaryAdmin,
     canHost: profile.canHost,
     isTester,
     role: profile.role,

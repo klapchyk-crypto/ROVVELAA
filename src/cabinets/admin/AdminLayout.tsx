@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   ExternalLink,
   Home,
+  KeyRound,
   LogOut,
   Menu,
   Sliders,
@@ -21,6 +22,7 @@ import { isListingDeleted } from "@/modules/shared/rules";
 import {
   currentUser,
   getCommissionSettlementClaims,
+  isCurrentUserPrimaryAdmin,
   logoutAccount,
   useApp,
   useAuthSession,
@@ -61,6 +63,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const me = currentUser(app);
+  const isPrimaryAdmin = isCurrentUserPrimaryAdmin(app, session);
 
   const badges = useMemo(() => {
     const pendingModeration = app.listings.filter(
@@ -187,6 +190,9 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             <p className="truncate text-xs font-semibold text-white">
               {me?.name ?? session.displayName ?? "Адміністратор"}
             </p>
+            <p className="truncate text-[11px] font-medium text-amber-300/90">
+              {isPrimaryAdmin ? "Головний адміністратор" : "Адміністратор"}
+            </p>
             <p className="truncate text-xs text-slate-400">{me?.email ?? session.email}</p>
           </div>
         </div>
@@ -205,6 +211,13 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
           >
             <Home className="size-3.5" /> {t("nav.hostCabinet")}
+          </Link>
+          <Link
+            to="/control/settings"
+            onClick={() => setDrawerOpen(false)}
+            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-slate-300 hover:bg-white/8 hover:text-white"
+          >
+            <KeyRound className="size-3.5" /> Безпека та пароль
           </Link>
           <Link
             to="/account/profile"

@@ -170,6 +170,8 @@ export interface User {
   email: string;
   phone: string;
   role: Role;
+  /** True when user is the project owner / Primary Administrator with exclusive rights to manage other admins. */
+  isPrimaryAdmin?: boolean;
   /** True when user can manage host listings (owners and admins who also own properties). */
   canHost?: boolean;
   status: UserStatus;
@@ -783,6 +785,8 @@ export interface AuthSession {
   displayName: string | null;
   photoURL: string | null;
   isAdmin: boolean;
+  /** True only for the Primary Administrator (project owner). */
+  isPrimaryAdmin?: boolean;
   /** Persistent account role stored in public.profiles (never downgraded by UI workspace switching). */
   accountRole?: Role | null;
   /** True if this account can manage own host listings (host or admin with owner capability). */

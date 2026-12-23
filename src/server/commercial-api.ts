@@ -15,6 +15,10 @@ import {
   parseIcsEvents,
   validateIcalFeedUrl,
 } from "../modules/shared/ical";
+import {
+  isPrimaryAdminEmail,
+  isProtectedPrimaryAdminTarget,
+} from "../modules/shared/rules";
 import type { Cancellation, Currency, IcalSourcePlatform, SeasonalPrice } from "../modules/shared/types";
 import {
   findNearbySettlements,
@@ -2259,12 +2263,474 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         403,
       );
     }
+    const isPrimary = Boolean(
+      caller.isPrimaryAdmin || (caller.isAdmin && isPrimaryAdminEmail(caller.email)),
+    );
     return json({
       authorized: true,
       uid: caller.uid,
       email: caller.email,
       role: "admin",
+      isPrimaryAdmin: isPrimary,
     });
+  }
+
+  if (path === "/api/admin/admins" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ ok: false, error: "Потрібна авторизація адміністратора" }, 401);
+    }
+    if (!caller.emailVerified || !caller.isAdmin) {
+      return json(
+        { ok: false, error: "Доступ дозволено лише підтвердженому адміністратору" },
+        403,
+      );
+    }
+    const callerIsPrimary = Boolean(
+      caller.isPrimaryAdmin || isPrimaryAdminEmail(caller.email),
+    );
+    if (!callerIsPrimary) {
+      return json(
+        {
+          ok: false,
+          error:
+            "Лише головний адміністратор має право призначати, змінювати або видаляти інших адміністраторів.",
+        },
+        403,
+      );
+    }
+
+    try {
+      const body = (await request.json()) as {
+        userId?: unknown;
+        action?: unknown;
+        reason?: unknown;
+      };
+      const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+      const action = typeof body.action === "string" ? body.action.trim() : "";
+      const reason =
+        typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+
+      if (
+        !userId ||
+        userId.length > 128 ||
+        !/^[a-zA-Z0-9_-]+$/.test(userId) ||
+        !["grant", "revoke", "block", "unblock", "delete"].includes(action)
+      ) {
+        return json(
+          { ok: false, error: "Некоректні параметри запиту керування адміністратором." },
+          400,
+        );
+      }
+
+      if (userId === caller.uid) {
+        return json(
+          {
+            ok: false,
+            error: "Неможливо змінювати власну роль адміністратора або блокувати власний акаунт.",
+          },
+          403,
+        );
+      }
+
+      const sql = getPgAdmin();
+      if (sql) {
+        interface TargetProfileRow {
+          id: string;
+          auth_user_id: string | null;
+          full_name: string | null;
+          email: string | null;
+          role: string;
+          status: string;
+          can_host: boolean | null;
+          is_primary_admin?: boolean | null;
+        }
+        let targetRows: TargetProfileRow[] = [];
+        try {
+          targetRows = await sql<TargetProfileRow[]>`
+            select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host, is_primary_admin
+            from public.profiles
+            where id = ${userId} or auth_user_id::text = ${userId}
+            limit 1
+          `;
+        } catch {
+          targetRows = await sql<TargetProfileRow[]>`
+            select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host
+            from public.profiles
+            where id = ${userId} or auth_user_id::text = ${userId}
+            limit 1
+          `;
+        }
+
+        const target = targetRows[0];
+        if (!target) {
+          return json({ ok: false, error: "Користувача не знайдено." }, 404);
+        }
+
+        if (
+          target.id === caller.uid ||
+          target.auth_user_id === caller.uid ||
+          isProtectedPrimaryAdminTarget({
+            id: target.id,
+            uid: target.auth_user_id,
+            email: target.email,
+            role: target.role,
+            status: target.status,
+            isPrimaryAdmin: target.is_primary_admin,
+          })
+        ) {
+          return json(
+            {
+              ok: false,
+              error: "Неможливо змінювати права, блокувати або видаляти головного адміністратора.",
+            },
+            403,
+          );
+        }
+
+        const targetLabel = `${target.full_name ?? target.id} (${target.email ?? ""})`;
+
+        if (action === "grant") {
+          if (target.status === "blocked") {
+            return json(
+              {
+                ok: false,
+                error: "Спочатку розблокуйте користувача перед призначенням адміністратором.",
+              },
+              409,
+            );
+          }
+          await sql`
+            update public.profiles
+            set role = 'admin', can_host = true, updated_at = now()
+            where id = ${target.id}
+          `;
+          await sql`
+            insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
+            values (
+              ${`au-${Date.now().toString(36)}`},
+              ${caller.uid},
+              ${caller.uid}::uuid,
+              ${caller.email || "Головний адміністратор"},
+              ${"Призначено адміністратора"},
+              ${"profile"},
+              ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
+              ${"success"}
+            )
+          `;
+          return json({ ok: true, role: "admin", canHost: true });
+        }
+
+        if (action === "revoke") {
+          const [listingAgg] = await sql<Array<{ cnt: string }>>`
+            select count(*)::text as cnt
+            from public.listings
+            where (host_id = ${target.id} or host_auth_uid::text = ${target.auth_user_id ?? target.id})
+              and status <> 'deleted'
+              and deleted_at is null
+          `;
+          const hasListings = Number(listingAgg?.cnt ?? 0) > 0;
+          const nextRole = hasListings ? "host" : "traveler";
+          await sql`
+            update public.profiles
+            set role = ${nextRole}, can_host = ${hasListings}, updated_at = now()
+            where id = ${target.id}
+          `;
+          await sql`
+            insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
+            values (
+              ${`au-${Date.now().toString(36)}`},
+              ${caller.uid},
+              ${caller.uid}::uuid,
+              ${caller.email || "Головний адміністратор"},
+              ${"Знято роль адміністратора"},
+              ${"profile"},
+              ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
+              ${"success"}
+            )
+          `;
+          return json({ ok: true, role: nextRole, canHost: hasListings });
+        }
+
+        if (action === "block" || action === "unblock") {
+          const nextStatus = action === "block" ? "blocked" : "active";
+          await sql`
+            update public.profiles
+            set status = ${nextStatus}, updated_at = now()
+            where id = ${target.id}
+          `;
+          await sql`
+            insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
+            values (
+              ${`au-${Date.now().toString(36)}`},
+              ${caller.uid},
+              ${caller.uid}::uuid,
+              ${caller.email || "Головний адміністратор"},
+              ${nextStatus === "blocked" ? "Заблоковано адміністратора" : "Відновлено доступ адміністратора"},
+              ${"profile"},
+              ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
+              ${"success"}
+            )
+          `;
+          return json({ ok: true, status: nextStatus });
+        }
+
+        if (action === "delete") {
+          const uidMatch = target.auth_user_id ?? target.id;
+          const [realListings] = await sql<Array<{ cnt: string }>>`
+            select count(*)::text as cnt
+            from public.listings
+            where (host_id = ${target.id} or host_auth_uid::text = ${uidMatch})
+              and coalesce(is_demo, false) = false
+              and coalesce(is_test, false) = false
+              and status <> 'deleted'
+              and deleted_at is null
+          `;
+          if (Number(realListings?.cnt ?? 0) > 0) {
+            return json(
+              {
+                ok: false,
+                error:
+                  "Неможливо видалити акаунт: у користувача є реальні об'єкти. Спочатку видаліть об'єкти або заблокуйте доступ.",
+              },
+              409,
+            );
+          }
+
+          const [realBookings] = await sql<Array<{ cnt: string }>>`
+            select count(*)::text as cnt
+            from public.bookings
+            where (traveler_id = ${target.id} or traveler_auth_uid::text = ${uidMatch}
+              or host_id = ${target.id} or host_auth_uid::text = ${uidMatch})
+              and coalesce(is_test, false) = false
+          `;
+          if (Number(realBookings?.cnt ?? 0) > 0) {
+            return json(
+              {
+                ok: false,
+                error:
+                  "Неможливо видалити акаунт: є пов'язані реальні бронювання. Використайте «Блокувати».",
+              },
+              409,
+            );
+          }
+
+          const [realCommissions] = await sql<Array<{ cnt: string }>>`
+            select count(*)::text as cnt
+            from public.commission_entries
+            where (host_id = ${target.id} or host_auth_uid::text = ${uidMatch})
+              and coalesce(is_test, false) = false
+          `.catch(() => [{ cnt: "0" }]);
+          if (Number(realCommissions?.cnt ?? 0) > 0) {
+            return json(
+              {
+                ok: false,
+                error:
+                  "Неможливо видалити акаунт: є пов'язані комісійні нарахування. Використайте «Блокувати».",
+              },
+              409,
+            );
+          }
+
+          await sql`delete from public.profiles where id = ${target.id}`;
+          await sql`
+            insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
+            values (
+              ${`au-${Date.now().toString(36)}`},
+              ${caller.uid},
+              ${caller.uid}::uuid,
+              ${caller.email || "Головний адміністратор"},
+              ${"Видалено адміністратора"},
+              ${"profile"},
+              ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
+              ${"success"}
+            )
+          `;
+          const sb = getSupabaseAdmin();
+          if (sb && target.auth_user_id) {
+            await sb.auth.admin.deleteUser(target.auth_user_id).catch(() => {});
+          }
+          return json({ ok: true, deleted: true });
+        }
+      }
+
+      if (isSupabaseServerConfigured()) {
+        const sb = getSupabaseAdmin();
+        if (sb) {
+          const targetRes = await sb
+            .from("profiles")
+            .select("id, auth_user_id, full_name, email, role, status, can_host, is_primary_admin")
+            .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
+            .limit(1);
+          let target: Record<string, unknown> | null =
+            ((targetRes.data?.[0] ?? null) as Record<string, unknown> | null);
+          if (targetRes.error && /column|schema cache/i.test(targetRes.error.message)) {
+            const fallbackRes = await sb
+              .from("profiles")
+              .select("id, auth_user_id, full_name, email, role, status, can_host")
+              .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
+              .limit(1);
+            target = (fallbackRes.data?.[0] ?? null) as Record<string, unknown> | null;
+          }
+          if (!target) {
+            return json({ ok: false, error: "Користувача не знайдено." }, 404);
+          }
+          const targetId = String(target["id"] ?? "");
+          const targetAuthUid =
+            typeof target["auth_user_id"] === "string" ? target["auth_user_id"] : null;
+          const targetEmail = String(target["email"] ?? "");
+          const targetRole = String(target["role"] ?? "traveler");
+          const targetStatus = String(target["status"] ?? "active");
+
+          if (
+            targetId === caller.uid ||
+            targetAuthUid === caller.uid ||
+            isProtectedPrimaryAdminTarget({
+              id: targetId,
+              uid: targetAuthUid,
+              email: targetEmail,
+              role: targetRole,
+              status: targetStatus,
+              isPrimaryAdmin: Boolean(target["is_primary_admin"]),
+            })
+          ) {
+            return json(
+              {
+                ok: false,
+                error: "Неможливо змінювати права, блокувати або видаляти головного адміністратора.",
+              },
+              403,
+            );
+          }
+
+          if (action === "grant") {
+            if (targetStatus === "blocked") {
+              return json(
+                {
+                  ok: false,
+                  error: "Спочатку розблокуйте користувача перед призначенням адміністратором.",
+                },
+                409,
+              );
+            }
+            const upd = await sb
+              .from("profiles")
+              .update({ role: "admin", can_host: true })
+              .eq("id", targetId);
+            if (upd.error) {
+              return json({ ok: false, error: upd.error.message }, 500);
+            }
+            return json({ ok: true, role: "admin", canHost: true });
+          }
+
+          if (action === "revoke") {
+            const listingsRes = await sb
+              .from("listings")
+              .select("id")
+              .eq("host_id", targetId)
+              .neq("status", "deleted")
+              .is("deleted_at", null)
+              .limit(1);
+            const hasListings = (listingsRes.data?.length ?? 0) > 0;
+            const nextRole = hasListings ? "host" : "traveler";
+            const upd = await sb
+              .from("profiles")
+              .update({ role: nextRole, can_host: hasListings })
+              .eq("id", targetId);
+            if (upd.error) {
+              return json({ ok: false, error: upd.error.message }, 500);
+            }
+            return json({ ok: true, role: nextRole, canHost: hasListings });
+          }
+
+          if (action === "block" || action === "unblock") {
+            const nextStatus = action === "block" ? "blocked" : "active";
+            const upd = await sb
+              .from("profiles")
+              .update({ status: nextStatus })
+              .eq("id", targetId);
+            if (upd.error) {
+              return json({ ok: false, error: upd.error.message }, 500);
+            }
+            return json({ ok: true, status: nextStatus });
+          }
+
+          if (action === "delete") {
+            const listingsCheck = await sb
+              .from("listings")
+              .select("id")
+              .eq("host_id", targetId)
+              .neq("status", "deleted")
+              .is("deleted_at", null)
+              .eq("is_demo", false)
+              .eq("is_test", false)
+              .limit(1);
+            if ((listingsCheck.data?.length ?? 0) > 0) {
+              return json(
+                {
+                  ok: false,
+                  error:
+                    "Неможливо видалити акаунт: у користувача є реальні об'єкти. Спочатку видаліть об'єкти або заблокуйте доступ.",
+                },
+                409,
+              );
+            }
+            const bookingsCheck = await sb
+              .from("bookings")
+              .select("id")
+              .or(`traveler_id.eq.${targetId},host_id.eq.${targetId}`)
+              .eq("is_test", false)
+              .limit(1);
+            if ((bookingsCheck.data?.length ?? 0) > 0) {
+              return json(
+                {
+                  ok: false,
+                  error:
+                    "Неможливо видалити акаунт: є пов'язані реальні бронювання. Використайте «Блокувати».",
+                },
+                409,
+              );
+            }
+            const commissionsCheck = await sb
+              .from("commission_entries")
+              .select("id")
+              .eq("host_id", targetId)
+              .eq("is_test", false)
+              .limit(1);
+            if (!commissionsCheck.error && (commissionsCheck.data?.length ?? 0) > 0) {
+              return json(
+                {
+                  ok: false,
+                  error:
+                    "Неможливо видалити акаунт: є пов'язані комісійні нарахування. Використайте «Блокувати».",
+                },
+                409,
+              );
+            }
+
+            const del = await sb.from("profiles").delete().eq("id", targetId);
+            if (del.error) {
+              return json({ ok: false, error: del.error.message }, 500);
+            }
+            if (targetAuthUid) {
+              await sb.auth.admin.deleteUser(targetAuthUid).catch(() => {});
+            }
+            return json({ ok: true, deleted: true });
+          }
+        }
+      }
+
+      return json(
+        {
+          ok: false,
+          fallbackAllowed: true,
+          error: "Серверне підключення БД не налаштовано; використайте RLS-запис Supabase.",
+        },
+        503,
+      );
+    } catch {
+      return json({ ok: false, error: "Помилка обробки запиту керування адміністратором." }, 400);
+    }
   }
 
   if (path === "/api/commissions/calculate" && method === "POST") {
