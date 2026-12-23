@@ -140,16 +140,46 @@ describe("GitHub Pages Static SPA Deployment Configuration", () => {
     expect(pkg.engines?.node).toBe("22.x");
     expect(pkg.dependencies?.["tslib"]).toBeTruthy();
     expect(pkg.scripts?.["build:vercel"]).toBe(
-      "NODE_ENV=production NITRO_PRESET=vercel vite build --mode production",
+      "NODE_ENV=production NITRO_PRESET=vercel vite build --mode production && node scripts/verify-vercel-output.mjs",
     );
+    expect(pkg.scripts?.["verify:vercel"]).toBe("node scripts/verify-vercel-output.mjs");
     expect(pkg.scripts?.["build:pages"]).toContain("vite.pages.config.ts");
 
     const viteConfig = readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
     expect(viteConfig).toContain('process.env["VERCEL"]');
     expect(viteConfig).toContain('"vercel"');
+    expect(viteConfig).toContain('runtime: "nodejs22.x"');
     expect(viteConfig).toContain("continue: true");
     expect(viteConfig).toContain('noExternals: ["tslib", /^@supabase\\//]');
     expect(viteConfig).toContain('traceDeps: ["!tslib"]');
+
+    const gitignore = readFileSync(path.join(ROOT, ".gitignore"), "utf8");
+    expect(gitignore).toMatch(/^\.vercel\/?$/m);
+
+    const vercelIgnore = readFileSync(path.join(ROOT, ".vercelignore"), "utf8");
+    expect(vercelIgnore).toMatch(/^\.vercel\/?$/m);
+
+    expect(existsSync(path.join(ROOT, "scripts", "verify-vercel-output.mjs"))).toBe(true);
+
+    // If a local build created .vercel/output, its __server.func/.vc-config.json must be intact
+    const localVercelOutput = path.join(ROOT, ".vercel", "output");
+    if (existsSync(localVercelOutput)) {
+      const vcConfigPath = path.join(
+        localVercelOutput,
+        "functions",
+        "__server.func",
+        ".vc-config.json",
+      );
+      expect(existsSync(vcConfigPath)).toBe(true);
+      const vcConfig = JSON.parse(readFileSync(vcConfigPath, "utf8")) as {
+        handler?: string;
+        launcherType?: string;
+        runtime?: string;
+      };
+      expect(vcConfig.handler).toBe("index.mjs");
+      expect(vcConfig.launcherType).toBe("Nodejs");
+      expect(vcConfig.runtime).toBe("nodejs22.x");
+    }
   });
 
   it("configures Cloudflare Workers deployment via Nitro cloudflare-module and root wrangler.jsonc without Wrangler autoconfig conflicts", () => {

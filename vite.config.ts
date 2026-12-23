@@ -41,6 +41,9 @@ export default defineConfig({
     noExternals: ["tslib", /^@supabase\//],
     traceDeps: ["!tslib"],
     vercel: {
+      functions: {
+        runtime: "nodejs22.x",
+      },
       config: {
         routes: [
           {

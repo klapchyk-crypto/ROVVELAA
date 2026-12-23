@@ -1,0 +1,17 @@
+# Never upload local build artifacts or prebuilt outputs to Vercel;
+# Vercel must always run `npm run build:vercel` cleanly on the build machine.
+.vercel
+.output
+dist
+dist-ssr
+.vinxi
+.nitro
+.tanstack
+.wrangler
+.netlify
+.rovela-data
+node_modules
+.env
+.env.*
+!.env.example
+*.log
