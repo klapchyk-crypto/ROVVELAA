@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertCircle,
   ArrowLeft,
@@ -819,7 +819,15 @@ export function ListingWizard({
                 <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-xs leading-relaxed text-neutral-600">
                   Гість сплачує повну вартість проживання напряму вам. Комісія ROVVELA{" "}
                   <strong className="text-neutral-950">{app.settings.commissionPct}%</strong>{" "}
-                  нараховується лише після завершення та підтвердження проживання.
+                  нараховується лише після завершення періоду проживання та підтвердження вами
+                  фактичного проживання.{" "}
+                  <Link
+                    to="/legal/$slug"
+                    params={{ slug: "commission-rules" }}
+                    className="font-semibold text-[#0F4C45] underline underline-offset-2"
+                  >
+                    Політика комісії та взаєморозрахунків
+                  </Link>
                 </div>
               </div>
             )}
@@ -904,12 +912,33 @@ export function ListingWizard({
                     type="checkbox"
                     checked={draft.agreed}
                     onChange={(e) => patchDraft((prev) => ({ ...prev, agreed: e.target.checked }))}
-                    className="mt-0.5 size-4 accent-[#0F4C45]"
+                    className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
                   />
                   <span>
-                    Підтверджую достовірність інформації, фотографій та цін, а також погоджуюсь із
-                    правилами публікації та комісією ROVVELA {app.settings.commissionPct}% за
-                    підтверджені проживання.
+                    Підтверджую достовірність інформації, фотографій та цін, а також погоджуюсь із{" "}
+                    <Link
+                      to="/legal/$slug"
+                      params={{ slug: "host-terms" }}
+                      className="font-semibold text-[#0F4C45] underline underline-offset-2"
+                    >
+                      Умовами для власників житла
+                    </Link>{" "}
+                    та{" "}
+                    <Link
+                      to="/legal/$slug"
+                      params={{ slug: "commission-rules" }}
+                      className="font-semibold text-[#0F4C45] underline underline-offset-2"
+                    >
+                      Політикою комісії ({app.settings.commissionPct}% лише за фактично підтверджені
+                      проживання)
+                    </Link>
+                    .{" "}
+                    <Link
+                      to="/host/documents"
+                      className="font-medium text-neutral-900 underline underline-offset-2"
+                    >
+                      Відкрити всі документи власника
+                    </Link>
                   </span>
                 </label>
               </div>

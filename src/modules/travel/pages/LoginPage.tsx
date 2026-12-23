@@ -107,6 +107,7 @@ export function LoginPage() {
   const [acceptedUserTerms, setAcceptedUserTerms] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [acceptedHostTerms, setAcceptedHostTerms] = useState(false);
+  const [marketingConsent, setMarketingConsent] = useState(false);
   const [hostTermsError, setHostTermsError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -158,7 +159,7 @@ export function LoginPage() {
     setHostTermsError(null);
 
     if (mode === "register" && registerRole === "host" && !acceptedHostTerms) {
-      const msg = "Щоб зареєструватися як власник житла, прийміть Умови співпраці власника (v3.0).";
+      const msg = `Щоб зареєструватися як власник житла, прийміть Умови для власників житла та Політику комісії (v${hostAgreementVersion}).`;
       setHostTermsError(msg);
       toast.error(msg);
       return;
@@ -220,11 +221,13 @@ export function LoginPage() {
         return;
       }
       if (!acceptedUserTerms || !acceptedPrivacy) {
-        setFormError("Підтвердіть згоду з Угодою користувача та Політикою конфіденційності.");
+        setFormError("Підтвердіть згоду з Умовами використання та Політикою конфіденційності.");
         return;
       }
       if (registerRole === "host" && !acceptedHostTerms) {
-        setHostTermsError("Для реєстрації власника необхідно прийняти Умови співпраці (v3.0).");
+        setHostTermsError(
+          `Для реєстрації власника необхідно прийняти Умови для власників житла та Політику комісії (v${hostAgreementVersion}).`,
+        );
         return;
       }
 
@@ -232,6 +235,7 @@ export function LoginPage() {
       try {
         const result = await registerWithEmailAccount(name.trim(), normalizedEmail, password, {
           requestedRole: registerRole,
+          marketingConsent,
         });
         if (result.verificationSent) {
           toast.success("Акаунт створено! Перевірте вашу пошту, щоб підтвердити email.");
@@ -721,13 +725,13 @@ export function LoginPage() {
                           />
                         </div>
 
-                        <div className="space-y-2.5 rounded-2xl border border-neutral-900/10 bg-white/55 p-3.5 text-xs text-neutral-700">
+                        <div className="space-y-2.5 rounded-2xl border border-neutral-900/10 bg-white/55 p-3.5 text-xs leading-relaxed text-neutral-700">
                           <label className="flex cursor-pointer items-start gap-2.5">
                             <input
                               type="checkbox"
                               checked={acceptedUserTerms}
                               onChange={(e) => setAcceptedUserTerms(e.target.checked)}
-                              className="mt-0.5 size-4 rounded border-neutral-300 accent-[#0F4C45]"
+                              className="mt-0.5 size-4 shrink-0 rounded border-neutral-300 accent-[#0F4C45]"
                             />
                             <span>
                               Приймаю{" "}
@@ -736,16 +740,17 @@ export function LoginPage() {
                                 params={{ slug: "terms" }}
                                 className="font-semibold text-[#0F4C45] underline"
                               >
-                                Угоду користувача
+                                Умови використання платформи ROVVELA
                               </Link>{" "}
                               та{" "}
                               <Link
                                 to="/legal/$slug"
-                                params={{ slug: "public-offer" }}
+                                params={{ slug: "booking-rules" }}
                                 className="font-semibold text-[#0F4C45] underline"
                               >
-                                Публічну оферту
+                                Правила бронювання, скасування та проживання
                               </Link>
+                              .
                             </span>
                           </label>
 
@@ -754,10 +759,10 @@ export function LoginPage() {
                               type="checkbox"
                               checked={acceptedPrivacy}
                               onChange={(e) => setAcceptedPrivacy(e.target.checked)}
-                              className="mt-0.5 size-4 rounded border-neutral-300 accent-[#0F4C45]"
+                              className="mt-0.5 size-4 shrink-0 rounded border-neutral-300 accent-[#0F4C45]"
                             />
                             <span>
-                              Погоджуюся з{" "}
+                              Ознайомлений(а) та погоджуюся з{" "}
                               <Link
                                 to="/legal/$slug"
                                 params={{ slug: "privacy" }}
@@ -765,6 +770,7 @@ export function LoginPage() {
                               >
                                 Політикою конфіденційності
                               </Link>
+                              .
                             </span>
                           </label>
 
@@ -777,7 +783,7 @@ export function LoginPage() {
                                   setAcceptedHostTerms(e.target.checked);
                                   if (e.target.checked) setHostTermsError(null);
                                 }}
-                                className="mt-0.5 size-4 rounded border-neutral-300 accent-[#0F4C45]"
+                                className="mt-0.5 size-4 shrink-0 rounded border-neutral-300 accent-[#0F4C45]"
                               />
                               <span>
                                 Приймаю{" "}
@@ -786,13 +792,34 @@ export function LoginPage() {
                                   params={{ slug: "host-terms" }}
                                   className="font-semibold text-[#0F4C45] underline"
                                 >
-                                  Умови співпраці власника з ROVVELA (v{hostAgreementVersion})
+                                  Умови для власників житла
                                 </Link>{" "}
-                                щодо комісії {app.settings.commissionPct}% після підтвердженого
-                                проживання.
+                                та{" "}
+                                <Link
+                                  to="/legal/$slug"
+                                  params={{ slug: "commission-rules" }}
+                                  className="font-semibold text-[#0F4C45] underline"
+                                >
+                                  Політику комісії та взаєморозрахунків (v{hostAgreementVersion})
+                                </Link>{" "}
+                                щодо комісії {app.settings.commissionPct}% лише після фактичного
+                                підтвердженого проживання.
                               </span>
                             </label>
                           )}
+
+                          <label className="flex cursor-pointer items-start gap-2.5 border-t border-neutral-900/10 pt-2.5 text-neutral-600">
+                            <input
+                              type="checkbox"
+                              checked={marketingConsent}
+                              onChange={(e) => setMarketingConsent(e.target.checked)}
+                              className="mt-0.5 size-4 shrink-0 rounded border-neutral-300 accent-[#0F4C45]"
+                            />
+                            <span>
+                              Бажаю отримувати новини сервісу та промоційні пропозиції ROVVELA
+                              (необов&apos;язково; можна відкликати в профілі).
+                            </span>
+                          </label>
 
                           {hostTermsError && (
                             <p className="font-medium text-red-700">{hostTermsError}</p>

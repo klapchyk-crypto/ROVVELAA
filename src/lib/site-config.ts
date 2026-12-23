@@ -12,11 +12,38 @@ export const SITE_CANONICAL_ORIGIN = "https://rovvelaa.vercel.app";
 export const SITE_PRODUCTION_AUTH_ORIGIN = "https://rovvelaa.vercel.app";
 
 export const SITE_EMAILS = {
-  info: "info@rovvela.com",
-  support: "support@rovvela.com",
+  info: "rovvela@gmail.com",
+  support: "rovvela@gmail.com",
   noreply: "noreply@rovvela.com",
   defaultFrom: "ROVVELA <noreply@rovvela.com>",
 } as const;
+
+const LEGACY_PLACEHOLDER_EMAILS = new Set([
+  "support@rovvela.com",
+  "support@rovella.com",
+  "info@rovvela.com",
+  "info@rovella.com",
+  "admin.rovella@gmail.com",
+  "admin.rovela@gmail.com",
+]);
+
+/**
+ * Resolves the public support/contact email, replacing empty or legacy addresses
+ * (support@rovvela.com, support@rovella.com, info@rovvela.com, admin.rovella@gmail.com,
+ * admin.rovela@gmail.com) with the unified contact email (rovvela@gmail.com).
+ */
+export function resolvePublicSupportEmail(
+  primary?: string | null,
+  fallback?: string | null,
+): string {
+  for (const raw of [primary, fallback]) {
+    const cleaned = raw?.trim();
+    if (cleaned && !LEGACY_PLACEHOLDER_EMAILS.has(cleaned.toLowerCase())) {
+      return cleaned;
+    }
+  }
+  return SITE_EMAILS.support;
+}
 
 const DEPRECATED_OR_INVALID_HOSTS = new Set([
   "rovella.vercel.app",

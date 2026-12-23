@@ -177,7 +177,7 @@ export const DEFAULT_REGIONS: Region[] = PLACES.map((p) => ({
 
 export const DEFAULT_SETTINGS: Settings = {
   platformName: "ROVVELA",
-  supportEmail: "support@rovvela.com",
+  supportEmail: "rovvela@gmail.com",
   defaultCurrency: "UAH",
   commissionPct: 10,
   providerFeePct: 0,
@@ -203,7 +203,7 @@ export const DEFAULT_SETTINGS: Settings = {
   operatorStatus: "Онлайн-платформа бронювання житла та кемпінгів",
   operatorEdrpou: "",
   operatorAddress: "Україна",
-  operatorContactEmail: "support@rovvela.com",
+  operatorContactEmail: "rovvela@gmail.com",
 };
 
 /**

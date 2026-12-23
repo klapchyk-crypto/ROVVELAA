@@ -1,4 +1,5 @@
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
+import { resolvePublicSupportEmail } from "@/lib/site-config";
 import {
   getSupabaseBrowserClient,
   isSupabaseConfigured,
@@ -609,8 +610,14 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
   const fallback = buildSeed();
   return {
     settings: {
-      platformName: String(row["platform_name"] ?? fallback.settings.platformName),
-      supportEmail: String(row["support_email"] ?? fallback.settings.supportEmail),
+      platformName: String(row["platform_name"] ?? fallback.settings.platformName).replaceAll(
+        "ROVVELAA",
+        "ROVVELA",
+      ),
+      supportEmail: resolvePublicSupportEmail(
+        typeof row["support_email"] === "string" ? row["support_email"] : undefined,
+        fallback.settings.supportEmail,
+      ),
       defaultCurrency: (row["default_currency"] === "EUR" || row["default_currency"] === "USD"
         ? row["default_currency"]
         : "UAH") as Settings["defaultCurrency"],
@@ -645,7 +652,7 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
         if (!req) return {};
         return {
           ...(typeof req["operatorLegalName"] === "string"
-            ? { operatorLegalName: req["operatorLegalName"] }
+            ? { operatorLegalName: req["operatorLegalName"].replaceAll("ROVVELAA", "ROVVELA") }
             : {}),
           ...(typeof req["operatorStatus"] === "string"
             ? { operatorStatus: req["operatorStatus"] }
@@ -657,7 +664,7 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
             ? { operatorAddress: req["operatorAddress"] }
             : {}),
           ...(typeof req["operatorContactEmail"] === "string"
-            ? { operatorContactEmail: req["operatorContactEmail"] }
+            ? { operatorContactEmail: resolvePublicSupportEmail(req["operatorContactEmail"]) }
             : {}),
           ...(typeof req["operatorIban"] === "string" ? { operatorIban: req["operatorIban"] } : {}),
           ...(typeof req["operatorBankCard"] === "string"
@@ -671,7 +678,12 @@ function mapSettingsRow(row: Record<string, unknown> | null): {
             : {}),
           ...(typeof req["operatorMfo"] === "string" ? { operatorMfo: req["operatorMfo"] } : {}),
           ...(typeof req["operatorPaymentPurposeTemplate"] === "string"
-            ? { operatorPaymentPurposeTemplate: req["operatorPaymentPurposeTemplate"] }
+            ? {
+                operatorPaymentPurposeTemplate: req["operatorPaymentPurposeTemplate"].replaceAll(
+                  "ROVVELAA",
+                  "ROVVELA",
+                ),
+              }
             : {}),
           ...(Array.isArray(req["operatorPaymentChannels"])
             ? {

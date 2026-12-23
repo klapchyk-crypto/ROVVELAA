@@ -124,11 +124,11 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     else process.env["CRON_SECRET"] = savedCronSecret;
   });
 
-  it("1. requires Host Cooperation Agreement v3.0 before publishing and forces re-acceptance on version update", () => {
+  it("1. requires Host Terms v4.0 before publishing and forces re-acceptance on version update", () => {
     const hostDoc = DEFAULT_LEGAL_DOCS.find((d) => d.slug === "host-terms");
     expect(hostDoc).toBeTruthy();
     expect(hostDoc?.version).toBe(CURRENT_HOST_LEGAL_VERSION);
-    expect(hostDoc?.title).toContain("Умови співпраці власника з ROVVELA");
+    expect(hostDoc?.title).toContain("Умови для власників житла");
     expect(hostDoc?.content).not.toContain("кваліфікованим юристом");
 
     // Strip host agreement version to simulate a newly registered host who has not accepted yet
@@ -145,7 +145,7 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(hasAcceptedCurrentHostAgreement(getState().users.find((u) => u.id === host.id))).toBe(false);
 
     saveDraft({ listingId: "", form: validHostForm(), step: 8, agreed: true, savedAt: "" });
-    expect(() => submitDraft()).toThrow(/Умови співпраці власника з ROVVELA/);
+    expect(() => submitDraft()).toThrow(/Умови співпраці власника|Умови для власників/);
 
     // Accept current agreement -> version & timestamp logged in user + legalConsents
     acceptHostLegalAgreement();
@@ -168,16 +168,16 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect(created.acceptedPaymentMethods).toEqual(["cash", "card_to_owner"]);
     expect(created.paymentInstructions).toContain("готівкою");
 
-    // Admin bumps host-terms version to 3.2 -> host must re-accept before publishing new listing
+    // Admin bumps host-terms version to 4.1 -> host must re-accept before publishing new listing
     setRole("admin");
     updateLegalDocument("host-terms", {
       title: hostDoc!.title,
       summary: hostDoc!.summary,
-      content: `${hostDoc!.content}\nОновлення редакції 3.2.`,
-      version: "3.2",
+      content: `${hostDoc!.content}\nОновлення редакції 4.1.`,
+      version: "4.1",
       requiresLawyerReview: false,
     });
-    expect(getCurrentHostAgreementVersion()).toBe("3.2");
+    expect(getCurrentHostAgreementVersion()).toBe("4.1");
 
     setRole("host");
     expect(hasAcceptedCurrentHostAgreement(getState().users.find((u) => u.id === host.id))).toBe(false);
@@ -188,9 +188,9 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
       agreed: true,
       savedAt: "",
     });
-    expect(() => submitDraft()).toThrow(/v3\.2/);
+    expect(() => submitDraft()).toThrow(/v4\.1/);
 
-    acceptHostLegalAgreement("3.2");
+    acceptHostLegalAgreement("4.1");
     expect(hasAcceptedCurrentHostAgreement(getState().users.find((u) => u.id === host.id))).toBe(true);
     const secondId = submitDraft();
     expect(getState().listings.find((l) => l.id === secondId)?.status).toBe("published");

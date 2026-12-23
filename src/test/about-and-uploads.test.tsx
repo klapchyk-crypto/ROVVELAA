@@ -197,6 +197,7 @@ describe("About Page (/about) & Header Navigation", () => {
     }
     expect(screen.getByRole("link", { name: /Дослідити Україну/i }).getAttribute("href")).toBe("/");
     expect(screen.getByRole("link", { name: /Почати подорож/i }).getAttribute("href")).toBe("/");
+    expect(screen.getByText(/rovvela@gmail\.com/)).toBeTruthy();
   });
 
   it("shows the 'Про нас' button in the top header of ROVVELA TRAVEL pointing to /about while keeping Logo pointing to /", async () => {

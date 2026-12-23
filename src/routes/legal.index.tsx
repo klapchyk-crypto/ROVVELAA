@@ -11,7 +11,7 @@ export const Route = createFileRoute("/legal/")({
   head: () => {
     const canonical = buildCanonicalUrl("/legal");
     const description =
-      "Угода користувача, політика конфіденційності, правила бронювання, скасування та комісії ROVVELA.";
+      "Умови використання, політика конфіденційності, файли Cookie та правила бронювання платформи ROVVELA.";
     return {
       meta: [
         { title: "Юридичні документи — ROVVELA" },

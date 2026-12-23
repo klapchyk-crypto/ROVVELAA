@@ -25,9 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
+import { resolvePublicSupportEmail } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 import { CATEGORIES } from "@/modules/shared/catalog";
 import { money, toISODate } from "@/modules/shared/format";
+import { getLegalDocList } from "@/modules/shared/legal-defaults";
 import {
   buildFinancialReportCsv,
   calcControlCommissionMetrics,
@@ -127,7 +129,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [opName, setOpName] = useState(app.settings.operatorLegalName ?? "");
   const [opStatus, setOpStatus] = useState(app.settings.operatorStatus ?? "");
   const [opEmail, setOpEmail] = useState(
-    app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "",
+    resolvePublicSupportEmail(app.settings.operatorContactEmail, app.settings.supportEmail),
   );
   const [opEdrpou, setOpEdrpou] = useState(app.settings.operatorEdrpou ?? "");
   const [opAddress, setOpAddress] = useState(app.settings.operatorAddress ?? "");
@@ -158,13 +160,14 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const [premoderation, setPremoderation] = useState(app.settings.premoderation);
   const [minPhotos, setMinPhotos] = useState(String(app.settings.minPhotos ?? 3));
 
-  // Legal docs editor
+  // Legal docs editor (always uses the consolidated 6-document package)
+  const legalDocs = useMemo(() => getLegalDocList(app.legalDocs), [app.legalDocs]);
   const [selectedSlug, setSelectedSlug] = useState<LegalDocSlug>(
-    app.legalDocs[0]?.slug ?? "terms",
+    legalDocs[0]?.slug ?? "terms",
   );
-  const activeDoc = app.legalDocs.find((d) => d.slug === selectedSlug) ?? app.legalDocs[0];
+  const activeDoc = legalDocs.find((d) => d.slug === selectedSlug) ?? legalDocs[0];
   const [docTitle, setDocTitle] = useState(activeDoc?.title ?? "");
-  const [docVersion, setDocVersion] = useState(activeDoc?.version ?? "1.0");
+  const [docVersion, setDocVersion] = useState(activeDoc?.version ?? "3.0");
   const [docContent, setDocContent] = useState(activeDoc?.content ?? "");
 
   // Support tickets reply
@@ -182,7 +185,9 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     setConfirmWindowInput(String(app.settings.stayConfirmationWindowDays ?? 5));
     setOpName(app.settings.operatorLegalName ?? "");
     setOpStatus(app.settings.operatorStatus ?? "");
-    setOpEmail(app.settings.operatorContactEmail ?? app.settings.supportEmail ?? "");
+    setOpEmail(
+      resolvePublicSupportEmail(app.settings.operatorContactEmail, app.settings.supportEmail),
+    );
     setOpEdrpou(app.settings.operatorEdrpou ?? "");
     setOpAddress(app.settings.operatorAddress ?? "");
     setOpIban(app.settings.operatorIban ?? "");
@@ -1942,7 +1947,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
       {tab === "legal" && activeDoc && (
         <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
           <div className="space-y-1 rounded-3xl border border-white/80 bg-white/85 p-3 shadow-xs">
-            {app.legalDocs.map((d) => (
+            {legalDocs.map((d) => (
               <button
                 key={d.slug}
                 type="button"
@@ -1954,8 +1959,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                     : "text-slate-700 hover:bg-slate-100",
                 )}
               >
-                <p className="truncate">{d.title}</p>
-                <p className="text-[11px] opacity-70">v{d.version}</p>
+                <p className="break-words leading-snug">{d.title}</p>
+                <p className="mt-0.5 text-[11px] opacity-70">
+                  v{d.version} · {d.audience === "host" ? "Для власників" : "Загальний"}
+                </p>
               </button>
             ))}
           </div>

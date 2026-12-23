@@ -548,37 +548,43 @@ export interface AppNotification {
 
 export type LegalDocSlug =
   | "terms"
-  | "public-offer"
-  | "platform-rules"
   | "privacy"
-  | "personal-data"
   | "cookies"
   | "booking-rules"
+  | "host-terms"
+  | "commission-rules";
+
+export type LegacyLegalDocSlug =
+  | "public-offer"
+  | "platform-rules"
+  | "personal-data"
   | "cancellation-rules"
   | "cancellation-refund"
-  | "commission-rules"
-  | "host-terms"
   | "listing-rules"
   | "community-rules"
   | "disputes"
-  | "liability-rules";
+  | "liability-rules"
+  | "commission-policy";
 
 export type LegalConsentType =
   | "mandatory_registration"
   | "mandatory_host"
   | "mandatory_update"
-  | "optional_marketing";
+  | "optional_marketing"
+  | "cookie_preferences";
 
 export interface LegalDocument {
   id: LegalDocSlug;
   slug: LegalDocSlug;
   title: string;
+  shortTitle?: string;
   category: "general" | "privacy" | "bookings" | "finance";
   version: string;
   effectiveDate?: string;
   isMandatory?: boolean;
   audience?: "all" | "traveler" | "host";
   locale?: "uk" | "en" | "ru";
+  supportedLocales?: Array<"uk" | "en" | "ru">;
   updatedAt: string;
   updatedBy: string;
   requiresLawyerReview: boolean;
@@ -588,7 +594,7 @@ export interface LegalDocument {
 
 export interface LegalDocumentVersion {
   id: string;
-  slug: LegalDocSlug;
+  slug: LegalDocSlug | LegacyLegalDocSlug;
   title: string;
   version: string;
   effectiveDate: string;
@@ -607,7 +613,7 @@ export interface UserLegalConsent {
   userUid?: string;
   userEmail?: string;
   userName?: string;
-  documentSlug: LegalDocSlug | "marketing";
+  documentSlug: LegalDocSlug | LegacyLegalDocSlug | "marketing" | "cookies";
   documentTitle: string;
   documentVersion: string;
   consentType: LegalConsentType;

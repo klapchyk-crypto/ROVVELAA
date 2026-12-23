@@ -582,24 +582,32 @@ describe("ROVVELA Comprehensive Upgrade — Cabinets, Batch Commissions, Admin E
     calView.unmount();
   });
 
-  it("9 & 11. Ukrainian legal audit drafts cover real ROVVELA model, Ukrainian laws, draft flag + Migration 0017 SQL integrity", () => {
-    expect(DEFAULT_LEGAL_DOCS).toHaveLength(15);
+  it("9 & 11. Ukrainian legal audit drafts cover 6 consolidated ROVVELA docs, Ukrainian/GDPR principles, draft flag, mobile Host Documents Center + Migration 0017 SQL integrity", async () => {
+    expect(DEFAULT_LEGAL_DOCS).toHaveLength(6);
     expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === true)).toBe(true);
 
     const allLegalText = DEFAULT_LEGAL_DOCS.map((d) => d.content).join("\n");
-    expect(allLegalText).toMatch(/Цивільного кодексу України|ЦКУ/);
-    expect(allLegalText).toMatch(/Про електронну комерцію/);
-    expect(allLegalText).toMatch(/Про захист прав споживачів/);
     expect(allLegalText).toMatch(/Про захист персональних даних/);
-    expect(allLegalText).toMatch(/Про платіжні послуги/);
-    expect(allLegalText).toMatch(/Податкового кодексу України|ПКУ/);
-    expect(allLegalText).toMatch(/туристичним збором|ст\. 268/);
-    expect(allLegalText).toMatch(/не є власником, орендодавцем/i);
-    expect(allLegalText).toMatch(/не приймає оплату за проживання/i);
-    expect(allLegalText).toMatch(/не є судом.*арбітром|не виступає арбітром/i);
-    expect(allLegalText).toMatch(/одним зведеним переказом|одним зведеним платежем/i);
+    expect(allLegalText).toMatch(/GDPR/);
+    expect(allLegalText).toMatch(/Податковим кодексом України|ПКУ/);
+    expect(allLegalText).toMatch(/туристичного збору|ст\. 268/);
+    expect(allLegalText).toMatch(/виключно інформаційною онлайн-платформою/i);
+    expect(allLegalText).toMatch(/самостійне зобов’язання перед ROVVELA зі сплати комісії платформи/i);
+    expect(allLegalText).toMatch(/НЕ є власником, орендодавцем/i);
+    expect(allLegalText).toMatch(/НЕ приймає оплату за проживання/i);
+    expect(allLegalText).toMatch(/не виступає судовим чи арбітражним органом/i);
+    expect(allLegalText).toMatch(/пакетним \(batch\) платежем/i);
     expect(allLegalText).toMatch(/iCal/);
-    expect(allLegalText).toMatch(/перевірки українським юристом/i);
+    expect(allLegalText).not.toMatch(/ПРОЄКТ РЕДАКЦІЇ|ліцензованим юристом України|ROVVELAA/i);
+
+    // Host Documents Center renders inside Host Cabinet with structured legal reader & unified footer
+    const host = getState().users.find((u) => u.role === "host")!;
+    const docsView = await renderRoute("/host/documents", () => actAs("host", host.id));
+    expect(await screen.findByTestId("host-documents-center")).toBeTruthy();
+    expect(screen.getByTestId("legal-reader-host-terms")).toBeTruthy();
+    expect(screen.queryByTestId("legal-doc-draft-banner")).toBeNull();
+    expect(screen.getByTestId("legal-doc-footer").textContent).toContain("ROVVELA, 2026");
+    docsView.unmount();
 
     // Verify Migration 0017 is safe, additive, hardened, and matches real schema columns/constraints
     const migrationSql = readFileSync(

@@ -26,6 +26,7 @@ import { useI18n } from "@/lib/i18n";
 import { initPwaRuntime } from "@/lib/pwa";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 import { PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
+import { CookieConsentManager } from "@/modules/shared/ui/cookie-banner";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
@@ -388,6 +389,7 @@ function RootComponent() {
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
       <PWAUpdateBanner />
+      <CookieConsentManager />
       <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );

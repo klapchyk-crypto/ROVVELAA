@@ -4,6 +4,7 @@ import {
   Calendar,
   CalendarCheck,
   ExternalLink,
+  FileText,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -209,9 +210,16 @@ export function HostLayout({ children }: { children?: ReactNode }) {
             <ExternalLink className="size-3.5" /> {t("nav.toMap")}
           </Link>
           <Link
+            to="/host/documents"
+            onClick={() => setDrawerOpen(false)}
+            className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+          >
+            <FileText className="size-3.5" /> Юридичні документи
+          </Link>
+          <Link
             to="/account/profile"
             onClick={() => setDrawerOpen(false)}
-            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
             <UserRound className="size-3.5" /> {t("roleMenu.profile")}
           </Link>

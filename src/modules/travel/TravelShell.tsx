@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useI18n } from "@/lib/i18n";
+import { SITE_EMAILS } from "@/lib/site-config";
 import { fmtDateTime } from "@/modules/shared/format";
 import {
   currentUser,
@@ -12,6 +13,7 @@ import {
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
+import { openCookiePreferencesModal } from "@/modules/shared/cookie-consent";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { PWAInstallButton } from "@/modules/shared/ui/pwa-controls";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
@@ -175,20 +177,21 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
         {children}
       </main>
       <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t px-3 pb-8 pt-5 text-xs text-muted-foreground sm:px-5">
-        <span>© {new Date().getFullYear()} ROVVELA · Україна</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>© {new Date().getFullYear()} ROVVELA · Україна</span>
+          <a
+            href={`mailto:${SITE_EMAILS.support}`}
+            className="transition-colors hover:text-foreground"
+          >
+            {SITE_EMAILS.support}
+          </a>
+        </div>
         <nav
           aria-label="Юридичні документи"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2"
         >
           <Link to="/legal/$slug" params={{ slug: "terms" }} className="hover:text-foreground">
-            Угода користувача
-          </Link>
-          <Link
-            to="/legal/$slug"
-            params={{ slug: "public-offer" }}
-            className="hover:text-foreground"
-          >
-            Публічна оферта
+            Умови використання
           </Link>
           <Link to="/legal/$slug" params={{ slug: "privacy" }} className="hover:text-foreground">
             Конфіденційність
@@ -203,13 +206,13 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
           >
             Правила бронювання
           </Link>
-          <Link
-            to="/legal/$slug"
-            params={{ slug: "cancellation-refund" }}
-            className="hover:text-foreground"
+          <button
+            type="button"
+            onClick={() => openCookiePreferencesModal()}
+            className="cursor-pointer transition-colors hover:text-foreground"
           >
-            Скасування і повернення
-          </Link>
+            Налаштування Cookie
+          </button>
           <Link to="/legal" className="font-medium text-foreground hover:underline">
             Усі документи
           </Link>

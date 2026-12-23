@@ -210,50 +210,66 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
     const hasAgreement = me ? hasAcceptedCurrentHostAgreement(me, app.legalDocs) : false;
 
     if (!canBeHost || !hasAgreement) {
+      const isVersionUpdate = Boolean(canBeHost && me?.hostTermsVersion && !hasAgreement);
       return (
-        <div className="rovvela-canvas flex min-h-screen items-center justify-center p-6">
-          <div className="glass-sheet w-full max-w-xl rounded-3xl p-8">
+        <div className="rovvela-canvas flex min-h-screen items-center justify-center p-4 sm:p-6">
+          <div className="glass-sheet w-full max-w-xl rounded-3xl p-5 sm:p-8">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#0F4C45]">
               ROVVELA HOST
             </p>
-            <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-neutral-950">
-              Стати власником на ROVVELA
+            <h1 className="mt-2 font-display text-xl font-semibold tracking-tight text-neutral-950 sm:text-2xl">
+              {isVersionUpdate
+                ? "Оновлення умов для власників житла"
+                : "Стати власником на ROVVELA"}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-neutral-600">
-              Підключіть розділ власника до вашого поточного акаунта без створення нового профілю:
-              публікуйте житло по всій Україні, керуйте календарем, приймайте прямі оплати та
-              відстежуйте комісію ROVVELA {app.settings.commissionPct}% за фактично завершені проживання.
+              {isVersionUpdate
+                ? `Редакцію юридичних документів для власників оновлено до версії v${hostAgreementVersion}. Ознайомтеся з актуальними умовами та підтвердьте згоду, щоб продовжити роботу в кабінеті власника.`
+                : `Підключіть розділ власника до вашого поточного акаунта без створення нового профілю: публікуйте житло по всій Україні, керуйте календарем, приймайте прямі оплати від гостей та сплачуйте комісію ROVVELA ${app.settings.commissionPct}% лише за фактично підтверджені проживання.`}
             </p>
-            <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-white/60 p-4 text-xs leading-relaxed text-neutral-700">
+            <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-white/70 p-4 text-xs leading-relaxed text-neutral-700">
               <input
                 type="checkbox"
                 checked={hostAgreedChecked}
                 onChange={(e) => setHostAgreedChecked(e.target.checked)}
-                className="mt-0.5 size-4 rounded border-neutral-300 accent-[#0F4C45]"
+                className="mt-0.5 size-4 shrink-0 rounded border-neutral-300 accent-[#0F4C45]"
               />
               <span>
                 Я приймаю{" "}
                 <Link
                   to="/legal/$slug"
                   params={{ slug: "host-terms" }}
-                  className="font-semibold text-neutral-950 underline"
+                  className="font-semibold text-[#0F4C45] underline"
                 >
-                  Умови співпраці власника з ROVVELA (v{hostAgreementVersion})
+                  Умови для власників житла
+                </Link>{" "}
+                та{" "}
+                <Link
+                  to="/legal/$slug"
+                  params={{ slug: "commission-rules" }}
+                  className="font-semibold text-[#0F4C45] underline"
+                >
+                  Політику комісії та взаєморозрахунків (v{hostAgreementVersion})
                 </Link>
-                , правила прямих розрахунків із гостями та порядок сплати комісії{" "}
-                {app.settings.commissionPct}% після двостороннього підтвердження проживання.
+                , правила прямих розрахунків із гостями та порядок нарахування і сплати комісії{" "}
+                {app.settings.commissionPct}% виключно після підтвердження фактичного проживання
+                власником після виїзду.
               </span>
             </label>
             <div className="mt-6 flex flex-wrap gap-2.5">
               <Button
-                className="bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+                className="min-h-[44px] bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
                 disabled={!hostAgreedChecked}
                 onClick={() => {
                   try {
                     if (!canBeHost) activateHostCapability();
                     acceptHostLegalAgreement(hostAgreementVersion);
                     setRole("host");
-                    toast.success("Кабінет власника підключено до вашого акаунта");
+                    toast.success(
+                      isVersionUpdate
+                        ? "Оновлені умови для власників прийнято"
+                        : "Кабінет власника підключено до вашого акаунта",
+                    );
                   } catch (err) {
                     toast.error(
                       err instanceof Error ? err.message : "Не вдалося підключити кабінет власника",
@@ -261,9 +277,14 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
                   }
                 }}
               >
-                <CheckCircle2 className="size-4" /> Стати власником
+                <CheckCircle2 className="size-4" />{" "}
+                {isVersionUpdate ? "Прийняти оновлені умови" : "Стати власником"}
               </Button>
-              <Button variant="outline" onClick={() => void navigate({ to: "/", search: {} })}>
+              <Button
+                variant="outline"
+                className="min-h-[44px]"
+                onClick={() => void navigate({ to: "/", search: {} })}
+              >
                 Повернутися на головну
               </Button>
             </div>

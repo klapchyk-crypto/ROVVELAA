@@ -11,6 +11,7 @@ import {
   isLocalOrigin,
   isVercelPreviewOrigin,
   resolveAuthOrigin,
+  resolvePublicSupportEmail,
   SITE_BRAND,
   SITE_CANONICAL_ORIGIN,
   SITE_EMAILS,
@@ -25,10 +26,17 @@ describe("ROVVELA Canonical Domain (https://rovvelaa.vercel.app), Auth & PKCE Co
     expect(SITE_BRAND).toBe("ROVVELA");
     expect(SITE_CANONICAL_ORIGIN).toBe("https://rovvelaa.vercel.app");
     expect(SITE_PRODUCTION_AUTH_ORIGIN).toBe("https://rovvelaa.vercel.app");
-    expect(SITE_EMAILS.info).toBe("info@rovvela.com");
-    expect(SITE_EMAILS.support).toBe("support@rovvela.com");
+    expect(SITE_EMAILS.info).toBe("rovvela@gmail.com");
+    expect(SITE_EMAILS.support).toBe("rovvela@gmail.com");
     expect(SITE_EMAILS.noreply).toBe("noreply@rovvela.com");
     expect(SITE_EMAILS.defaultFrom).toBe("ROVVELA <noreply@rovvela.com>");
+    expect(resolvePublicSupportEmail("support@rovvela.com")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("support@rovella.com")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("info@rovvela.com")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("admin.rovella@gmail.com")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("admin.rovela@gmail.com")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("")).toBe("rovvela@gmail.com");
+    expect(resolvePublicSupportEmail("custom@example.org")).toBe("custom@example.org");
   });
 
   it("builds canonical URLs on https://rovvelaa.vercel.app by default and rejects deprecated/typo origins", () => {
@@ -235,10 +243,12 @@ describe("ROVVELA Canonical Domain (https://rovvelaa.vercel.app), Auth & PKCE Co
     ).toBeNull();
   });
 
-  it("sets default platform settings to ROVVELA and support@rovvela.com", () => {
+  it("sets default platform settings to ROVVELA and rovvela@gmail.com", () => {
     const seed = buildSeed();
     expect(seed.settings.platformName).toBe("ROVVELA");
-    expect(seed.settings.supportEmail).toBe("support@rovvela.com");
+    expect(seed.settings.supportEmail).toBe("rovvela@gmail.com");
+    expect(seed.settings.operatorLegalName).toBe("ROVVELA");
+    expect(seed.settings.operatorContactEmail).toBe("rovvela@gmail.com");
   });
 
   it("configures .env.example and supabase/config.toml strictly for https://rovvelaa.vercel.app without legacy/typo domains", () => {

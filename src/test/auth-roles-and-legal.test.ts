@@ -75,21 +75,23 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
       "utf8",
     );
 
-    // Public legal UI displays draft review banner for Ukrainian lawyer review (no fake finalized claim)
-    expect(legalPagesSrc).toContain("legal-draft-notice");
-    expect(legalPagesSrc).toContain("legal-doc-draft-banner");
-    expect(legalDefaultsSrc).toMatch(/перевірки українським юристом/i);
+    const legalReaderSrc = readFileSync(
+      path.resolve(process.cwd(), "src/modules/shared/ui/legal-reader.tsx"),
+      "utf8",
+    );
 
-    // All 15 legal documents remain intact and are marked as drafts pending review by a Ukrainian lawyer
-    expect(DEFAULT_LEGAL_DOCS).toHaveLength(15);
+    // Public legal UI hides draft/lawyer-review notices while preserving internal requiresLawyerReview flag
+    expect(legalPagesSrc).not.toContain("legal-draft-notice");
+    expect(legalReaderSrc).not.toContain("legal-doc-draft-banner");
+    expect(legalDefaultsSrc).not.toMatch(/ПРОЄКТ РЕДАКЦІЇ/i);
+    expect(legalDefaultsSrc).not.toMatch(/ліцензованим юристом України/i);
+    expect(legalReaderSrc).toContain("legal-doc-footer");
+
+    // All 6 consolidated legal documents remain intact with internal requiresLawyerReview flag preserved
+    expect(DEFAULT_LEGAL_DOCS).toHaveLength(6);
     expect(DEFAULT_LEGAL_DOCS.every((d) => d.requiresLawyerReview === true)).toBe(true);
-    expect(MANDATORY_REGISTRATION_SLUGS).toEqual([
-      "terms",
-      "public-offer",
-      "privacy",
-      "personal-data",
-    ]);
-    expect(MANDATORY_HOST_SLUGS).toEqual(["host-terms", "listing-rules"]);
+    expect(MANDATORY_REGISTRATION_SLUGS).toEqual(["terms", "privacy"]);
+    expect(MANDATORY_HOST_SLUGS).toEqual(["host-terms", "commission-rules"]);
 
     // getLegalDocList preserves stored requiresLawyerReview status (true for drafts, false once lawyer-approved)
     const approvedSaved = DEFAULT_LEGAL_DOCS.map((d) => ({ ...d, requiresLawyerReview: false }));
@@ -98,20 +100,20 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     // Consent logging & admin document editing continue working cleanly
     setRole("traveler");
     acceptLegalDocuments(CURRENT_LEGAL_VERSION, { marketingConsent: true });
-    expect((getState().legalConsents ?? []).length).toBeGreaterThanOrEqual(5);
+    expect((getState().legalConsents ?? []).length).toBeGreaterThanOrEqual(3);
 
     setRole("admin");
     updateLegalDocument("terms", {
-      title: "Угода користувача",
+      title: "Умови використання платформи ROVVELA",
       summary: "Оновлена версія",
-      content: "Актуальний текст угоди користувача ROVVELA.",
-      version: "2.2",
-      effectiveDate: "2026-12-22",
+      content: "Актуальний текст умов використання ROVVELA.",
+      version: "3.1",
+      effectiveDate: "2026-12-23",
       isMandatory: true,
       requiresLawyerReview: false,
     });
     const updatedDoc = getState().legalDocs.find((d) => d.slug === "terms");
-    expect(updatedDoc?.version).toBe("2.2");
+    expect(updatedDoc?.version).toBe("3.1");
     expect(updatedDoc?.requiresLawyerReview).toBe(false);
   });
 

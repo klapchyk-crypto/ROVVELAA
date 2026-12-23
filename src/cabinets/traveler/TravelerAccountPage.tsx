@@ -1,7 +1,9 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Bell,
   CheckCircle2,
+  Cookie,
+  FileText,
   Home,
   KeyRound,
   LogOut,
@@ -17,8 +19,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
-import { SITE_EMAILS } from "@/lib/site-config";
+import { resolvePublicSupportEmail } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
+import { openCookiePreferencesModal } from "@/modules/shared/cookie-consent";
 import {
   activateHostCapability,
   createTicket,
@@ -29,6 +32,7 @@ import {
   replyUserTicket,
   sendThreadMessage,
   setRole,
+  updateMarketingConsent,
   updateProfile,
   useApp,
   useAuthSession,
@@ -459,6 +463,93 @@ export function TravelerProfilePage() {
             </div>
           )}
 
+          <div
+            data-testid="traveler-legal-card"
+            className="rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs backdrop-blur-md"
+          >
+            <div className="flex items-start gap-2.5">
+              <FileText className="mt-0.5 size-4 shrink-0 text-[#0F4C45]" />
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-semibold text-neutral-950">
+                  Юридичні документи та згоди
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                  Правила платформи, захист персональних даних і керування опціональними згодами.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3.5 grid gap-1.5 text-xs">
+              <Link
+                to="/legal/$slug"
+                params={{ slug: "terms" }}
+                className="flex min-h-[38px] items-center justify-between rounded-xl border border-neutral-200/80 bg-neutral-50/80 px-3 py-2 font-medium text-neutral-800 transition-colors hover:bg-neutral-100"
+              >
+                <span>Умови використання платформи ROVVELA</span>
+              </Link>
+              <Link
+                to="/legal/$slug"
+                params={{ slug: "privacy" }}
+                className="flex min-h-[38px] items-center justify-between rounded-xl border border-neutral-200/80 bg-neutral-50/80 px-3 py-2 font-medium text-neutral-800 transition-colors hover:bg-neutral-100"
+              >
+                <span>Політика конфіденційності</span>
+              </Link>
+              <Link
+                to="/legal/$slug"
+                params={{ slug: "booking-rules" }}
+                className="flex min-h-[38px] items-center justify-between rounded-xl border border-neutral-200/80 bg-neutral-50/80 px-3 py-2 font-medium text-neutral-800 transition-colors hover:bg-neutral-100"
+              >
+                <span>Правила бронювання, скасування та проживання</span>
+              </Link>
+              <Link
+                to="/legal/$slug"
+                params={{ slug: "cookies" }}
+                className="flex min-h-[38px] items-center justify-between rounded-xl border border-neutral-200/80 bg-neutral-50/80 px-3 py-2 font-medium text-neutral-800 transition-colors hover:bg-neutral-100"
+              >
+                <span>Політика використання файлів Cookie</span>
+              </Link>
+            </div>
+
+            <div className="mt-3.5 space-y-2.5 border-t border-neutral-200/70 pt-3.5">
+              <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3 py-2.5 text-xs">
+                <span className="min-w-0 leading-relaxed text-neutral-700">
+                  <strong className="block font-semibold text-neutral-900">
+                    Новини та пропозиції ROVVELA
+                  </strong>
+                  Опціональна маркетингова згода (можна будь-коли відкликати).
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(me?.marketingConsent)}
+                  onChange={(e) => {
+                    try {
+                      updateMarketingConsent(e.target.checked);
+                      toast.success(
+                        e.target.checked
+                          ? "Маркетингову згоду збережено"
+                          : "Маркетингову згоду відкликано",
+                      );
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Не вдалося оновити згоду");
+                    }
+                  }}
+                  className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
+                />
+              </label>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 w-full justify-start rounded-xl text-xs"
+                onClick={() => openCookiePreferencesModal()}
+              >
+                <Cookie className="size-3.5 text-[#0F4C45]" />
+                Налаштування файлів Cookie
+              </Button>
+            </div>
+          </div>
+
           {!session.isAdmin ? (
             <div
               data-testid="traveler-support-card"
@@ -480,14 +571,15 @@ export function TravelerProfilePage() {
               <p className="mt-1 text-xs text-neutral-600">
                 E-mail:{" "}
                 <a
-                  href={`mailto:${app.settings.operatorContactEmail?.trim() || app.settings.supportEmail?.trim() || SITE_EMAILS.support}`}
+                  href={`mailto:${resolvePublicSupportEmail(app.settings.operatorContactEmail, app.settings.supportEmail)}`}
                   data-testid="traveler-support-email-link"
                   className="inline-flex items-center gap-1 font-medium text-[#0F4C45] hover:underline"
                 >
                   <Mail className="size-3" />
-                  {app.settings.operatorContactEmail?.trim() ||
-                    app.settings.supportEmail?.trim() ||
-                    SITE_EMAILS.support}
+                  {resolvePublicSupportEmail(
+                    app.settings.operatorContactEmail,
+                    app.settings.supportEmail,
+                  )}
                 </a>
               </p>
 

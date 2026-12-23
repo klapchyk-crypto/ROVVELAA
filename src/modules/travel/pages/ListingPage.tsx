@@ -30,6 +30,7 @@ import {
 } from "@/modules/shared/catalog";
 import { addDays, fmtDate, money, nightsLabel, toISODate } from "@/modules/shared/format";
 import { bookingIssue, getMonthDates } from "@/modules/shared/booking-rules";
+import { getCookiePreferences } from "@/modules/shared/cookie-consent";
 import { readActiveSearchContext } from "@/modules/shared/geolocation";
 import { isVisibleToTravelers } from "@/modules/shared/rules";
 import {
@@ -446,11 +447,40 @@ function BookingCard({
           </Link>
         </p>
       )}
-      <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-px size-3.5 shrink-0" />
-        {effectiveIsTest
-          ? "Тестове бронювання (TEST) ізольоване від реальних фінансів, комісій і календаря гостей."
-          : "Заявка надсилається власнику на підтвердження. Після підтвердження дати закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
+      <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          {effectiveIsTest
+            ? "Тестове бронювання (TEST) ізольоване від реальних фінансів і календаря гостей."
+            : "Заявка надсилається власнику на підтвердження. Після підтвердження дати закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
+        </span>
+      </p>
+      <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+        Надсилаючи заявку, ви погоджуєтеся з{" "}
+        <Link
+          to="/legal/$slug"
+          params={{ slug: "booking-rules" }}
+          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+        >
+          Правилами бронювання, скасування та проживання
+        </Link>
+        ,{" "}
+        <Link
+          to="/legal/$slug"
+          params={{ slug: "terms" }}
+          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+        >
+          Умовами використання
+        </Link>{" "}
+        та{" "}
+        <Link
+          to="/legal/$slug"
+          params={{ slug: "privacy" }}
+          className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+        >
+          Політикою конфіденційності
+        </Link>
+        .
       </p>
     </aside>
   );
@@ -466,6 +496,7 @@ export function ListingPage() {
 
   useEffect(() => {
     if (!id || typeof window === "undefined") return;
+    if (!getCookiePreferences().functional) return;
     try {
       const raw = window.localStorage.getItem("rovvela_recently_viewed");
       const prev: string[] = raw ? (JSON.parse(raw) as string[]) : [];

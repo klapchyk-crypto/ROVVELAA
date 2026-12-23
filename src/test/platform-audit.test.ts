@@ -70,25 +70,16 @@ describe("ROVVELA Platform Audit — Legal Suite, Consents, Admin API & Migratio
     setAuthVerifierForTests(null);
   });
 
-  it("includes all 15 Ukrainian legal documents with GDPR alignment and zero fabricated requisites", () => {
-    expect(DEFAULT_LEGAL_DOCS).toHaveLength(15);
+  it("includes all 6 consolidated Ukrainian legal documents with GDPR alignment, legacy slug resolution, and zero fabricated requisites", () => {
+    expect(DEFAULT_LEGAL_DOCS).toHaveLength(6);
     const slugs = new Set(DEFAULT_LEGAL_DOCS.map((d) => d.slug));
     for (const requiredSlug of [
       "terms",
-      "public-offer",
-      "platform-rules",
       "privacy",
-      "personal-data",
       "cookies",
       "booking-rules",
-      "cancellation-rules",
-      "cancellation-refund",
-      "commission-rules",
       "host-terms",
-      "listing-rules",
-      "community-rules",
-      "disputes",
-      "liability-rules",
+      "commission-rules",
     ]) {
       expect(slugs.has(requiredSlug as never)).toBe(true);
     }
@@ -103,9 +94,9 @@ describe("ROVVELA Platform Audit — Legal Suite, Consents, Admin API & Migratio
       expect(doc.content).not.toMatch(/\b\d{8}\b/); // no fabricated 8-digit EDRPOU
     }
 
-    // getLegalDocList merges partial saved list with all 15 defaults
+    // getLegalDocList merges partial saved list with all 6 canonical defaults
     const merged = getLegalDocList(DEFAULT_LEGAL_DOCS.slice(0, 3));
-    expect(merged).toHaveLength(15);
+    expect(merged).toHaveLength(6);
   });
 
   it("interpolates operator requisites cleanly when empty vs configured in Admin Settings", () => {
@@ -119,7 +110,8 @@ describe("ROVVELA Platform Audit — Legal Suite, Consents, Admin API & Migratio
       operatorContactEmail: "",
     });
     expect(emptyOut).not.toContain("{{OPERATOR_");
-    expect(emptyOut).toContain("[Заповнюється адміністратором");
+    expect(emptyOut).toContain("[НАЗВА ЮРИДИЧНОЇ ОСОБИ / ФОП ОПЕРАТОРА]");
+    expect(emptyOut).toContain("[КОД ЄДРПОУ / РНОКПП]");
 
     const filledOut = interpolateOperatorRequisites(sample, {
       operatorLegalName: "ФОП Іваненко І.І.",
@@ -165,11 +157,11 @@ describe("ROVVELA Platform Audit — Legal Suite, Consents, Admin API & Migratio
     expect(hostConsents).toHaveLength(MANDATORY_HOST_SLUGS.length);
 
     setRole("admin");
-    updateLegalDocument("public-offer", {
-      title: "Публічна оферта ROVVELA",
-      summary: "Оновлена редакція публічної оферти",
-      content: "Оновлений текст публічної оферти платформи ROVVELA.",
-      version: "2.1-draft",
+    updateLegalDocument("terms", {
+      title: "Умови використання платформи ROVVELA",
+      summary: "Оновлена редакція умов використання",
+      content: "Оновлений текст умов використання платформи ROVVELA.",
+      version: "3.1-draft",
       effectiveDate: "2026-05-01",
       isMandatory: true,
       requiresLawyerReview: true,
@@ -177,8 +169,8 @@ describe("ROVVELA Platform Audit — Legal Suite, Consents, Admin API & Migratio
     });
     const versions = getState().legalDocVersions ?? [];
     expect(versions.length).toBeGreaterThanOrEqual(1);
-    expect(versions[0]?.slug).toBe("public-offer");
-    expect(versions[0]?.version).toBe("2.1-draft");
+    expect(versions[0]?.slug).toBe("terms");
+    expect(versions[0]?.version).toBe("3.1-draft");
     expect(versions[0]?.effectiveDate).toBe("2026-05-01");
   });
 

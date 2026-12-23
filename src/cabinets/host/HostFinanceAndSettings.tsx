@@ -27,18 +27,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
-import { SITE_EMAILS } from "@/lib/site-config";
+import { resolvePublicSupportEmail } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
-import { money, toISODate } from "@/modules/shared/format";
+import { fmtDate, money, toISODate } from "@/modules/shared/format";
+import { getLegalDocList } from "@/modules/shared/legal-defaults";
 import {
   buildFinancialReportCsv,
   calcHostCommissionSummary,
 } from "@/modules/shared/pricing";
 import {
+  acceptHostLegalAgreement,
   createTicket,
   currentUser,
   getCommissionSettlementClaims,
+  getCurrentHostAgreementVersion,
   getPendingClaimAmountForEntry,
+  hasAcceptedCurrentHostAgreement,
   isHostOfRecord,
   saveHostPayoutSettings,
   submitCombinedCommissionPaymentClaim,
@@ -46,7 +50,8 @@ import {
   updateProfile,
   useApp,
 } from "@/modules/shared/store";
-import type { CommissionPaymentMethod } from "@/modules/shared/types";
+import type { CommissionPaymentMethod, LegalDocSlug } from "@/modules/shared/types";
+import { LegalDocumentReader } from "@/modules/shared/ui/legal-reader";
 import { HostHomePage } from "./HostDashboardAndListings";
 
 function downloadCsvFile(filename: string, csvContent: string) {
@@ -267,10 +272,10 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
       app.settings.operatorContactEmail ||
       hasHostedLink,
   );
-  const supportEmail =
-    app.settings.operatorContactEmail?.trim() ||
-    app.settings.supportEmail?.trim() ||
-    SITE_EMAILS.support;
+  const supportEmail = resolvePublicSupportEmail(
+    app.settings.operatorContactEmail,
+    app.settings.supportEmail,
+  );
 
   const openPayDrawerFor = (entryId: string) => {
     const target = myCommissions.find((c) => c.id === entryId);
@@ -702,7 +707,9 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
                       {t("settlements.host.recipient")}
                     </span>
                     <p className="mt-1 text-sm font-semibold text-neutral-950">
-                      {app.settings.operatorLegalName || "ROVVELA"}
+                      {app.settings.operatorLegalName?.trim().toUpperCase() === "ROVVELAA"
+                        ? "ROVVELA"
+                        : app.settings.operatorLegalName || "ROVVELA"}
                     </p>
                     {app.settings.operatorEdrpou && (
                       <p className="mt-0.5 font-mono text-xs text-neutral-600">
@@ -1318,14 +1325,32 @@ function HostFinanceHub({ initialTab }: { initialTab: "finance" | "settings" }) 
               {t("common.save")}
             </Button>
 
-            <div className="border-t border-neutral-200/70 pt-4">
-              <Link
-                to="/legal/$slug"
-                params={{ slug: "host-terms" }}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0F4C45] hover:underline"
-              >
-                <FileText className="size-4" /> Умови співпраці власника з ROVVELA
-              </Link>
+            <div className="space-y-2 border-t border-neutral-200/70 pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Юридичні документи власника
+              </p>
+              <div className="flex flex-col gap-1.5">
+                <Link
+                  to="/host/documents"
+                  className="inline-flex min-h-[38px] items-center gap-2 text-sm font-semibold text-[#0F4C45] hover:underline"
+                >
+                  <FileText className="size-4 shrink-0" /> Відкрити центр юридичних документів
+                </Link>
+                <Link
+                  to="/legal/$slug"
+                  params={{ slug: "host-terms" }}
+                  className="inline-flex min-h-[36px] items-center gap-2 text-xs font-medium text-neutral-700 hover:text-[#0F4C45] hover:underline"
+                >
+                  Умови для власників житла
+                </Link>
+                <Link
+                  to="/legal/$slug"
+                  params={{ slug: "commission-rules" }}
+                  className="inline-flex min-h-[36px] items-center gap-2 text-xs font-medium text-neutral-700 hover:text-[#0F4C45] hover:underline"
+                >
+                  Політика комісії та взаєморозрахунків
+                </Link>
+              </div>
             </div>
           </form>
 
@@ -1436,8 +1461,165 @@ export function HostCommissionPaymentsPage() {
 export function HostSettingsPage() {
   return <HostFinanceHub initialTab="settings" />;
 }
+const HOST_DOC_ORDER: LegalDocSlug[] = [
+  "host-terms",
+  "commission-rules",
+  "booking-rules",
+  "terms",
+  "privacy",
+  "cookies",
+];
+
 export function HostDocumentsPage() {
-  return <HostFinanceHub initialTab="settings" />;
+  const app = useApp();
+  const me = currentUser(app);
+  const docs = useMemo(() => {
+    const list = getLegalDocList(app.legalDocs);
+    return [...list].sort(
+      (a, b) => HOST_DOC_ORDER.indexOf(a.slug) - HOST_DOC_ORDER.indexOf(b.slug),
+    );
+  }, [app.legalDocs]);
+
+  const [selectedSlug, setSelectedSlug] = useState<LegalDocSlug>("host-terms");
+  const activeDoc = docs.find((d) => d.slug === selectedSlug) ?? docs[0];
+  const currentHostVersion = getCurrentHostAgreementVersion(app);
+  const agreementAccepted = me ? hasAcceptedCurrentHostAgreement(me, app.legalDocs) : false;
+
+  return (
+    <div
+      data-testid="host-documents-center"
+      className="min-w-0 max-w-full space-y-5 overflow-x-clip pb-6"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F4C45]">
+            ROVVELA HOST · Документи
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
+            Юридичні документи власника
+          </h1>
+          <p className="mt-1 text-sm leading-relaxed text-neutral-600">
+            Актуальні умови співпраці, політика комісії та правила платформи в одному зручному
+            розділі.
+          </p>
+        </div>
+
+        <Link
+          to="/host/commissions"
+          className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-neutral-200 bg-white px-4 text-xs font-semibold text-neutral-800 shadow-2xs hover:bg-neutral-50 sm:self-auto"
+        >
+          <Wallet className="size-4 text-[#0F4C45]" />
+          Фінанси та комісії
+        </Link>
+      </div>
+
+      {/* Host legal agreement acceptance status banner */}
+      <div
+        className={cn(
+          "flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between",
+          agreementAccepted
+            ? "border-emerald-200/80 bg-emerald-50/70 text-emerald-950"
+            : "border-amber-200 bg-amber-50/80 text-amber-950",
+        )}
+      >
+        <div className="flex min-w-0 items-start gap-2.5">
+          <ShieldCheck
+            className={cn(
+              "mt-0.5 size-5 shrink-0",
+              agreementAccepted ? "text-emerald-700" : "text-amber-700",
+            )}
+          />
+          <div className="min-w-0 text-xs leading-relaxed">
+            <p className="font-semibold">
+              {agreementAccepted
+                ? `Актуальні умови власника (v${currentHostVersion}) прийнято`
+                : `Доступна нова редакція умов для власників (v${currentHostVersion})`}
+            </p>
+            <p className="mt-0.5 opacity-85">
+              {agreementAccepted && me?.hostTermsAcceptedAt
+                ? `Дата акцепту: ${fmtDate(me.hostTermsAcceptedAt)}. Усі попередні згоди збережено в історії.`
+                : "Ознайомтеся з Умовами для власників житла та Політикою комісії нижче і підтвердьте актуальну редакцію."}
+            </p>
+          </div>
+        </div>
+
+        {!agreementAccepted && (
+          <Button
+            type="button"
+            size="sm"
+            className="min-h-[42px] shrink-0 bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
+            onClick={() => {
+              try {
+                acceptHostLegalAgreement(currentHostVersion);
+                toast.success(`Умови власника v${currentHostVersion} прийнято`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити умови");
+              }
+            }}
+          >
+            <CheckCircle2 className="size-4" />
+            Прийняти v{currentHostVersion}
+          </Button>
+        )}
+      </div>
+
+      {/* Mobile-friendly wrapped document selector (no clipped titles, no horizontal page overflow) */}
+      <nav
+        aria-label="Юридичні документи власника"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        {docs.map((doc) => {
+          const active = activeDoc?.slug === doc.slug;
+          const isHostPrimary = doc.slug === "host-terms" || doc.slug === "commission-rules";
+          return (
+            <button
+              key={doc.slug}
+              type="button"
+              onClick={() => setSelectedSlug(doc.slug)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex min-h-[52px] min-w-0 flex-col items-start justify-center rounded-2xl border px-3.5 py-2.5 text-left transition-colors",
+                active
+                  ? "border-[#0F4C45] bg-[#0F4C45] text-white shadow-xs"
+                  : "border-neutral-200/90 bg-white/90 text-neutral-800 hover:border-[#0F4C45]/40 hover:bg-white",
+              )}
+            >
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-sm font-semibold leading-snug">
+                  {doc.shortTitle ?? doc.title}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                    active
+                      ? "bg-white/20 text-white"
+                      : isHostPrimary
+                        ? "bg-[#0F4C45]/10 text-[#0F4C45]"
+                        : "bg-neutral-100 text-neutral-600",
+                  )}
+                >
+                  v{doc.version}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  "mt-0.5 text-[11px] leading-snug",
+                  active ? "text-white/80" : "text-neutral-500",
+                )}
+              >
+                {isHostPrimary ? "Основний документ власника" : "Загальний документ платформи"}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Mobile-optimized document reader */}
+      {activeDoc && (
+        <LegalDocumentReader doc={activeDoc} settings={app.settings} compactHeader />
+      )}
+    </div>
+  );
 }
 export function HostSupportPage() {
   return <HostFinanceHub initialTab="settings" />;
