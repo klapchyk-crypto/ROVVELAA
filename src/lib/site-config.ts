@@ -1,15 +1,16 @@
+
 /**
  * Centralized public brand, canonical domain, auth redirect, and email configuration
  * for ROVVELA.
  *
- * Canonical Production Domain: https://rovvelaa.vercel.app
+ * Canonical Production Domain: https://rovvela.com
  * Technical compatibility keys (storage keys, API headers, Realtime channels, SQL schema)
  * intentionally remain separate and unchanged.
  */
 
 export const SITE_BRAND = "ROVVELA";
-export const SITE_CANONICAL_ORIGIN = "https://rovvelaa.vercel.app";
-export const SITE_PRODUCTION_AUTH_ORIGIN = "https://rovvelaa.vercel.app";
+export const SITE_CANONICAL_ORIGIN = "https://rovvela.com";
+export const SITE_PRODUCTION_AUTH_ORIGIN = "https://rovvela.com";
 
 export const SITE_EMAILS = {
   info: "rovvela@gmail.com",
@@ -29,8 +30,7 @@ const LEGACY_PLACEHOLDER_EMAILS = new Set([
 
 /**
  * Resolves the public support/contact email, replacing empty or legacy addresses
- * (support@rovvela.com, support@rovella.com, info@rovvela.com, admin.rovella@gmail.com,
- * admin.rovela@gmail.com) with the unified contact email (rovvela@gmail.com).
+ * with the unified contact email (rovvela@gmail.com).
  */
 export function resolvePublicSupportEmail(
   primary?: string | null,
@@ -49,8 +49,6 @@ const DEPRECATED_OR_INVALID_HOSTS = new Set([
   "rovella.vercel.app",
   "www.rovella.vercel.app",
   "rovvela-aistudio.netlify.app",
-  "rovvela.com",
-  "www.rovvela.com",
 ]);
 
 function normalizeOrigin(raw: string | undefined): string {
@@ -97,8 +95,7 @@ export function isEphemeralPreviewOrigin(origin: string): boolean {
 
 /**
  * Returns true when the given origin is a transient Vercel Preview/Deployment URL
- * (e.g. https://rovvelaa-3fhihttrx-rovvela.vercel.app) rather than the single
- * canonical Production Domain (https://rovvelaa.vercel.app).
+ * rather than the canonical Production Domain (https://rovvela.com).
  */
 export function isVercelPreviewOrigin(
   origin: string,
@@ -140,7 +137,7 @@ function readConfiguredOrigin(explicit?: string): string {
 /**
  * Resolves the single trusted Production Domain for ROVVELA.
  * Rejects localhost, transient Vercel preview hosts, ephemeral AI Studio preview hosts,
- * and deprecated/typo domains (such as rovella.vercel.app, rovvela-aistudio.netlify.app, or rovvela.com).
+ * and deprecated/typo domains.
  */
 export function getProductionOrigin(configuredOrigin?: string): string {
   const candidate = readConfiguredOrigin(configuredOrigin);
@@ -158,14 +155,14 @@ export function getProductionOrigin(configuredOrigin?: string): string {
 
 /**
  * Resolves the canonical public origin for SEO metadata (canonical link, og:url).
- * Defaults to https://rovvelaa.vercel.app.
+ * Defaults to https://rovvela.com.
  */
 export function getCanonicalOrigin(): string {
   return getProductionOrigin();
 }
 
 /**
- * Builds an absolute canonical URL for a given route pathname (e.g. "/", "/about", "/legal/terms").
+ * Builds an absolute canonical URL for a given route pathname.
  */
 export function buildCanonicalUrl(pathname = "/"): string {
   const base = getCanonicalOrigin();
@@ -188,13 +185,11 @@ export interface CanonicalRedirectLocation {
 
 /**
  * When a production build is opened on a transient Vercel Preview URL
- * (e.g. https://rovvelaa-3fhihttrx-rovvela.vercel.app) or a deprecated alias,
- * returns the exact equivalent URL on the single canonical Production Domain
- * (https://rovvelaa.vercel.app) so authentication and PKCE always start and finish
- * on the same origin without losing `code_verifier`.
+ * or a deprecated alias, redirects to the canonical Production Domain
+ * (https://rovvela.com), preserving the requested path and query.
  *
- * Localhost development, test environments, AI Studio Preview (*.run.app), and
- * requests already on the canonical Production Domain return null.
+ * Localhost development, test environments, AI Studio Preview (*.run.app),
+ * and requests already on the canonical Production Domain return null.
  */
 export function getCanonicalProductionRedirectUrl(
   locationLike?: CanonicalRedirectLocation,
@@ -275,14 +270,14 @@ export function getCanonicalProductionRedirectUrl(
 }
 
 /**
- * Resolves the origin for Supabase Auth callbacks (email verification, OAuth, password recovery).
+ * Resolves the origin for Supabase Auth callbacks
+ * (email verification, OAuth, password recovery).
  *
- * - On the canonical Production Domain (https://rovvelaa.vercel.app), uses that exact origin.
- * - On transient Vercel Preview URLs or deprecated origins, resolves to the single canonical
- *   Production Domain (paired with pre-auth canonical redirect so PKCE verifier stays same-origin).
- * - During local development (non-production builds on localhost / 127.0.0.1), preserves localhost.
- * - In production builds, strictly forbids localhost/127.0.0.1 and falls back to
- *   https://rovvelaa.vercel.app.
+ * - On the canonical Production Domain (https://rovvela.com), uses that exact origin.
+ * - On transient Vercel Preview URLs or deprecated origins, resolves to the canonical
+ *   Production Domain.
+ * - During local development, preserves localhost.
+ * - In production builds, forbids localhost and falls back to https://rovvela.com.
  */
 export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
   const isProd =
@@ -338,8 +333,7 @@ export function getAppBasePath(rawBase?: string): string {
 }
 
 /**
- * Resolves a public/ static asset path relative to the active Vite base path
- * (e.g. "data/ua-settlements.json" -> "/data/ua-settlements.json").
+ * Resolves a public/static asset path relative to the active Vite base path.
  */
 export function resolvePublicAssetUrl(assetPath: string, rawBase?: string): string {
   const cleanAsset = assetPath.replace(/^\/+/, "");
@@ -349,7 +343,7 @@ export function resolvePublicAssetUrl(assetPath: string, rawBase?: string): stri
 
 /**
  * Resolves the safe runtime redirect URL for Supabase Auth callbacks
- * (OAuth login, email confirmation, password recovery) on the single canonical domain.
+ * on the canonical domain.
  */
 export function getAuthRedirectUrl(
   pathname = "/login",
@@ -390,13 +384,12 @@ export function hasAuthCallbackParams(search: string, hash: string): boolean {
 
 /**
  * Normalizes an incoming browser URL before TanStack Router initializes:
- * 1. Strips redundant trailing slashes on non-root SPA paths (e.g. /auth/callback/ -> /auth/callback).
- * 2. Rescues legacy subpath auth callbacks (e.g. /rovvela-aistudio/auth/callback -> /auth/callback).
- * 3. Routes any path carrying Supabase OAuth / email callback params (?code=, #access_token=, ?token_hash=)
- *    directly to /auth/callback so authentication completes instead of landing on / or 404.
+ * 1. Strips redundant trailing slashes on non-root SPA paths.
+ * 2. Rescues legacy subpath auth callbacks.
+ * 3. Routes Supabase OAuth / email callback parameters directly to /auth/callback.
  *
- * Strictly enforces same-origin relative pathnames (rejects protocol-relative // and backslashes).
- * Returns the normalized relative URL (`pathname + search + hash`) if rewriting is needed, or null.
+ * Strictly enforces same-origin relative pathnames.
+ * Returns the normalized relative URL if rewriting is needed, or null.
  */
 export function normalizeSpaInitialPath(
   pathname: string,
