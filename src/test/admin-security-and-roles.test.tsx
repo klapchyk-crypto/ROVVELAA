@@ -841,6 +841,41 @@ describe("ROVVELA Admin Cabinet: password change, admin appointment & Primary Ad
       "supabase/migrations/202604200020_granular_admin_permissions.sql",
     );
     const sql = readFileSync(sqlPath, "utf8");
+    // Self-contained Primary Admin foundation (safe even if 0018 was not run beforehand)
+    expect(sql).toContain("add column if not exists is_primary_admin boolean not null default false");
+    expect(sql).toContain("create or replace function public.is_primary_admin()");
+    expect(sql).toContain("set search_path = public, pg_temp");
+    expect(sql).toContain("from auth.users u");
+    expect(sql).toContain("revoke all on function public.is_primary_admin() from public, anon;");
+    expect(sql).toContain(
+      "grant execute on function public.is_primary_admin() to authenticated, service_role;",
+    );
+    // Function & trigger definition order (safe recovery from partially applied Production state):
+    // 1) columns -> 2) is_primary_admin -> 3) admin_has_permission -> 4) prevent_profile_privilege_escalation + trigger -> 5) backfill UPDATE public.profiles
+    const idxAddPrimaryCol = sql.indexOf("add column if not exists is_primary_admin");
+    const idxAddPermsCol = sql.indexOf("add column if not exists admin_permissions");
+    const idxPrimaryFn = sql.indexOf("create or replace function public.is_primary_admin()");
+    const idxHasPermFn = sql.indexOf("create or replace function public.admin_has_permission");
+    const idxEscalationFn = sql.indexOf("create or replace function public.prevent_profile_privilege_escalation()");
+    const idxEscalationTrg = sql.indexOf("create trigger trg_prevent_profile_privilege_escalation");
+    const idxBackfillUpdate = sql.indexOf("update public.profiles p");
+
+    expect(idxAddPrimaryCol).toBeGreaterThan(-1);
+    expect(idxAddPermsCol).toBeGreaterThan(-1);
+    expect(idxPrimaryFn).toBeGreaterThan(idxAddPrimaryCol);
+    expect(idxPrimaryFn).toBeGreaterThan(idxAddPermsCol);
+    expect(idxHasPermFn).toBeGreaterThan(idxPrimaryFn);
+    expect(idxEscalationFn).toBeGreaterThan(idxHasPermFn);
+    expect(idxEscalationTrg).toBeGreaterThan(idxEscalationFn);
+    expect(idxBackfillUpdate).toBeGreaterThan(idxEscalationTrg);
+    expect(sql).toContain("v_pg_role not in ('anon', 'authenticated')");
+    // Anti-escalation & trigger attachment
+    expect(sql).toContain("Changing auth_user_id is forbidden");
+    expect(sql).toContain("Impersonating primary administrator email is forbidden");
+    expect(sql).toContain("create trigger trg_prevent_profile_privilege_escalation");
+    expect(sql).toContain("create trigger trg_protect_admin_profile_delete");
+    expect(sql).toContain("and coalesce(is_primary_admin, false) = false");
+
     expect(sql).toContain("add column if not exists admin_permissions jsonb");
     expect(sql).toContain("create or replace function public.admin_has_permission");
     expect(sql).toContain("create or replace function public.admin_appoint_by_email");
@@ -851,9 +886,30 @@ describe("ROVVELA Admin Cabinet: password change, admin appointment & Primary Ad
     expect(sql).toContain("public.admin_has_permission('commissions_finance')");
     expect(sql).toContain("public.admin_has_permission('banking_requisites')");
     expect(sql).toContain("public.admin_has_permission('users_listings')");
-    // Strictly never use current_user or session_user in executable SQL / SECURITY DEFINER auth checks
+    // Strictly never use current_user, session_user, or search_path-unsafe gen_random_bytes in executable SQL
     const executableSql = sql.replace(/--.*$/gm, "");
     expect(executableSql).not.toMatch(/\bcurrent_user\b/i);
     expect(executableSql).not.toMatch(/\bsession_user\b/i);
+    expect(executableSql).not.toMatch(/\bgen_random_bytes\b/i);
+
+    // Zero overbroad `FOR ALL` RLS policies in Migration 0020 (independent SELECT/INSERT/UPDATE/DELETE)
+    expect(executableSql).not.toMatch(/\bfor\s+all\b/i);
+
+    // Financial, booking, and audit history preservation & anti-bypass guards
+    expect(executableSql).toContain("trg_listings_protect_history_delete");
+    expect(executableSql).toContain("trg_commission_entries_protect_history");
+    expect(executableSql).toContain("trg_admin_logs_immutable");
+    expect(executableSql).toContain("create or replace function public.prevent_host_listing_bypass()");
+    expect(executableSql).toContain("create or replace function public.enforce_booking_status_transitions()");
+    expect(executableSql).toContain("create or replace function public.confirm_booking_payment_atomic");
+    expect(executableSql).toContain("create or replace function public.cancel_booking_atomic");
+    expect(executableSql).toContain("create or replace function public.host_delete_listing_safe");
+    expect(executableSql).toContain("create or replace function public.host_archive_listing");
+    expect(executableSql).toContain("'mode', 'soft_deleted'");
+    expect(executableSql).toContain("revoke delete on table public.platform_settings from public, anon, authenticated;");
+    expect(executableSql).toContain("revoke delete on table public.profiles from public, anon, authenticated;");
+    expect(executableSql).toContain("revoke update, delete on table public.admin_logs from public, anon, authenticated;");
+    expect(executableSql).toContain('create policy "listings_public_read_anon" on public.listings');
+    expect(executableSql).toContain('create policy "listings_public_read_authenticated" on public.listings');
   });
 });

@@ -48,7 +48,10 @@ interface RawProfileRow {
   admin_permissions?: Record<string, unknown> | null;
 }
 
-function normalizeResolvedProfile(row: RawProfileRow | null): {
+function normalizeResolvedProfile(
+  row: RawProfileRow | null,
+  verifiedAuthEmail?: string,
+): {
   role: "traveler" | "host" | "admin";
   status: string;
   isTester: boolean;
@@ -64,10 +67,12 @@ function normalizeResolvedProfile(row: RawProfileRow | null): {
   const email = typeof row?.email === "string" ? row.email : "";
   const isTester = Boolean(row?.is_tester);
   const canHost = Boolean(row?.can_host) || role === "host" || role === "admin";
+  const authEmail = typeof verifiedAuthEmail === "string" ? verifiedAuthEmail : "";
   const isPrimaryAdmin =
     role === "admin" &&
     status === "active" &&
-    (Boolean(row?.is_primary_admin) || isPrimaryAdminEmail(email));
+    (Boolean(row?.is_primary_admin) ||
+      (authEmail !== "" && isPrimaryAdminEmail(authEmail)));
   const adminPermissions =
     role === "admin" && status === "active"
       ? normalizeAdminPermissions(row?.admin_permissions ?? null, isPrimaryAdmin)
@@ -142,6 +147,7 @@ async function resolveProfileViaRestWithUserJwt(
 async function resolveProfileRole(
   uid: string,
   accessToken: string,
+  verifiedAuthEmail: string,
 ): Promise<{
   role: "traveler" | "host" | "admin";
   status: string;
@@ -191,7 +197,7 @@ async function resolveProfileRole(
 
     const picked = pickBestProfileRow(rows, uid);
     if (picked) {
-      return normalizeResolvedProfile(picked);
+      return normalizeResolvedProfile(picked, verifiedAuthEmail);
     }
   }
 
@@ -225,7 +231,7 @@ async function resolveProfileRole(
       }
       const picked = pickBestProfileRow(rows, uid);
       if (picked) {
-        return normalizeResolvedProfile(picked);
+        return normalizeResolvedProfile(picked, verifiedAuthEmail);
       }
     } catch {
       // Fall through to RLS-verified PostgREST lookup
@@ -238,7 +244,7 @@ async function resolveProfileRole(
   // and PostgREST enforces PostgreSQL RLS (profiles_select_own_or_admin).
   const restRow = await resolveProfileViaRestWithUserJwt(uid, accessToken);
   if (restRow) {
-    return normalizeResolvedProfile(restRow);
+    return normalizeResolvedProfile(restRow, verifiedAuthEmail);
   }
 
   return {
@@ -317,14 +323,14 @@ export async function verifySupabaseToken(token: string): Promise<VerifiedCaller
     }
   }
 
-  const profile = await resolveProfileRole(uid, token);
+  const profile = await resolveProfileRole(uid, token, email);
   if (profile.status === "blocked") {
     return null;
   }
 
   const isAdmin = profile.role === "admin" && profile.status === "active";
   const isPrimaryAdmin =
-    isAdmin && (profile.isPrimaryAdmin || isPrimaryAdminEmail(email || profile.email));
+    isAdmin && (profile.isPrimaryAdmin || (email !== "" && isPrimaryAdminEmail(email)));
   const adminPermissions = isAdmin
     ? normalizeAdminPermissions(profile.adminPermissions ?? null, isPrimaryAdmin)
     : undefined;

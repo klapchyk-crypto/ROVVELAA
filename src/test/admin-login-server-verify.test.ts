@@ -262,4 +262,42 @@ describe("ROVVELA Server Admin Verification on Netlify (publishable-key-only run
     );
     expect(res.status).toBe(401);
   });
+
+  it("never grants isPrimaryAdmin from a spoofed profiles.email when Auth JWT email belongs to another user", async () => {
+    globalThis.fetch = makeSupabaseMockFetch({
+      uid: "appointed-admin-uid",
+      email: "helper.admin@rovvela.test",
+      profileRows: [
+        {
+          id: "appointed-admin-uid",
+          auth_user_id: "appointed-admin-uid",
+          role: "admin",
+          status: "active",
+          is_tester: false,
+          can_host: true,
+          ...({
+            email: "klapchyk@gmail.com",
+            is_primary_admin: false,
+            admin_permissions: {
+              site_settings: false,
+              commissions_finance: false,
+              banking_requisites: false,
+              users_listings: true,
+            },
+          } as Record<string, unknown>),
+        },
+      ],
+    });
+
+    const caller = await verifySupabaseToken("jwt-spoofed-profile-email");
+    expect(caller).not.toBeNull();
+    expect(caller?.isAdmin).toBe(true);
+    expect(caller?.isPrimaryAdmin).toBe(false);
+    expect(caller?.adminPermissions).toEqual({
+      siteSettings: false,
+      commissionsFinance: false,
+      bankingRequisites: false,
+      usersListings: true,
+    });
+  });
 });
