@@ -156,6 +156,14 @@ export interface Draft {
 
 export type UserStatus = "active" | "blocked";
 
+export type AdminPermissionKey =
+  | "siteSettings"
+  | "commissionsFinance"
+  | "bankingRequisites"
+  | "usersListings";
+
+export type AdminPermissions = Record<AdminPermissionKey, boolean>;
+
 export interface HostPayoutSettings {
   method: "iban" | "card";
   destination: string;
@@ -174,6 +182,8 @@ export interface User {
   role: Role;
   /** True when user is the project owner / Primary Administrator with exclusive rights to manage other admins. */
   isPrimaryAdmin?: boolean;
+  /** Granular per-section permissions for appointed administrators (Primary Admin always has full access). */
+  adminPermissions?: AdminPermissions;
   /** True when user can manage host listings (owners and admins who also own properties). */
   canHost?: boolean;
   status: UserStatus;
@@ -805,6 +815,8 @@ export interface AuthSession {
   isAdmin: boolean;
   /** True only for the Primary Administrator (project owner). */
   isPrimaryAdmin?: boolean;
+  /** Server-resolved granular permissions for appointed administrators. */
+  adminPermissions?: AdminPermissions;
   /** Persistent account role stored in public.profiles (never downgraded by UI workspace switching). */
   accountRole?: Role | null;
   /** True if this account can manage own host listings (host or admin with owner capability). */

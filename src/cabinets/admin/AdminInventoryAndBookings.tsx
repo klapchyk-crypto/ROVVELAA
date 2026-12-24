@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { AdminPermissionDenied } from "@/cabinets/admin/AdminLayout";
 import { ListingWizard } from "@/cabinets/host/ListingWizard";
 import { BookingDetailView } from "@/cabinets/shared/BookingDetailView";
 import {
@@ -41,6 +42,7 @@ import type { CommissionEntry } from "@/modules/shared/types";
 import {
   adminDeleteBooking,
   clearDraft,
+  currentAdminHasPermission,
   deleteListing,
   editListingAsDraft,
   moderate,
@@ -48,6 +50,7 @@ import {
   setBookingStatus,
   updateListingCommissionOverride,
   useApp,
+  useAuthSession,
 } from "@/modules/shared/store";
 
 type ListingTab = "all" | "pending" | "published" | "hidden" | "rejected";
@@ -60,6 +63,9 @@ function AdminListingsConsole({
   initialTab: ListingTab;
 }) {
   const app = useApp();
+  const session = useAuthSession();
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
   const [tab, setTab] = useState<ListingTab>(initialTab);
   const [query, setQuery] = useState("");
   const [actionTarget, setActionTarget] = useState<{
@@ -159,6 +165,15 @@ function AdminListingsConsole({
       toast.error(err instanceof Error ? err.message : "Не вдалося видалити об'єкт");
     }
   };
+
+  if (!canUsersListings) {
+    return (
+      <AdminPermissionDenied
+        sectionName={heading}
+        permissionLabel="Керування користувачами та оголошеннями"
+      />
+    );
+  }
 
   if (editingListingId) {
     return (
@@ -330,26 +345,28 @@ function AdminListingsConsole({
                       </Button>
                     )}
 
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActionTarget(null);
-                        if (editingRateId === l.id) {
-                          setEditingRateId(null);
-                        } else {
-                          setEditingRateId(l.id);
-                          setRateInput(
-                            hasListingOverride ? String(l.commissionOverridePct) : String(effPct),
-                          );
-                          setRateReason("");
-                        }
-                      }}
-                      className="h-9 rounded-xl bg-white"
-                    >
-                      <Percent className="size-3.5" /> {effPct}%
-                    </Button>
+                    {canCommissionsFinance && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setActionTarget(null);
+                          if (editingRateId === l.id) {
+                            setEditingRateId(null);
+                          } else {
+                            setEditingRateId(l.id);
+                            setRateInput(
+                              hasListingOverride ? String(l.commissionOverridePct) : String(effPct),
+                            );
+                            setRateReason("");
+                          }
+                        }}
+                        className="h-9 rounded-xl bg-white"
+                      >
+                        <Percent className="size-3.5" /> {effPct}%
+                      </Button>
+                    )}
 
                     {(l.status === "pending" || l.status === "moderation") && (
                       <Button
@@ -426,7 +443,7 @@ function AdminListingsConsole({
                 </div>
 
                 {/* Per-Listing Commission Override Inline Editor */}
-                {editingRateId === l.id && (
+                {canCommissionsFinance && editingRateId === l.id && (
                   <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 sm:flex-row sm:items-center">
                     <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
                       Комісія об&apos;єкта (%):
@@ -571,6 +588,33 @@ function stayCompletionLabel(b: {
 }
 
 export function AdminBookingsPage() {
+  const app = useApp();
+  const session = useAuthSession();
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
+  if (!canUsersListings && !canCommissionsFinance) {
+    return (
+      <AdminPermissionDenied
+        sectionName="Бронювання"
+        permissionLabel="Користувачі та оголошення або Комісії та фінансові налаштування"
+      />
+    );
+  }
+  return (
+    <AdminBookingsConsole
+      canUsersListings={canUsersListings}
+      canCommissionsFinance={canCommissionsFinance}
+    />
+  );
+}
+
+function AdminBookingsConsole({
+  canUsersListings,
+  canCommissionsFinance,
+}: {
+  canUsersListings: boolean;
+  canCommissionsFinance: boolean;
+}) {
   const app = useApp();
   const deepLinkBookingId = useBookingDeepLinkParam();
 
@@ -750,16 +794,33 @@ export function AdminBookingsPage() {
     }
   };
 
+  if (!canUsersListings && !canCommissionsFinance) {
+    return (
+      <AdminPermissionDenied
+        sectionName="Бронювання"
+        permissionLabel="Користувачі та оголошення або Комісії та фінансові налаштування"
+      />
+    );
+  }
+
+  const effectiveSectionTab =
+    sectionTab === "commissions" && !canCommissionsFinance ? "bookings" : sectionTab;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-            Усі бронювання та контроль комісій
+            {canCommissionsFinance
+              ? "Усі бронювання та контроль комісій"
+              : "Усі бронювання"}
           </h1>
           <p className="mt-1 text-sm text-slate-600 tabular-nums">
             Усього: {app.bookings.length} · Активні: {statusCounts.active} · Завершені:{" "}
-            {statusCounts.completed} · Нарахованих комісій: {(app.commissionEntries ?? []).length}
+            {statusCounts.completed}
+            {canCommissionsFinance
+              ? ` · Нарахованих комісій: ${(app.commissionEntries ?? []).length}`
+              : ""}
           </p>
         </div>
 
@@ -771,44 +832,50 @@ export function AdminBookingsPage() {
               onClick={() => setSectionTab("bookings")}
               className={cn(
                 "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
-                sectionTab === "bookings"
+                effectiveSectionTab === "bookings"
                   ? "bg-slate-950 text-white"
                   : "text-slate-600 hover:text-slate-950",
               )}
             >
               <Calendar className="size-4" /> Бронювання
             </button>
-            <button
-              type="button"
-              data-testid="admin-bookings-tab-commissions"
-              onClick={() => setSectionTab("commissions")}
-              className={cn(
-                "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
-                sectionTab === "commissions"
-                  ? "bg-slate-950 text-white"
-                  : "text-slate-600 hover:text-slate-950",
-              )}
-            >
-              <Percent className="size-4" /> Комісії ({realCommissionEntries.length})
-            </button>
+            {canCommissionsFinance && (
+              <button
+                type="button"
+                data-testid="admin-bookings-tab-commissions"
+                onClick={() => setSectionTab("commissions")}
+                className={cn(
+                  "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-sm font-medium transition-colors",
+                  effectiveSectionTab === "commissions"
+                    ? "bg-slate-950 text-white"
+                    : "text-slate-600 hover:text-slate-950",
+                )}
+              >
+                <Percent className="size-4" /> Комісії ({realCommissionEntries.length})
+              </button>
+            )}
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="admin-run-automation-btn"
-            onClick={handleRunAutomation}
-            className="h-10 rounded-xl bg-white"
-          >
-            <BellRing className="size-4 text-[#1A6EF5]" /> Запустити перевірку статусів
-          </Button>
-          <Button asChild size="sm" className="h-10 rounded-xl bg-slate-950 text-white">
-            <Link to="/control/commissions">Взаєморозрахунки та реквізити →</Link>
-          </Button>
+          {canCommissionsFinance && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="admin-run-automation-btn"
+                onClick={handleRunAutomation}
+                className="h-10 rounded-xl bg-white"
+              >
+                <BellRing className="size-4 text-[#1A6EF5]" /> Запустити перевірку статусів
+              </Button>
+              <Button asChild size="sm" className="h-10 rounded-xl bg-slate-950 text-white">
+                <Link to="/control/commissions">Взаєморозрахунки та реквізити →</Link>
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
-      {sectionTab === "commissions" ? (
+      {effectiveSectionTab === "commissions" ? (
         <div data-testid="admin-bookings-commissions-view" className="space-y-6">
           {/* Summary KPIs */}
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -1258,39 +1325,40 @@ export function AdminBookingsPage() {
                             >
                               Деталі <ChevronRight className="size-3.5" />
                             </Button>
-                            {confirmDeleteId === b.id ? (
-                              <>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="destructive"
-                                  onClick={() => void handleDelete(b.id)}
-                                  className="h-8 rounded-lg px-2 text-xs"
-                                >
-                                  Так
-                                </Button>
+                            {canUsersListings &&
+                              (confirmDeleteId === b.id ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    onClick={() => void handleDelete(b.id)}
+                                    className="h-8 rounded-lg px-2 text-xs"
+                                  >
+                                    Так
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="h-8 rounded-lg px-2 text-xs"
+                                  >
+                                    Ні
+                                  </Button>
+                                </>
+                              ) : (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="h-8 rounded-lg px-2 text-xs"
+                                  onClick={() => setConfirmDeleteId(b.id)}
+                                  className="h-8 rounded-lg px-2 text-red-700 hover:bg-red-50"
+                                  aria-label="Видалити бронювання"
                                 >
-                                  Ні
+                                  <Trash2 className="size-3.5" />
                                 </Button>
-                              </>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setConfirmDeleteId(b.id)}
-                                className="h-8 rounded-lg px-2 text-red-700 hover:bg-red-50"
-                                aria-label="Видалити бронювання"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            )}
+                              ))}
                           </div>
                         </td>
                       </tr>

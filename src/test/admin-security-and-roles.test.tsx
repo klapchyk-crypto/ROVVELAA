@@ -3,12 +3,20 @@ import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminUsersPage } from "@/cabinets/admin/AdminAnalyticsAndPeople";
-import { AdminSettingsPage } from "@/cabinets/admin/AdminFinanceDisputesAndSystem";
+import {
+  AdminCommissionsPage,
+  AdminLegalPage,
+  AdminSettingsPage,
+} from "@/cabinets/admin/AdminFinanceDisputesAndSystem";
+import { AdminBookingsPage, AdminListingsPage } from "@/cabinets/admin/AdminInventoryAndBookings";
+import { FULL_ADMIN_PERMISSIONS, NONE_ADMIN_PERMISSIONS } from "@/modules/shared/rules";
 import {
   adminDeleteUser,
+  appointAdminByEmail,
   changeCurrentAccountPassword,
   getState,
   isCurrentUserPrimaryAdmin,
+  moderate,
   resetDemo,
   setAuthSessionForTests,
   setHostBookingRestriction,
@@ -17,7 +25,13 @@ import {
   setState,
   setUserAdminRole,
   setUserStatus,
+  toggleCategory,
+  updateAdminPermissions,
+  updateLegalDocument,
+  updateListingCommissionOverride,
+  updateSettings,
 } from "@/modules/shared/store";
+import type { AdminPermissions } from "@/modules/shared/types";
 import { handleCommercialApi } from "@/server/commercial-api";
 import { setAuthVerifierForTests } from "@/server/supabase-auth-verify";
 import { buildTestFixtureState } from "./fixtures";
@@ -110,7 +124,15 @@ function loginAsPrimaryAdmin() {
   });
 }
 
-function loginAsAppointedAdmin() {
+function loginAsAppointedAdmin(adminPermissions?: AdminPermissions) {
+  if (adminPermissions) {
+    setState((s) => ({
+      ...s,
+      users: s.users.map((u) =>
+        u.id === "u-appointed-admin" ? { ...u, adminPermissions } : u,
+      ),
+    }));
+  }
   setAuthSessionForTests({
     authReady: true,
     uid: "u-appointed-admin",
@@ -120,6 +142,7 @@ function loginAsAppointedAdmin() {
     photoURL: null,
     isAdmin: true,
     isPrimaryAdmin: false,
+    adminPermissions,
     accountRole: "admin",
     canHost: true,
     dbSeeded: true,
@@ -464,5 +487,373 @@ describe("ROVVELA Admin Cabinet: password change, admin appointment & Primary Ad
     const demoted = getState().users.find((u) => u.id === "u-appointed-admin-2");
     expect(demoted?.role).toBe("host");
     expect(demoted?.canHost).toBe(true);
+  });
+
+  it("allows Primary Admin to appoint an admin by email with individual permissions and update them anytime", async () => {
+    loginAsPrimaryAdmin();
+
+    const { unmount } = render(<AdminUsersPage />);
+
+    // Primary Admin sees appoint-by-email card
+    expect(screen.getByTestId("appoint-admin-by-email-card")).toBeTruthy();
+
+    // Uncheck siteSettings and bankingRequisites, keep commissionsFinance & usersListings
+    fireEvent.click(screen.getByTestId("appoint-perm-siteSettings"));
+    fireEvent.click(screen.getByTestId("appoint-perm-bankingRequisites"));
+    fireEvent.change(screen.getByTestId("appoint-admin-email-input"), {
+      target: { value: "maria.traveler@rovvela.test" },
+    });
+    fireEvent.click(screen.getByTestId("appoint-admin-submit-btn"));
+
+    await waitFor(() => {
+      const updated = getState().users.find((u) => u.id === "u-reg-traveler");
+      expect(updated?.role).toBe("admin");
+      expect(updated?.adminPermissions).toEqual({
+        siteSettings: false,
+        commissionsFinance: true,
+        bankingRequisites: false,
+        usersListings: true,
+      });
+    });
+
+    // Now Primary Admin opens inline permission editor and closes all permissions
+    fireEvent.click(screen.getByTestId("edit-admin-perms-btn-u-reg-traveler"));
+    fireEvent.click(screen.getByTestId("admin-perm-none-u-reg-traveler"));
+    fireEvent.click(screen.getByTestId("save-admin-perms-btn-u-reg-traveler"));
+
+    await waitFor(() => {
+      const updated = getState().users.find((u) => u.id === "u-reg-traveler");
+      expect(updated?.adminPermissions).toEqual(NONE_ADMIN_PERMISSIONS);
+    });
+
+    unmount();
+
+    // Non-primary admin cannot appoint by email or modify permissions
+    loginAsAppointedAdmin(FULL_ADMIN_PERMISSIONS);
+    await expect(
+      appointAdminByEmail("maria.traveler@rovvela.test", FULL_ADMIN_PERMISSIONS),
+    ).rejects.toThrow("Лише головний адміністратор");
+    await expect(
+      updateAdminPermissions("u-appointed-admin-2", NONE_ADMIN_PERMISSIONS),
+    ).rejects.toThrow("Лише головний адміністратор");
+  });
+
+  it("blocks restricted admins from bypassing permissions via direct store mutations", async () => {
+    // 1. Admin with ONLY siteSettings enabled
+    loginAsAppointedAdmin({
+      siteSettings: true,
+      commissionsFinance: false,
+      bankingRequisites: false,
+      usersListings: false,
+    });
+
+    // Allowed: site settings
+    updateSettings({ minPhotos: 4, premoderation: false });
+    expect(getState().settings.minPhotos).toBe(4);
+    expect(getState().settings.premoderation).toBe(false);
+
+    // Denied: banking requisites, commissions, and users/listings
+    expect(() => updateSettings({ operatorBankCard: "4149 4991 1234 5678" })).toThrow(
+      "Банківські картки та платіжні реквізити",
+    );
+    expect(() => updateSettings({ commissionPct: 12 })).toThrow(
+      "Комісії та фінансові налаштування",
+    );
+    expect(() => setUserStatus("u-reg-traveler", "blocked", "bypass")).toThrow(
+      "Користувачі та оголошення",
+    );
+    const listingId = getState().listings[0]!.id;
+    expect(() => moderate(listingId, "pause", "bypass")).toThrow("Користувачі та оголошення");
+    expect(() => updateListingCommissionOverride(listingId, 8, "bypass")).toThrow(
+      "Комісії та фінансові налаштування",
+    );
+    expect(() => setHostCommissionOverride("u-reg-traveler", 8, "bypass")).toThrow(
+      "Комісії та фінансові налаштування",
+    );
+
+    // 2. Admin with ONLY bankingRequisites enabled
+    loginAsAppointedAdmin({
+      siteSettings: false,
+      commissionsFinance: false,
+      bankingRequisites: true,
+      usersListings: false,
+    });
+
+    updateSettings({
+      operatorBankCard: "4149 4991 1111 2222",
+      operatorIban: "UA213223130000026007233566001",
+    });
+    expect(getState().settings.operatorBankCard).toBe("4149 4991 1111 2222");
+
+    expect(() => updateSettings({ premoderation: true })).toThrow("Налаштування сайту");
+    expect(() => toggleCategory("house", "Будинок")).toThrow("Налаштування сайту");
+    expect(() =>
+      updateLegalDocument("terms", {
+        title: "Hacked",
+        summary: "x",
+        version: "9.9",
+        content: "x",
+      }),
+    ).toThrow("Налаштування сайту");
+  });
+
+  it("enforces granular section guards in Admin UI pages while keeping password change accessible", () => {
+    // Fully restricted admin (all 4 permissions disabled)
+    loginAsAppointedAdmin({ ...NONE_ADMIN_PERMISSIONS });
+
+    const r1 = render(<AdminListingsPage />);
+    expect(screen.getByTestId("admin-permission-denied")).toBeTruthy();
+    r1.unmount();
+
+    const r2 = render(<AdminUsersPage />);
+    expect(screen.getByTestId("admin-permission-denied")).toBeTruthy();
+    r2.unmount();
+
+    const r3 = render(<AdminBookingsPage />);
+    expect(screen.getByTestId("admin-permission-denied")).toBeTruthy();
+    r3.unmount();
+
+    const r4 = render(<AdminCommissionsPage />);
+    expect(screen.getByTestId("admin-permission-denied")).toBeTruthy();
+    r4.unmount();
+
+    const r5 = render(<AdminLegalPage />);
+    expect(screen.getByTestId("admin-permission-denied")).toBeTruthy();
+    r5.unmount();
+
+    // Password change on AdminSettingsPage stays available while site settings form is blocked
+    const r6 = render(<AdminSettingsPage />);
+    expect(screen.getByTestId("admin-current-password-input")).toBeTruthy();
+    expect(screen.getByTestId("site-settings-restricted-notice")).toBeTruthy();
+    expect(screen.queryByTestId("admin-site-settings-form")).toBeNull();
+    r6.unmount();
+
+    // Banking-only admin sees banking requisites form, NOT commission claims, and can save card cleanly
+    loginAsAppointedAdmin({
+      siteSettings: false,
+      commissionsFinance: false,
+      bankingRequisites: true,
+      usersListings: false,
+    });
+    const r7 = render(<AdminCommissionsPage />);
+    expect(screen.getByTestId("admin-settlement-requisites")).toBeTruthy();
+    expect(screen.getByTestId("commissions-finance-restricted-notice")).toBeTruthy();
+    expect(screen.queryByTestId("admin-pending-claims")).toBeNull();
+    fireEvent.change(screen.getByTestId("admin-bank-card-input"), {
+      target: { value: "5168755400001111" },
+    });
+    fireEvent.click(screen.getByTestId("admin-save-requisites-btn"));
+    expect(getState().settings.operatorBankCard).toBe("5168 7554 0000 1111");
+    r7.unmount();
+
+    // Commissions-only admin sees commission claims, NOT banking requisites form
+    loginAsAppointedAdmin({
+      siteSettings: false,
+      commissionsFinance: true,
+      bankingRequisites: false,
+      usersListings: false,
+    });
+    const r8 = render(<AdminCommissionsPage />);
+    expect(screen.getByTestId("admin-pending-claims")).toBeTruthy();
+    expect(screen.getByTestId("banking-requisites-restricted-notice")).toBeTruthy();
+    expect(screen.queryByTestId("admin-settlement-requisites")).toBeNull();
+    r8.unmount();
+  });
+
+  it("enforces granular admin permissions on server /api/* endpoints", async () => {
+    const restrictedPerms: AdminPermissions = {
+      siteSettings: false,
+      commissionsFinance: false,
+      bankingRequisites: true,
+      usersListings: false,
+    };
+
+    setAuthVerifierForTests(async () => ({
+      uid: "u-appointed-admin",
+      email: "ops.admin@rovvela.test",
+      emailVerified: true,
+      isAdmin: true,
+      isPrimaryAdmin: false,
+      adminPermissions: restrictedPerms,
+      role: "admin",
+    }));
+
+    // GET /api/admin/access returns server-resolved granular permissions
+    const accessRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/access", {
+        method: "GET",
+        headers: { authorization: "Bearer token-restricted" },
+      }),
+    );
+    expect(accessRes.status).toBe(200);
+    const accessBody = (await accessRes.json()) as {
+      authorized: boolean;
+      isPrimaryAdmin: boolean;
+      adminPermissions: AdminPermissions;
+    };
+    expect(accessBody.authorized).toBe(true);
+    expect(accessBody.isPrimaryAdmin).toBe(false);
+    expect(accessBody.adminPermissions).toEqual(restrictedPerms);
+
+    // Denied: siteSettings endpoints -> 403
+    const modesRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/platform-modes", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-restricted",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ testModeEnabled: true }),
+      }),
+    );
+    expect(modesRes.status).toBe(403);
+
+    const cleanupRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/test-data/cleanup", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-restricted",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ scope: "all" }),
+      }),
+    );
+    expect(cleanupRes.status).toBe(403);
+
+    // Denied: usersListings endpoint -> 403
+    const testersRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/testers", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-restricted",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ userId: "u-reg-traveler", isTestAccount: true }),
+      }),
+    );
+    expect(testersRes.status).toBe(403);
+
+    // Denied: commissionsFinance endpoints -> 403
+    const auditRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/payments/audit", {
+        method: "GET",
+        headers: { authorization: "Bearer token-restricted" },
+      }),
+    );
+    expect(auditRes.status).toBe(403);
+
+    const payoutRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/payouts/provider-dispatch", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-restricted",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ payoutId: "po-1", amount: 500, recipient: "UA123" }),
+      }),
+    );
+    expect(payoutRes.status).toBe(403);
+
+    const autoRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/automation/run", {
+        method: "POST",
+        headers: { authorization: "Bearer token-restricted" },
+      }),
+    );
+    expect(autoRes.status).toBe(403);
+
+    // Denied: non-primary admin calling update_permissions -> 403
+    const updatePermDenied = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/admins", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-restricted",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          userId: "u-appointed-admin-2",
+          action: "update_permissions",
+          permissions: FULL_ADMIN_PERMISSIONS,
+        }),
+      }),
+    );
+    expect(updatePermDenied.status).toBe(403);
+
+    // Primary Admin payload validation on POST /api/admin/admins
+    setAuthVerifierForTests(async () => ({
+      uid: "u-primary-admin",
+      email: "klapchyk@gmail.com",
+      emailVerified: true,
+      isAdmin: true,
+      isPrimaryAdmin: true,
+      adminPermissions: FULL_ADMIN_PERMISSIONS,
+      role: "admin",
+    }));
+
+    const badEmailRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/admins", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-primary",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ email: "not-an-email", action: "grant" }),
+      }),
+    );
+    expect(badEmailRes.status).toBe(400);
+
+    const badPermsRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/admins", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-primary",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          userId: "u-appointed-admin",
+          action: "update_permissions",
+          permissions: { siteSettings: "yes" },
+        }),
+      }),
+    );
+    expect(badPermsRes.status).toBe(400);
+
+    const selfPermsRes = await handleCommercialApi(
+      new Request("https://rovvelaa.vercel.app/api/admin/admins", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer token-primary",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          userId: "u-primary-admin",
+          action: "update_permissions",
+          permissions: NONE_ADMIN_PERMISSIONS,
+        }),
+      }),
+    );
+    expect(selfPermsRes.status).toBe(403);
+  });
+
+  it("includes additive SQL Migration 0020 enforcing granular permissions in RLS, triggers, and RPCs without current_user/session_user", () => {
+    const sqlPath = resolve(
+      process.cwd(),
+      "supabase/migrations/202604200020_granular_admin_permissions.sql",
+    );
+    const sql = readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("add column if not exists admin_permissions jsonb");
+    expect(sql).toContain("create or replace function public.admin_has_permission");
+    expect(sql).toContain("create or replace function public.admin_appoint_by_email");
+    expect(sql).toContain("create or replace function public.admin_set_admin_permissions");
+    expect(sql).toContain("trg_platform_settings_enforce_permissions");
+    expect(sql).toContain("trg_listings_enforce_admin_permissions");
+    expect(sql).toContain("public.admin_has_permission('site_settings')");
+    expect(sql).toContain("public.admin_has_permission('commissions_finance')");
+    expect(sql).toContain("public.admin_has_permission('banking_requisites')");
+    expect(sql).toContain("public.admin_has_permission('users_listings')");
+    // Strictly never use current_user or session_user in executable SQL / SECURITY DEFINER auth checks
+    const executableSql = sql.replace(/--.*$/gm, "");
+    expect(executableSql).not.toMatch(/\bcurrent_user\b/i);
+    expect(executableSql).not.toMatch(/\bsession_user\b/i);
   });
 });

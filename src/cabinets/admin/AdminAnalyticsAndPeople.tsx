@@ -7,11 +7,13 @@ import {
   Crown,
   Download,
   Lock,
+  MailPlus,
   Percent,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   UserCheck,
   UserMinus,
@@ -27,6 +29,7 @@ import {
   YAxis,
 } from "recharts";
 import { toast } from "sonner";
+import { AdminPermissionDenied } from "@/cabinets/admin/AdminLayout";
 import { BookingStatusLabel, fmtRange } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,9 +41,18 @@ import {
   calcControlCommissionMetrics,
   calcHostCommissionSummary,
 } from "@/modules/shared/pricing";
-import { isListingDeleted, isProtectedPrimaryAdminTarget } from "@/modules/shared/rules";
+import {
+  ADMIN_PERMISSION_META,
+  FULL_ADMIN_PERMISSIONS,
+  NONE_ADMIN_PERMISSIONS,
+  isListingDeleted,
+  isProtectedPrimaryAdminTarget,
+  normalizeAdminPermissions,
+} from "@/modules/shared/rules";
 import {
   adminDeleteUser,
+  appointAdminByEmail,
+  currentAdminHasPermission,
   currentUser,
   isCurrentUserPrimaryAdmin,
   runStayAndCommissionAutomation,
@@ -48,10 +60,11 @@ import {
   setHostCommissionOverride,
   setUserAdminRole,
   setUserStatus,
+  updateAdminPermissions,
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
-import type { User } from "@/modules/shared/types";
+import type { AdminPermissions, User } from "@/modules/shared/types";
 
 function downloadCsvFile(filename: string, csvContent: string) {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -67,8 +80,14 @@ function downloadCsvFile(filename: string, csvContent: string) {
 
 export function AdminAnalyticsPage() {
   const app = useApp();
+  const session = useAuthSession();
   const { t } = useI18n();
   const [runningAuto, setRunningAuto] = useState(false);
+
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
+  const canBankingRequisites = currentAdminHasPermission("bankingRequisites", app, session);
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
+  const canSiteSettings = currentAdminHasPermission("siteSettings", app, session);
 
   const liveListings = useMemo(
     () => app.listings.filter((l) => !isListingDeleted(l) && !l.isTest),
@@ -241,38 +260,47 @@ export function AdminAnalyticsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={runningAuto}
-            onClick={handleRunAutomation}
-            className="h-10 rounded-xl bg-white"
-          >
-            <RefreshCw className={cn("size-4", runningAuto && "animate-spin")} />
-            {t("admin.home.checkOverdue")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleExportCsv}
-            className="h-10 rounded-xl bg-white"
-          >
-            <Download className="size-4" /> {t("common.exportCsv")}
-          </Button>
-          <Button asChild className="h-10 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800">
-            <Link to="/control/commissions">
-              {t("admin.home.commissionsAndDebts")} <ArrowRight className="size-4" />
-            </Link>
-          </Button>
+          {canCommissionsFinance && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={runningAuto}
+                onClick={handleRunAutomation}
+                className="h-10 rounded-xl bg-white"
+              >
+                <RefreshCw className={cn("size-4", runningAuto && "animate-spin")} />
+                {t("admin.home.checkOverdue")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleExportCsv}
+                className="h-10 rounded-xl bg-white"
+              >
+                <Download className="size-4" /> {t("common.exportCsv")}
+              </Button>
+            </>
+          )}
+          {(canCommissionsFinance || canBankingRequisites) && (
+            <Button asChild className="h-10 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800">
+              <Link to="/control/commissions">
+                {canCommissionsFinance
+                  ? t("admin.home.commissionsAndDebts")
+                  : "Банківські реквізити"}{" "}
+                <ArrowRight className="size-4" />
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Actionable Attention Strip (only when real issues exist) */}
-      {(pendingModeration.length > 0 ||
-        metrics.disputedBookingsCount > 0 ||
-        metrics.totalOverdue > 0) && (
+      {/* Actionable Attention Strip (only when real issues exist & viewer has access) */}
+      {((canUsersListings && pendingModeration.length > 0) ||
+        ((canUsersListings || canCommissionsFinance) && metrics.disputedBookingsCount > 0) ||
+        (canCommissionsFinance && metrics.totalOverdue > 0)) && (
         <div className="grid gap-3 md:grid-cols-3">
-          {pendingModeration.length > 0 && (
+          {canUsersListings && pendingModeration.length > 0 && (
             <Link
               to="/control/moderation"
               className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-sm text-amber-950 transition-colors hover:bg-amber-100/80"
@@ -283,7 +311,7 @@ export function AdminAnalyticsPage() {
               <ArrowRight className="size-4 shrink-0" />
             </Link>
           )}
-          {metrics.disputedBookingsCount > 0 && (
+          {(canUsersListings || canCommissionsFinance) && metrics.disputedBookingsCount > 0 && (
             <Link
               to="/control/bookings"
               className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-950 transition-colors hover:bg-red-100/80"
@@ -295,7 +323,7 @@ export function AdminAnalyticsPage() {
               <ArrowRight className="size-4 shrink-0" />
             </Link>
           )}
-          {metrics.totalOverdue > 0 && (
+          {canCommissionsFinance && metrics.totalOverdue > 0 && (
             <Link
               to="/control/commissions"
               className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-950 transition-colors hover:bg-red-100/80"
@@ -310,48 +338,56 @@ export function AdminAnalyticsPage() {
         </div>
       )}
 
-      {/* Executive Financial KPIs */}
+      {/* Executive Financial & Operational KPIs */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
         {[
-          {
-            label: "Оборот проживань",
-            value: money(metrics.completedStaysTurnover),
-            sub: `Бронювань: ${liveBookings.length}`,
-            tone: "text-slate-950",
-          },
-          {
-            label: "Нараховано комісії",
-            value: money(metrics.totalAccrued),
-            sub: `Базова ставка ${app.settings.commissionPct}%`,
-            tone: "text-slate-950",
-          },
-          {
-            label: "Отримано комісії",
-            value: money(metrics.totalReceived),
-            sub: `Платежів: ${metrics.receiptsCount}`,
-            tone: "text-emerald-700",
-          },
-          {
-            label: "Борг по комісіях",
-            value: money(metrics.totalDebt),
-            sub:
-              metrics.totalOverdue > 0
-                ? `Прострочено: ${money(metrics.totalOverdue)}`
-                : `Боржників: ${metrics.hostsWithDebtCount}`,
-            tone: metrics.totalOverdue > 0 ? "text-red-700" : "text-amber-700",
-          },
-          {
-            label: "Об'єкти в каталозі",
-            value: String(publishedListings.length),
-            sub: `На модерації: ${pendingModeration.length}`,
-            tone: "text-slate-950",
-          },
-          {
-            label: "Спори / перевірка",
-            value: String(metrics.disputedBookingsCount),
-            sub: `Акаунтів: ${app.users.length}`,
-            tone: metrics.disputedBookingsCount > 0 ? "text-red-700" : "text-slate-950",
-          },
+          ...(canCommissionsFinance
+            ? [
+                {
+                  label: "Оборот проживань",
+                  value: money(metrics.completedStaysTurnover),
+                  sub: `Бронювань: ${liveBookings.length}`,
+                  tone: "text-slate-950",
+                },
+                {
+                  label: "Нараховано комісії",
+                  value: money(metrics.totalAccrued),
+                  sub: `Базова ставка ${app.settings.commissionPct}%`,
+                  tone: "text-slate-950",
+                },
+                {
+                  label: "Отримано комісії",
+                  value: money(metrics.totalReceived),
+                  sub: `Платежів: ${metrics.receiptsCount}`,
+                  tone: "text-emerald-700",
+                },
+                {
+                  label: "Борг по комісіях",
+                  value: money(metrics.totalDebt),
+                  sub:
+                    metrics.totalOverdue > 0
+                      ? `Прострочено: ${money(metrics.totalOverdue)}`
+                      : `Боржників: ${metrics.hostsWithDebtCount}`,
+                  tone: metrics.totalOverdue > 0 ? "text-red-700" : "text-amber-700",
+                },
+              ]
+            : []),
+          ...(canUsersListings
+            ? [
+                {
+                  label: "Об'єкти в каталозі",
+                  value: String(publishedListings.length),
+                  sub: `На модерації: ${pendingModeration.length}`,
+                  tone: "text-slate-950",
+                },
+                {
+                  label: "Спори / перевірка",
+                  value: String(metrics.disputedBookingsCount),
+                  sub: `Акаунтів: ${app.users.length}`,
+                  tone: metrics.disputedBookingsCount > 0 ? "text-red-700" : "text-slate-950",
+                },
+              ]
+            : []),
         ].map((k) => (
           <div
             key={k.label}
@@ -366,7 +402,22 @@ export function AdminAnalyticsPage() {
         ))}
       </div>
 
+      {!canCommissionsFinance && !canUsersListings && (
+        <div className="rounded-3xl border border-slate-200/80 bg-white/85 p-6 text-sm text-slate-600 shadow-xs">
+          <p className="font-semibold text-slate-950">Ваш рівень доступу до панелі</p>
+          <p className="mt-1">
+            Доступні розділи відображаються у меню ліворуч.{" "}
+            {canBankingRequisites
+              ? "Ви можете керувати банківськими картками та платіжними реквізитами у розділі «Фінанси і система»."
+              : canSiteSettings
+                ? "Ви можете керувати налаштуваннями сайту та документами у розділі «Фінанси і система»."
+                : "Ви можете змінити пароль свого облікового запису у розділі «Безпека та пароль»."}
+          </p>
+        </div>
+      )}
+
       {/* Charts + Host Financial Leaderboard */}
+      {canCommissionsFinance && (
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
           <div className="mb-4 flex items-center justify-between">
@@ -485,8 +536,10 @@ export function AdminAnalyticsPage() {
           )}
         </section>
       </div>
+      )}
 
       {/* Recent Bookings */}
+      {(canUsersListings || canCommissionsFinance) && (
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-semibold text-slate-950">Останні бронювання</h2>
@@ -508,7 +561,9 @@ export function AdminAnalyticsPage() {
                   <th className="px-5 py-3 font-medium">Об&apos;єкт і гість</th>
                   <th className="px-5 py-3 font-medium">Дати</th>
                   <th className="px-5 py-3 font-medium">Сума</th>
-                  <th className="px-5 py-3 font-medium">Комісія</th>
+                  {canCommissionsFinance && (
+                    <th className="px-5 py-3 font-medium">Комісія</th>
+                  )}
                   <th className="px-5 py-3 font-medium">Статус</th>
                 </tr>
               </thead>
@@ -527,12 +582,14 @@ export function AdminAnalyticsPage() {
                       </td>
                       <td className="px-5 py-3 text-slate-600">{fmtRange(b.from, b.to)}</td>
                       <td className="px-5 py-3 font-semibold text-slate-950">{money(b.total)}</td>
-                      <td className="px-5 py-3 text-slate-700">
-                        {money(b.commission)}{" "}
-                        <span className="text-xs text-slate-500">
-                          ({b.commissionPct ?? app.settings.commissionPct}%)
-                        </span>
-                      </td>
+                      {canCommissionsFinance && (
+                        <td className="px-5 py-3 text-slate-700">
+                          {money(b.commission)}{" "}
+                          <span className="text-xs text-slate-500">
+                            ({b.commissionPct ?? app.settings.commissionPct}%)
+                          </span>
+                        </td>
+                      )}
                       <td className="px-5 py-3">
                         <BookingStatusLabel status={b.status} />
                       </td>
@@ -544,6 +601,7 @@ export function AdminAnalyticsPage() {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
@@ -555,6 +613,9 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
   const session = useAuthSession();
   const me = currentUser(app);
   const viewerIsPrimaryAdmin = isCurrentUserPrimaryAdmin(app, session);
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
+
   const [filter, setFilter] = useState<UserRoleFilter>(initialFilter);
   const [query, setQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -563,6 +624,19 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
     makeAdmin: boolean;
   } | null>(null);
   const [adminActionBusyId, setAdminActionBusyId] = useState<string | null>(null);
+
+  // Appoint administrator by email with granular permissions (Primary Admin only)
+  const [appointEmail, setAppointEmail] = useState("");
+  const [appointPerms, setAppointPerms] = useState<AdminPermissions>({
+    ...FULL_ADMIN_PERMISSIONS,
+  });
+  const [appointBusy, setAppointBusy] = useState(false);
+
+  // Inline granular permissions editor for existing appointed admins (Primary Admin only)
+  const [editingPermsUserId, setEditingPermsUserId] = useState<string | null>(null);
+  const [editingPermsDraft, setEditingPermsDraft] = useState<AdminPermissions>({
+    ...FULL_ADMIN_PERMISSIONS,
+  });
 
   // Inline commission editor state
   const [editingRateUserId, setEditingRateUserId] = useState<string | null>(null);
@@ -705,6 +779,49 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
     }
   };
 
+  const handleAppointByEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = appointEmail.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes("@")) {
+      toast.error("Вкажіть коректний email зареєстрованого користувача");
+      return;
+    }
+    setAppointBusy(true);
+    try {
+      const updated = await appointAdminByEmail(cleaned, appointPerms);
+      setAppointEmail("");
+      toast.success(
+        `${updated.name} (${updated.email}) призначено адміністратором із обраними правами доступу`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося призначити адміністратора");
+    } finally {
+      setAppointBusy(false);
+    }
+  };
+
+  const handleSaveAdminPermissions = async (u: User) => {
+    setAdminActionBusyId(u.id);
+    try {
+      await updateAdminPermissions(u.id, editingPermsDraft);
+      setEditingPermsUserId(null);
+      toast.success(`Права доступу адміністратора ${u.name} оновлено`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося оновити права адміністратора");
+    } finally {
+      setAdminActionBusyId(null);
+    }
+  };
+
+  if (!canUsersListings && !viewerIsPrimaryAdmin) {
+    return (
+      <AdminPermissionDenied
+        sectionName="Користувачі"
+        permissionLabel="Керування користувачами та оголошеннями"
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -712,9 +829,111 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
           Користувачі
         </h1>
         <p className="mt-1 text-sm text-slate-600 tabular-nums">
-          Усього акаунтів: {app.users.length} · Глобальна комісія: {app.settings.commissionPct}%
+          Усього акаунтів: {app.users.length}
+          {canCommissionsFinance ? ` · Глобальна комісія: ${app.settings.commissionPct}%` : ""}
         </p>
       </div>
+
+      {/* Primary Admin: Appoint Administrator by Email with Individual Section Permissions */}
+      {viewerIsPrimaryAdmin && (
+        <form
+          onSubmit={(e) => void handleAppointByEmail(e)}
+          data-testid="appoint-admin-by-email-card"
+          className="space-y-4 rounded-3xl border border-amber-200/80 bg-white/90 p-5 shadow-xs"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
+                <MailPlus className="size-4 text-[#0F4C45]" />
+                Призначити адміністратора за email та налаштувати права
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Вкажіть email зареєстрованого користувача та оберіть розділи, до яких він отримає
+                доступ. Права можна змінити або повністю обмежити у будь-який момент.
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="appoint-perm-select-all"
+                onClick={() => setAppointPerms({ ...FULL_ADMIN_PERMISSIONS })}
+                className="h-8 rounded-lg bg-white text-xs"
+              >
+                Усі права
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="appoint-perm-clear-all"
+                onClick={() => setAppointPerms({ ...NONE_ADMIN_PERMISSIONS })}
+                className="h-8 rounded-lg bg-white text-xs"
+              >
+                Закрити всі
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {ADMIN_PERMISSION_META.map((meta) => {
+              const key = meta.key;
+              const checked = appointPerms[key];
+              return (
+                <label
+                  key={key}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-xs transition-colors",
+                    checked
+                      ? "border-[#0F4C45]/35 bg-emerald-50/50"
+                      : "border-slate-200 bg-slate-50/70",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    data-testid={`appoint-perm-${key}`}
+                    onChange={(e) =>
+                      setAppointPerms((prev) => ({
+                        ...prev,
+                        [key]: e.target.checked,
+                      }))
+                    }
+                    className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-slate-900">{meta.label}</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-slate-600">
+                      {meta.description}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              type="email"
+              value={appointEmail}
+              onChange={(e) => setAppointEmail(e.target.value)}
+              placeholder="Email зареєстрованого користувача (напр. manager@example.com)"
+              data-testid="appoint-admin-email-input"
+              className="h-10 flex-1 rounded-xl bg-white"
+            />
+            <Button
+              type="submit"
+              disabled={appointBusy}
+              data-testid="appoint-admin-submit-btn"
+              className="h-10 shrink-0 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
+            >
+              <UserCheck className="size-4" />{" "}
+              {appointBusy ? "Збереження…" : "Призначити адміністратором"}
+            </Button>
+          </div>
+        </form>
+      )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white/80 p-1">
@@ -724,7 +943,7 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
               { id: "host", label: "Власники" },
               { id: "traveler", label: "Мандрівники" },
               { id: "admin", label: "Адміни" },
-              { id: "debtors", label: "З боргом" },
+              ...(canCommissionsFinance ? [{ id: "debtors", label: "З боргом" }] : []),
               { id: "blocked", label: "Заблоковані" },
             ] as const
           ).map((t) => (
@@ -761,8 +980,8 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
           )}
           <p>
             {viewerIsPrimaryAdmin
-              ? "Ви увійшли як головний адміністратор. Ви можете призначати зареєстрованих користувачів адміністраторами, знімати роль адміністратора, блокувати або видаляти призначених адміністраторів."
-              : "У вас стандартний доступ адміністратора до всіх розділів панелі. Призначення нових адміністраторів, зняття ролей та керування доступом інших адміністраторів доступні лише головному адміністратору."}
+              ? "Ви увійшли як головний адміністратор. Ви можете призначати адміністраторів за email, індивідуально відкривати чи закривати доступ до розділів, знімати роль адміністратора, блокувати або видаляти призначених адміністраторів."
+              : "Призначення нових адміністраторів, зміна індивідуальних прав доступу, зняття ролей та керування іншими адміністраторами доступні лише головному адміністратору."}
           </p>
         </div>
       )}
@@ -853,61 +1072,90 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                         )}
                       </p>
                     )}
+                    {targetIsAdmin && !targetIsPrimaryAdmin && (
+                      <div
+                        data-testid={`admin-perm-summary-${u.id}`}
+                        className="mt-1.5 flex flex-wrap gap-1.5"
+                      >
+                        {(() => {
+                          const effPerms = normalizeAdminPermissions(u.adminPermissions);
+                          return ADMIN_PERMISSION_META.map((meta) => {
+                            const allowed = effPerms[meta.key];
+                            return (
+                              <span
+                                key={meta.key}
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium",
+                                  allowed
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                                    : "border-slate-200 bg-slate-100 text-slate-400 line-through",
+                                )}
+                              >
+                                {meta.shortLabel}
+                              </span>
+                            );
+                          });
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                     {isHostCapable && canManageHostSettings && (
                       <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            if (editingRateUserId === u.id) {
-                              setEditingRateUserId(null);
-                            } else {
-                              setEditingRateUserId(u.id);
-                              setRateDraft(
-                                hasOverride ? String(u.commissionOverridePct) : String(effPct),
-                              );
-                              setRateReason("");
-                            }
-                          }}
-                          className="h-9 rounded-xl bg-white"
-                        >
-                          <Percent className="size-3.5" /> Комісія ({effPct}%)
-                        </Button>
-
-                        {u.newBookingsRestricted ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleToggleRestriction(u, false)}
-                            className="h-9 rounded-xl border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
-                          >
-                            <ShieldCheck className="size-3.5" /> Зняти обмеження
-                          </Button>
-                        ) : (
+                        {canCommissionsFinance && (
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              setRestrictingUserId(restrictingUserId === u.id ? null : u.id);
-                              setRestrictReason(
-                                "Обмеження нових бронювань через заборгованість по комісії",
-                              );
+                              if (editingRateUserId === u.id) {
+                                setEditingRateUserId(null);
+                              } else {
+                                setEditingRateUserId(u.id);
+                                setRateDraft(
+                                  hasOverride ? String(u.commissionOverridePct) : String(effPct),
+                                );
+                                setRateReason("");
+                              }
                             }}
-                            className="h-9 rounded-xl border-amber-200 bg-white text-amber-800 hover:bg-amber-50"
+                            className="h-9 rounded-xl bg-white"
                           >
-                            <ShieldAlert className="size-3.5" /> Обмежити
+                            <Percent className="size-3.5" /> Комісія ({effPct}%)
                           </Button>
                         )}
+
+                        {(canUsersListings || canCommissionsFinance) &&
+                          (u.newBookingsRestricted ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleToggleRestriction(u, false)}
+                              className="h-9 rounded-xl border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
+                            >
+                              <ShieldCheck className="size-3.5" /> Зняти обмеження
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setRestrictingUserId(restrictingUserId === u.id ? null : u.id);
+                                setRestrictReason(
+                                  "Обмеження нових бронювань через заборгованість по комісії",
+                                );
+                              }}
+                              className="h-9 rounded-xl border-amber-200 bg-white text-amber-800 hover:bg-amber-50"
+                            >
+                              <ShieldAlert className="size-3.5" /> Обмежити
+                            </Button>
+                          ))}
                       </>
                     )}
 
-                    {/* Primary Admin exclusive controls: appoint or revoke administrator role */}
+                    {/* Primary Admin exclusive controls: appoint, edit granular permissions, or revoke */}
                     {viewerIsPrimaryAdmin && !isSelf && !targetIsPrimaryAdmin && (
                       <>
                         {!targetIsAdmin && u.status === "active" && (
@@ -950,43 +1198,63 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                         )}
 
                         {targetIsAdmin && (
-                          confirmingAdminRevoke ? (
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="destructive"
-                                disabled={adminBusy}
-                                data-testid={`confirm-revoke-admin-btn-${u.id}`}
-                                onClick={() => void handleSetAdminRole(u, false)}
-                                className="h-9 rounded-xl"
-                              >
-                                Зняти роль
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setConfirmAdminRole(null)}
-                                className="h-9 rounded-xl"
-                              >
-                                Ні
-                              </Button>
-                            </div>
-                          ) : (
+                          <>
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              data-testid={`revoke-admin-btn-${u.id}`}
-                              onClick={() =>
-                                setConfirmAdminRole({ userId: u.id, makeAdmin: false })
-                              }
-                              className="h-9 rounded-xl border-amber-300 bg-white text-amber-900 hover:bg-amber-50"
+                              data-testid={`edit-admin-perms-btn-${u.id}`}
+                              onClick={() => {
+                                if (editingPermsUserId === u.id) {
+                                  setEditingPermsUserId(null);
+                                } else {
+                                  setEditingPermsUserId(u.id);
+                                  setEditingPermsDraft(normalizeAdminPermissions(u.adminPermissions));
+                                }
+                              }}
+                              className="h-9 rounded-xl border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
                             >
-                              <UserMinus className="size-3.5" /> Зняти адміна
+                              <SlidersHorizontal className="size-3.5" /> Права доступу
                             </Button>
-                          )
+
+                            {confirmingAdminRevoke ? (
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="destructive"
+                                  disabled={adminBusy}
+                                  data-testid={`confirm-revoke-admin-btn-${u.id}`}
+                                  onClick={() => void handleSetAdminRole(u, false)}
+                                  className="h-9 rounded-xl"
+                                >
+                                  Зняти роль
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setConfirmAdminRole(null)}
+                                  className="h-9 rounded-xl"
+                                >
+                                  Ні
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                data-testid={`revoke-admin-btn-${u.id}`}
+                                onClick={() =>
+                                  setConfirmAdminRole({ userId: u.id, makeAdmin: false })
+                                }
+                                className="h-9 rounded-xl border-amber-300 bg-white text-amber-900 hover:bg-amber-50"
+                              >
+                                <UserMinus className="size-3.5" /> Зняти адміна
+                              </Button>
+                            )}
+                          </>
                         )}
                       </>
                     )}
@@ -1064,6 +1332,112 @@ function AdminPeopleConsole({ initialFilter }: { initialFilter: UserRoleFilter }
                     )}
                   </div>
                 </div>
+
+                {/* Inline Granular Admin Permissions Editor (Primary Admin Only) */}
+                {viewerIsPrimaryAdmin &&
+                  targetIsAdmin &&
+                  !targetIsPrimaryAdmin &&
+                  editingPermsUserId === u.id && (
+                    <div
+                      data-testid={`admin-perms-editor-${u.id}`}
+                      className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/95 p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-slate-900">
+                            Індивідуальні права доступу для {u.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            Вимкнені розділи блокуються на рівні інтерфейсу, серверного API та бази
+                            даних.
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid={`admin-perm-all-${u.id}`}
+                            onClick={() => setEditingPermsDraft({ ...FULL_ADMIN_PERMISSIONS })}
+                            className="h-8 rounded-lg bg-white text-xs"
+                          >
+                            Усі права
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid={`admin-perm-none-${u.id}`}
+                            onClick={() => setEditingPermsDraft({ ...NONE_ADMIN_PERMISSIONS })}
+                            className="h-8 rounded-lg bg-white text-xs"
+                          >
+                            Закрити всі
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {ADMIN_PERMISSION_META.map((meta) => {
+                          const key = meta.key;
+                          const checked = editingPermsDraft[key];
+                          return (
+                            <label
+                              key={key}
+                              className={cn(
+                                "flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 text-xs transition-colors",
+                                checked
+                                  ? "border-[#0F4C45]/35 bg-white"
+                                  : "border-slate-200 bg-slate-100/80",
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                data-testid={`admin-perm-${u.id}-${key}`}
+                                onChange={(e) =>
+                                  setEditingPermsDraft((prev) => ({
+                                    ...prev,
+                                    [key]: e.target.checked,
+                                  }))
+                                }
+                                className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
+                              />
+                              <span className="min-w-0">
+                                <span className="block font-semibold text-slate-900">
+                                  {meta.label}
+                                </span>
+                                <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">
+                                  {meta.description}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={adminBusy}
+                          data-testid={`save-admin-perms-btn-${u.id}`}
+                          onClick={() => void handleSaveAdminPermissions(u)}
+                          className="h-9 rounded-lg bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
+                        >
+                          Зберегти права
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingPermsUserId(null)}
+                          className="h-9 rounded-lg"
+                        >
+                          Скасувати
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                 {/* Inline Individual Commission Override Editor */}
                 {editingRateUserId === u.id && (

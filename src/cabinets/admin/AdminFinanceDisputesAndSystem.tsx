@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { AdminPermissionDenied } from "@/cabinets/admin/AdminLayout";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
 import { CommissionStatusLabel } from "@/cabinets/shared/primitives";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ import {
   adjustCommissionEntry,
   approveCommissionSettlementClaim,
   changeCurrentAccountPassword,
+  currentAdminHasPermission,
   currentUser,
   getCommissionSettlementClaims,
   isCurrentUserPrimaryAdmin,
@@ -240,8 +242,14 @@ const SCOPE_LABELS: Record<string, string> = {
 
 function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const app = useApp();
+  const session = useAuthSession();
   const { t } = useI18n();
   const [tab, setTab] = useState<SystemTab>(initialTab);
+
+  const canSiteSettings = currentAdminHasPermission("siteSettings", app, session);
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
+  const canBankingRequisites = currentAdminHasPermission("bankingRequisites", app, session);
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
 
   // Global commission & settlement terms
   const [pctInput, setPctInput] = useState(String(app.settings.commissionPct));
@@ -734,24 +742,29 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     if (channels.length === 0) channels.push(cleanCardDigits ? "card_transfer" : "bank_transfer");
 
     try {
+      const requisitesPatch = {
+        ...(canSiteSettings
+          ? {
+              operatorLegalName: opName.trim(),
+              operatorEdrpou: opEdrpou.trim(),
+              operatorContactEmail: opEmail.trim(),
+            }
+          : {}),
+        operatorIban: cleanIban,
+        operatorBankCard: formattedBankCard,
+        operatorCardHolder: opCardHolder.trim(),
+        operatorBankName: opBankName.trim(),
+        operatorMfo: opMfo.trim(),
+        operatorPaymentPurposeTemplate:
+          opPurposeTpl.trim() || "Оплата комісії ROVVELA за бронюванням {bookingId}",
+        operatorPaymentChannels: channels,
+        operatorActivePaymentMethod: opActiveMethod,
+        operatorPaymentNote: opPaymentNote.trim(),
+        operatorCommissionPaymentUrl: cleanUrl,
+        hostCommissionOnlinePayEnabled: Boolean(channelHosted && cleanUrl),
+      };
       updateSettings(
-        {
-          operatorLegalName: opName.trim(),
-          operatorEdrpou: opEdrpou.trim(),
-          operatorContactEmail: opEmail.trim(),
-          operatorIban: cleanIban,
-          operatorBankCard: formattedBankCard,
-          operatorCardHolder: opCardHolder.trim(),
-          operatorBankName: opBankName.trim(),
-          operatorMfo: opMfo.trim(),
-          operatorPaymentPurposeTemplate:
-            opPurposeTpl.trim() || "Оплата комісії ROVVELA за бронюванням {bookingId}",
-          operatorPaymentChannels: channels,
-          operatorActivePaymentMethod: opActiveMethod,
-          operatorPaymentNote: opPaymentNote.trim(),
-          operatorCommissionPaymentUrl: cleanUrl,
-          hostCommissionOnlinePayEnabled: Boolean(channelHosted && cleanUrl),
-        },
+        requisitesPatch,
         "Оновлено банківські реквізити та способи отримання комісії ROVVELA",
       );
       toast.success("Реквізити для отримання комісії збережено в базі");
@@ -766,7 +779,11 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     const photosNum = Math.max(1, Math.min(20, Math.round(Number(minPhotos) || 3)));
     try {
       updateSettings({
-        commissionPct: Number.isFinite(pct) ? pct : app.settings.commissionPct,
+        ...(canCommissionsFinance
+          ? {
+              commissionPct: Number.isFinite(pct) ? pct : app.settings.commissionPct,
+            }
+          : {}),
         operatorLegalName: opName.trim(),
         operatorStatus: opStatus.trim(),
         operatorContactEmail: opEmail.trim(),
@@ -817,38 +834,92 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
       .slice(0, 60);
   }, [app.audit, auditQuery]);
 
+  const canAccessTab = (candidate: SystemTab): boolean => {
+    if (candidate === "commissions") return canCommissionsFinance || canBankingRequisites;
+    if (candidate === "history") return canCommissionsFinance;
+    if (candidate === "settings") return true;
+    if (candidate === "legal") return canSiteSettings;
+    if (candidate === "audit") return canSiteSettings || canUsersListings || canCommissionsFinance;
+    return false;
+  };
+
+  if (!canAccessTab(tab)) {
+    const denialMeta: Record<SystemTab, { sectionName: string; permissionLabel: string }> = {
+      commissions: {
+        sectionName: "Комісії та платіжні реквізити",
+        permissionLabel:
+          "Комісії та фінансові налаштування або Банківські картки та платіжні реквізити",
+      },
+      history: {
+        sectionName: "Історія фінансових операцій",
+        permissionLabel: "Комісії та фінансові налаштування",
+      },
+      settings: {
+        sectionName: "Налаштування платформи",
+        permissionLabel: "Налаштування сайту",
+      },
+      legal: {
+        sectionName: "Юридичні документи",
+        permissionLabel: "Налаштування сайту",
+      },
+      audit: {
+        sectionName: "Журнал аудиту та підтримка",
+        permissionLabel: "Доступ до розділу адміністратора",
+      },
+    };
+    const meta = denialMeta[tab];
+    return (
+      <AdminPermissionDenied
+        sectionName={meta.sectionName}
+        permissionLabel={meta.permissionLabel}
+      />
+    );
+  }
+
+  const visibleTabs = (
+    [
+      {
+        id: "commissions",
+        label: canCommissionsFinance ? "Комісії та борги" : "Банківські реквізити",
+        icon: Percent,
+      },
+      { id: "history", label: "Історія операцій", icon: History },
+      { id: "settings", label: canSiteSettings ? "Налаштування" : "Безпека", icon: Settings },
+      { id: "legal", label: "Документи", icon: FileText },
+      { id: "audit", label: "Журнал", icon: ScrollText },
+    ] as const
+  ).filter((item) => canAccessTab(item.id));
+
   return (
     <div className="space-y-6">
-      {/* Header + 5 clean section tabs */}
+      {/* Header + permitted section tabs */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
             {tab === "commissions"
-              ? "Фінанси та комісії"
+              ? canCommissionsFinance
+                ? "Фінанси та комісії"
+                : "Банківські картки та реквізити"
               : tab === "history"
                 ? "Історія фінансових операцій"
                 : tab === "settings"
-                  ? "Налаштування платформи"
+                  ? canSiteSettings
+                    ? "Налаштування платформи"
+                    : "Безпека облікового запису"
                   : tab === "legal"
                     ? "Юридичні документи"
                     : "Журнал аудиту та підтримка"}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 tabular-nums">
-            Глобальна ставка: {app.settings.commissionPct}% · Нарахувань: {entries.length} ·
-            Платежів: {payments.length}
-          </p>
+          {canCommissionsFinance && (
+            <p className="mt-1 text-sm text-slate-600 tabular-nums">
+              Глобальна ставка: {app.settings.commissionPct}% · Нарахувань: {entries.length} ·
+              Платежів: {payments.length}
+            </p>
+          )}
         </div>
 
         <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white/80 p-1">
-          {(
-            [
-              { id: "commissions", label: "Комісії та борги", icon: Percent },
-              { id: "history", label: "Історія операцій", icon: History },
-              { id: "settings", label: "Налаштування", icon: Settings },
-              { id: "legal", label: "Документи", icon: FileText },
-              { id: "audit", label: "Журнал", icon: ScrollText },
-            ] as const
-          ).map((item) => {
+          {visibleTabs.map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -867,11 +938,13 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
         </div>
       </div>
 
-      {/* TAB 1: COMMISSIONS, 4-TIER RATES, HOST MATRIX & DEBT LEDGER */}
+      {/* TAB 1: COMMISSIONS, 4-TIER RATES, HOST MATRIX, BANKING REQUISITES & DEBT LEDGER */}
       {tab === "commissions" && (
         <div className="space-y-6">
-          {/* 4 Live Financial KPIs */}
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {canCommissionsFinance ? (
+            <>
+              {/* 4 Live Financial KPIs */}
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <div className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs">
               <p className="text-xs font-medium text-slate-500">Нараховано комісії</p>
               <p className="mt-2 font-display text-2xl font-bold text-slate-950 tabular-nums">
@@ -1093,8 +1166,23 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </div>
             )}
           </section>
+            </>
+          ) : (
+            <div
+              data-testid="commissions-finance-restricted-notice"
+              className="rounded-3xl border border-amber-200/80 bg-amber-50/60 p-5 text-sm text-amber-950"
+            >
+              <p className="font-semibold">Комісії та фінансові розрахунки обмежено</p>
+              <p className="mt-1 text-xs text-amber-900">
+                Для вашого облікового запису відкрито керування банківськими картками та платіжними
+                реквізитами, але доступ до ставок комісії та реєстру боргів вимкнено головним
+                адміністратором.
+              </p>
+            </div>
+          )}
 
           {/* Platform Bank Requisites & Receiving Channels Management */}
+          {canBankingRequisites ? (
           <form
             onSubmit={handleSaveSettlementRequisites}
             data-testid="admin-settlement-requisites"
@@ -1162,25 +1250,29 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                   className="h-10 rounded-xl bg-white"
                 />
               </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700">{t("settlements.host.recipient")}</span>
-                <Input
-                  value={opName}
-                  onChange={(e) => setOpName(e.target.value)}
-                  placeholder="ФОП / ТОВ РОВВЕЛА"
-                  data-testid="admin-legal-name-input"
-                  className="h-10 rounded-xl bg-white"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-slate-700">{t("settlements.host.edrpou")}</span>
-                <Input
-                  value={opEdrpou}
-                  onChange={(e) => setOpEdrpou(e.target.value)}
-                  placeholder="12345678"
-                  className="h-10 rounded-xl bg-white font-mono"
-                />
-              </label>
+              {canSiteSettings && (
+                <>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-slate-700">{t("settlements.host.recipient")}</span>
+                    <Input
+                      value={opName}
+                      onChange={(e) => setOpName(e.target.value)}
+                      placeholder="ФОП / ТОВ РОВВЕЛА"
+                      data-testid="admin-legal-name-input"
+                      className="h-10 rounded-xl bg-white"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-slate-700">{t("settlements.host.edrpou")}</span>
+                    <Input
+                      value={opEdrpou}
+                      onChange={(e) => setOpEdrpou(e.target.value)}
+                      placeholder="12345678"
+                      className="h-10 rounded-xl bg-white font-mono"
+                    />
+                  </label>
+                </>
+              )}
               <label className="space-y-1 text-xs">
                 <span className="font-medium text-slate-700">{t("settlements.host.mfo")}</span>
                 <Input
@@ -1297,8 +1389,24 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </Button>
             </div>
           </form>
+          ) : (
+            <div
+              data-testid="banking-requisites-restricted-notice"
+              className="rounded-3xl border border-slate-200/80 bg-white/85 p-5 text-sm text-slate-700 shadow-xs"
+            >
+              <p className="font-semibold text-slate-950">
+                Банківські картки та платіжні реквізити обмежено
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Редагування IBAN, номерів банківських карток і платіжних реквізитів вимкнено для
+                цього адміністратора головним адміністратором.
+              </p>
+            </div>
+          )}
 
           {/* Global Rate & Settlement Terms */}
+          {canCommissionsFinance && (
+          <>
           <form
             onSubmit={handleSaveGlobalTerms}
             className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
@@ -1877,6 +1985,8 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </div>
             )}
           </section>
+          </>
+          )}
         </div>
       )}
 
@@ -1959,148 +2069,169 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
       {tab === "settings" && (
         <div className="grid gap-6 lg:grid-cols-2">
           <AdminPasswordChangeCard />
-          <form
-            onSubmit={handleSaveSettings}
-            className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
-          >
-            <h2 className="font-display text-base font-semibold text-slate-950">
-              Реквізити оператора, модерація та комісія
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1 text-sm">
-                <span className="font-medium text-slate-700">Ставка комісії (%)</span>
-                <Input
-                  type="number"
-                  min={0}
-                  max={50}
-                  step={0.5}
-                  value={pctInput}
-                  onChange={(e) => setPctInput(e.target.value)}
-                  className="h-11 rounded-xl bg-white tabular-nums"
-                />
-              </label>
-              <label className="block space-y-1 text-sm">
-                <span className="font-medium text-slate-700">Мін. фото для оголошення</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={minPhotos}
-                  onChange={(e) => setMinPhotos(e.target.value)}
-                  className="h-11 rounded-xl bg-white tabular-nums"
-                />
-              </label>
-            </div>
-            <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm">
-              <input
-                type="checkbox"
-                checked={premoderation}
-                onChange={(e) => setPremoderation(e.target.checked)}
-                className="size-4 accent-[#0F4C45]"
-              />
-              <span className="text-slate-800">
-                Попередня модерація нових об&apos;єктів перед публікацією
-              </span>
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Юридична назва оператора</span>
-              <Input
-                value={opName}
-                onChange={(e) => setOpName(e.target.value)}
-                placeholder="ФОП / ТОВ ..."
-                className="h-11 rounded-xl bg-white"
-              />
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1 text-sm">
-                <span className="font-medium text-slate-700">Організаційна форма</span>
-                <Input
-                  value={opStatus}
-                  onChange={(e) => setOpStatus(e.target.value)}
-                  placeholder="ФОП 3 групи / ТОВ"
-                  className="h-11 rounded-xl bg-white"
-                />
-              </label>
-              <label className="block space-y-1 text-sm">
-                <span className="font-medium text-slate-700">ЄДРПОУ / РНОКПП</span>
-                <Input
-                  value={opEdrpou}
-                  onChange={(e) => setOpEdrpou(e.target.value)}
-                  className="h-11 rounded-xl bg-white"
-                />
-              </label>
-            </div>
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Контактний email / підтримка</span>
-              <Input
-                value={opEmail}
-                onChange={(e) => setOpEmail(e.target.value)}
-                className="h-11 rounded-xl bg-white"
-              />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="font-medium text-slate-700">Юридична адреса</span>
-              <Input
-                value={opAddress}
-                onChange={(e) => setOpAddress(e.target.value)}
-                className="h-11 rounded-xl bg-white"
-              />
-            </label>
-            <Button type="submit" className="h-10 rounded-xl bg-slate-950 px-5 text-white">
-              Зберегти налаштування
-            </Button>
-          </form>
+          {canSiteSettings ? (
+            <>
+              <form
+                onSubmit={handleSaveSettings}
+                data-testid="admin-site-settings-form"
+                className="space-y-4 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
+              >
+                <h2 className="font-display text-base font-semibold text-slate-950">
+                  Реквізити оператора, модерація{canCommissionsFinance ? " та комісія" : ""}
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {canCommissionsFinance && (
+                    <label className="block space-y-1 text-sm">
+                      <span className="font-medium text-slate-700">Ставка комісії (%)</span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={50}
+                        step={0.5}
+                        value={pctInput}
+                        onChange={(e) => setPctInput(e.target.value)}
+                        className="h-11 rounded-xl bg-white tabular-nums"
+                      />
+                    </label>
+                  )}
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium text-slate-700">Мін. фото для оголошення</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={minPhotos}
+                      onChange={(e) => setMinPhotos(e.target.value)}
+                      className="h-11 rounded-xl bg-white tabular-nums"
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={premoderation}
+                    onChange={(e) => setPremoderation(e.target.checked)}
+                    className="size-4 accent-[#0F4C45]"
+                  />
+                  <span className="text-slate-800">
+                    Попередня модерація нових об&apos;єктів перед публікацією
+                  </span>
+                </label>
+                <label className="block space-y-1 text-sm">
+                  <span className="font-medium text-slate-700">Юридична назва оператора</span>
+                  <Input
+                    value={opName}
+                    onChange={(e) => setOpName(e.target.value)}
+                    placeholder="ФОП / ТОВ ..."
+                    className="h-11 rounded-xl bg-white"
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium text-slate-700">Організаційна форма</span>
+                    <Input
+                      value={opStatus}
+                      onChange={(e) => setOpStatus(e.target.value)}
+                      placeholder="ФОП 3 групи / ТОВ"
+                      className="h-11 rounded-xl bg-white"
+                    />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium text-slate-700">ЄДРПОУ / РНОКПП</span>
+                    <Input
+                      value={opEdrpou}
+                      onChange={(e) => setOpEdrpou(e.target.value)}
+                      className="h-11 rounded-xl bg-white"
+                    />
+                  </label>
+                </div>
+                <label className="block space-y-1 text-sm">
+                  <span className="font-medium text-slate-700">Контактний email / підтримка</span>
+                  <Input
+                    value={opEmail}
+                    onChange={(e) => setOpEmail(e.target.value)}
+                    className="h-11 rounded-xl bg-white"
+                  />
+                </label>
+                <label className="block space-y-1 text-sm">
+                  <span className="font-medium text-slate-700">Юридична адреса</span>
+                  <Input
+                    value={opAddress}
+                    onChange={(e) => setOpAddress(e.target.value)}
+                    className="h-11 rounded-xl bg-white"
+                  />
+                </label>
+                <Button type="submit" className="h-10 rounded-xl bg-slate-950 px-5 text-white">
+                  Зберегти налаштування
+                </Button>
+              </form>
 
-          <div className="space-y-6 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-950">
-                Категорії житла
-              </h2>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {CATEGORIES.map((c) => {
-                  const disabled = app.disabledCategories.includes(c.id);
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => toggleCategory(c.id, c.label)}
-                      className={cn(
-                        "min-h-[36px] rounded-xl border px-3 text-xs font-medium transition-colors",
-                        disabled
-                          ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
-                          : "border-emerald-200 bg-emerald-50/70 text-emerald-900",
-                      )}
-                    >
-                      {c.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+              <div className="space-y-6 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-950">
+                    Категорії житла
+                  </h2>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {CATEGORIES.map((c) => {
+                      const disabled = app.disabledCategories.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => toggleCategory(c.id, c.label)}
+                          className={cn(
+                            "min-h-[36px] rounded-xl border px-3 text-xs font-medium transition-colors",
+                            disabled
+                              ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
+                              : "border-emerald-200 bg-emerald-50/70 text-emerald-900",
+                          )}
+                        >
+                          {c.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <div className="border-t border-slate-200/70 pt-5">
-              <h2 className="font-display text-base font-semibold text-slate-950">
-                Регіони України ({app.regions.length})
-              </h2>
-              <div className="mt-3 flex max-h-56 flex-wrap gap-2 overflow-y-auto">
-                {app.regions.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => toggleRegion(r.id)}
-                    className={cn(
-                      "min-h-[34px] rounded-xl border px-3 text-xs font-medium transition-colors",
-                      !r.enabled
-                        ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
-                        : "border-slate-200 bg-white text-slate-800 hover:border-slate-400",
-                    )}
-                  >
-                    {r.name}
-                  </button>
-                ))}
+                <div className="border-t border-slate-200/70 pt-5">
+                  <h2 className="font-display text-base font-semibold text-slate-950">
+                    Регіони України ({app.regions.length})
+                  </h2>
+                  <div className="mt-3 flex max-h-56 flex-wrap gap-2 overflow-y-auto">
+                    {app.regions.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => toggleRegion(r.id)}
+                        className={cn(
+                          "min-h-[34px] rounded-xl border px-3 text-xs font-medium transition-colors",
+                          !r.enabled
+                            ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
+                            : "border-slate-200 bg-white text-slate-800 hover:border-slate-400",
+                        )}
+                      >
+                        {r.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
+            </>
+          ) : (
+            <div
+              data-testid="site-settings-restricted-notice"
+              className="rounded-3xl border border-slate-200/80 bg-white/85 p-6 text-sm text-slate-700 shadow-xs"
+            >
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Налаштування сайту обмежено
+              </h2>
+              <p className="mt-2 leading-relaxed text-slate-600">
+                Для вашого облікового запису вимкнено дозвіл «Налаштування сайту». Ви можете
+                змінювати власний пароль, але редагування параметрів платформи, категорій, регіонів
+                та юридичних документів недоступне.
+              </p>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2202,7 +2333,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                             </span>
                           </p>
                         </div>
-                        {t.status !== "resolved" && (
+                        {canUsersListings && t.status !== "resolved" && (
                           <Button
                             type="button"
                             size="sm"
@@ -2229,24 +2360,26 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                         ))}
                       </div>
 
-                      <div className="flex gap-2">
-                        <Input
-                          value={ticketReplies[t.id] ?? ""}
-                          onChange={(e) =>
-                            setTicketReplies((prev) => ({ ...prev, [t.id]: e.target.value }))
-                          }
-                          placeholder="Відповісти користувачу…"
-                          className="h-9 rounded-lg bg-white text-sm"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => handleReplyTicket(t.id)}
-                          className="h-9 rounded-lg bg-slate-950 px-3 text-white"
-                        >
-                          <Send className="size-3.5" />
-                        </Button>
-                      </div>
+                      {canUsersListings && (
+                        <div className="flex gap-2">
+                          <Input
+                            value={ticketReplies[t.id] ?? ""}
+                            onChange={(e) =>
+                              setTicketReplies((prev) => ({ ...prev, [t.id]: e.target.value }))
+                            }
+                            placeholder="Відповісти користувачу…"
+                            className="h-9 rounded-lg bg-white text-sm"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => handleReplyTicket(t.id)}
+                            className="h-9 rounded-lg bg-slate-950 px-3 text-white"
+                          >
+                            <Send className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

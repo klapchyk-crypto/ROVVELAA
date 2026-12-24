@@ -48,14 +48,19 @@ import {
   validatePayoutRequisites,
 } from "./pricing";
 import {
+  ADMIN_PERMISSION_META,
   canActorManageTargetAdmin,
   DECISIONS,
   evaluateListingSafety,
+  FULL_ADMIN_PERMISSIONS,
+  getRequiredPermissionsForSettingsPatch,
+  hasAdminPermission,
   isListingDeleted,
   isPrimaryAdminEmail,
   isPrimaryAdminUser,
   isProtectedPrimaryAdminTarget,
   isVisibleToTravelers,
+  normalizeAdminPermissions,
   validateForm,
   type Decision,
 } from "./rules";
@@ -128,6 +133,8 @@ import {
   subscribePublicCatalogUpdates,
 } from "./supabase-service";
 import type {
+  AdminPermissionKey,
+  AdminPermissions,
   AppNotification,
   AppState,
   AuditEntry,
@@ -470,6 +477,30 @@ export function getAuthSession(): AuthSession {
   return authSession;
 }
 
+export function syncServerAdminAccess(patch: {
+  isPrimaryAdmin?: boolean;
+  adminPermissions?: AdminPermissions;
+}): void {
+  if (!authSession.isAdmin) return;
+  const nextPrimary =
+    typeof patch.isPrimaryAdmin === "boolean"
+      ? patch.isPrimaryAdmin
+      : Boolean(authSession.isPrimaryAdmin);
+  const nextPerms = patch.adminPermissions
+    ? normalizeAdminPermissions(patch.adminPermissions, nextPrimary)
+    : authSession.adminPermissions;
+  const changed =
+    authSession.isPrimaryAdmin !== nextPrimary ||
+    JSON.stringify(authSession.adminPermissions ?? null) !== JSON.stringify(nextPerms ?? null);
+  if (!changed) return;
+  authSession = {
+    ...authSession,
+    isPrimaryAdmin: nextPrimary,
+    ...(nextPerms ? { adminPermissions: nextPerms } : {}),
+  };
+  emitAuth();
+}
+
 export function setAuthSessionForTests(patch: Partial<AuthSession>): void {
   if (!isTestEnvironment()) return;
   const merged: AuthSession = { ...authSession, ...patch };
@@ -477,6 +508,9 @@ export function setAuthSessionForTests(patch: Partial<AuthSession>): void {
     merged.isPrimaryAdmin = Boolean(
       merged.isAdmin && isPrimaryAdminEmail(merged.email),
     );
+  }
+  if (patch.adminPermissions === undefined && patch.isAdmin === false) {
+    delete merged.adminPermissions;
   }
   authSession = merged;
   activeAuthUser = authSession.uid
@@ -583,8 +617,21 @@ export function assertVerifiedSession(opts?: { adminOnly?: boolean }): void {
   }
 }
 
-export function assertCommercialWriteAllowed(opts?: { adminOnly?: boolean }): void {
+export function assertCommercialWriteAllowed(opts?: {
+  adminOnly?: boolean;
+  permission?: AdminPermissionKey | AdminPermissionKey[];
+}): void {
   assertVerifiedSession(opts);
+  if (opts?.permission) {
+    const requiredList = Array.isArray(opts.permission) ? opts.permission : [opts.permission];
+    const allowed = requiredList.some((perm) => currentAdminHasPermission(perm));
+    if (!allowed) {
+      const labels = requiredList
+        .map((k) => ADMIN_PERMISSION_META.find((m) => m.key === k)?.label ?? k)
+        .join(" або ");
+      throw new Error(`Недостатньо прав адміністратора: потрібен доступ до «${labels}».`);
+    }
+  }
   if (isTestEnvironment()) return;
   if (authSession.dbSeeded !== true) {
     throw new Error(
@@ -735,6 +782,7 @@ export async function refreshFromSupabase() {
         photoURL: userSnapshot.photoURL,
         isAdmin: loadedData.isAdmin,
         isPrimaryAdmin: Boolean(loadedData.isPrimaryAdmin),
+        ...(loadedData.adminPermissions ? { adminPermissions: loadedData.adminPermissions } : {}),
         accountRole,
         canHost,
         isTester: Boolean(loadedData.isAdmin || loadedData.currentUserRecord.isTester),
@@ -1232,12 +1280,67 @@ export function isCurrentUserPrimaryAdmin(
   return Boolean(session.isPrimaryAdmin) || isPrimaryAdminUser(me);
 }
 
-function assertCanManageListing(s: AppState, listing: Listing): void {
-  if (isAdminActor(s)) return;
+export function getCurrentAdminPermissions(
+  s: AppState = getState(),
+  session: AuthSession = authSession,
+): AdminPermissions {
   const me = currentUser(s);
-  if (!me || !isOwnerOfListing(listing, me)) {
-    throw new Error("У вас немає прав для керування чужим оголошенням");
+  const activeAdmin = isTestEnvironment()
+    ? Boolean(session.isAdmin || s.role === "admin")
+    : Boolean(session.isAdmin);
+  if (!activeAdmin) {
+    return {
+      siteSettings: false,
+      commissionsFinance: false,
+      bankingRequisites: false,
+      usersListings: false,
+    };
   }
+  const primary = isCurrentUserPrimaryAdmin(s, session);
+  if (primary) {
+    return { ...FULL_ADMIN_PERMISSIONS };
+  }
+  const raw = session.adminPermissions ?? me?.adminPermissions ?? null;
+  return normalizeAdminPermissions(raw, false);
+}
+
+export function currentAdminHasPermission(
+  permission: AdminPermissionKey,
+  s: AppState = getState(),
+  session: AuthSession = authSession,
+): boolean {
+  const me = currentUser(s);
+  const activeAdmin = isTestEnvironment()
+    ? Boolean(session.isAdmin || s.role === "admin")
+    : Boolean(session.isAdmin);
+  if (!activeAdmin) return false;
+  if (isCurrentUserPrimaryAdmin(s, session)) return true;
+  return hasAdminPermission(
+    {
+      id: session.uid ?? me?.id,
+      email: session.email ?? me?.email,
+      role: "admin",
+      isAdmin: true,
+      isPrimaryAdmin: false,
+      status: me?.status ?? "active",
+      adminPermissions: session.adminPermissions ?? me?.adminPermissions ?? null,
+    },
+    permission,
+  );
+}
+
+function assertCanManageListing(s: AppState, listing: Listing): void {
+  const me = currentUser(s);
+  if (me && isOwnerOfListing(listing, me)) return;
+  if (isAdminActor(s)) {
+    if (!currentAdminHasPermission("usersListings", s)) {
+      throw new Error(
+        "Недостатньо прав адміністратора: потрібен доступ до «Користувачі та оголошення».",
+      );
+    }
+    return;
+  }
+  throw new Error("У вас немає прав для керування чужим оголошенням");
 }
 
 export function isHostOfRecord(
@@ -3355,7 +3458,7 @@ export const flagReview = (id: string, complaint: string) => {
 
 // ---------- admin ----------
 export function moderate(id: string, decision: Decision, note: string) {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let updated: Listing | undefined;
   let notice: HostNotice | undefined;
   let auditEntry: AuditEntry | undefined;
@@ -3414,7 +3517,7 @@ export const adminUpdateListing = (
     >
   >,
 ) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   if (patch.title !== undefined && patch.title.trim().length < 3) {
     throw new Error("Назва об'єкта повинна містити щонайменше 3 символи");
   }
@@ -3472,7 +3575,7 @@ export const adminUpdateListing = (
  * Strictly protects completed stays, active stays (must cancel first), and real financial history.
  */
 export const adminDeleteBooking = (bookingId: string, reason = ""): Promise<void> => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let prevBooking: Booking | undefined;
   let removed = false;
   let auditEntry: AuditEntry | undefined;
@@ -3572,6 +3675,7 @@ export async function setUserAdminRole(
   userId: string,
   makeAdmin: boolean,
   reason = "",
+  permissions?: AdminPermissions,
 ): Promise<void> {
   assertCommercialWriteAllowed({ adminOnly: true });
   if (!isCurrentUserPrimaryAdmin(getState(), authSession)) {
@@ -3583,6 +3687,7 @@ export async function setUserAdminRole(
   let prevUser: User | undefined;
   let nextRole: Role = "traveler";
   let nextCanHost = false;
+  let nextAdminPermissions: AdminPermissions | undefined;
   let nextActivity: User["activity"] | undefined;
   let auditEntry: AuditEntry | undefined;
   const cleanReason = reason.trim();
@@ -3609,6 +3714,7 @@ export async function setUserAdminRole(
       }
       nextRole = "admin";
       nextCanHost = true;
+      nextAdminPermissions = normalizeAdminPermissions(permissions ?? null, false);
     } else {
       if (target.role !== "admin") {
         throw new Error("Цей користувач не є адміністратором.");
@@ -3619,6 +3725,7 @@ export async function setUserAdminRole(
       );
       nextRole = hasActiveListings ? "host" : "traveler";
       nextCanHost = hasActiveListings;
+      nextAdminPermissions = undefined;
     }
 
     prevUser = target;
@@ -3629,16 +3736,21 @@ export async function setUserAdminRole(
 
     const nextState: AppState = {
       ...s,
-      users: s.users.map((u) =>
-        u.id === target.id
-          ? {
-              ...u,
-              role: nextRole,
-              canHost: nextCanHost,
-              activity: nextActivity ?? u.activity,
-            }
-          : u,
-      ),
+      users: s.users.map((u) => {
+        if (u.id !== target.id) return u;
+        const updatedUser: User = {
+          ...u,
+          role: nextRole,
+          canHost: nextCanHost,
+          activity: nextActivity ?? u.activity,
+        };
+        if (makeAdmin && nextAdminPermissions) {
+          updatedUser.adminPermissions = nextAdminPermissions;
+        } else {
+          delete updatedUser.adminPermissions;
+        }
+        return updatedUser;
+      }),
     };
     auditEntry = makeAuditEntry(
       nextState,
@@ -3654,12 +3766,14 @@ export async function setUserAdminRole(
       const remote = await requestAdminManageAction({
         userId: snapshot.id,
         action: makeAdmin ? "grant" : "revoke",
+        ...(makeAdmin && nextAdminPermissions ? { permissions: nextAdminPermissions } : {}),
         ...(cleanReason ? { reason: cleanReason } : {}),
       });
       if (!remote.persistedByServer) {
         await persistUserFields(snapshot.id, {
           role: nextRole,
           canHost: nextCanHost,
+          adminPermissions: makeAdmin ? (nextAdminPermissions ?? FULL_ADMIN_PERMISSIONS) : null,
           ...(nextActivity ? { activity: nextActivity } : {}),
         });
         if (auditEntry && authSession.uid) {
@@ -3684,13 +3798,179 @@ export async function setUserAdminRole(
 }
 
 /**
+ * Primary Administrator only: appoints a registered user as administrator by email with
+ * explicit per-section permissions (or updates an existing appointed admin's permissions).
+ */
+export async function appointAdminByEmail(
+  email: string,
+  permissions?: AdminPermissions,
+  reason = "",
+): Promise<User> {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  if (!isCurrentUserPrimaryAdmin(getState(), authSession)) {
+    throw new Error(
+      "Лише головний адміністратор має право призначати адміністраторів за email.",
+    );
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("Вкажіть коректну email-адресу зареєстрованого користувача.");
+  }
+  if (isPrimaryAdminEmail(cleanEmail)) {
+    throw new Error("Неможливо змінювати права головного адміністратора.");
+  }
+
+  const normalizedPerms = normalizeAdminPermissions(permissions ?? null, false);
+  const cleanReason = reason.trim();
+  const s = getState();
+  const existing = s.users.find((u) => u.email.trim().toLowerCase() === cleanEmail);
+
+  if (existing) {
+    if (existing.role === "admin") {
+      await updateAdminPermissions(existing.id, normalizedPerms, cleanReason);
+      return (
+        getState().users.find((u) => u.id === existing.id) ?? {
+          ...existing,
+          adminPermissions: normalizedPerms,
+        }
+      );
+    }
+    await setUserAdminRole(existing.id, true, cleanReason, normalizedPerms);
+    return (
+      getState().users.find((u) => u.id === existing.id) ?? {
+        ...existing,
+        role: "admin",
+        canHost: true,
+        adminPermissions: normalizedPerms,
+      }
+    );
+  }
+
+  if (canWriteSupabase()) {
+    const remote = await requestAdminManageAction({
+      email: cleanEmail,
+      action: "grant",
+      permissions: normalizedPerms,
+      ...(cleanReason ? { reason: cleanReason } : {}),
+    });
+    if (remote.persistedByServer) {
+      await refreshFromSupabase();
+      const loaded = getState().users.find(
+        (u) =>
+          u.email.trim().toLowerCase() === cleanEmail ||
+          (remote.userId && u.id === remote.userId),
+      );
+      if (loaded) return loaded;
+    }
+  }
+
+  throw new Error(
+    `Користувача з email ${cleanEmail} не знайдено. Користувач має спочатку зареєструватися на ROVVELA.`,
+  );
+}
+
+/**
+ * Primary Administrator only: updates granular permissions for an appointed administrator at any time.
+ */
+export async function updateAdminPermissions(
+  userId: string,
+  permissions: AdminPermissions,
+  reason = "",
+): Promise<void> {
+  assertCommercialWriteAllowed({ adminOnly: true });
+  if (!isCurrentUserPrimaryAdmin(getState(), authSession)) {
+    throw new Error(
+      "Лише головний адміністратор має право змінювати права доступу інших адміністраторів.",
+    );
+  }
+
+  const normalizedPerms = normalizeAdminPermissions(permissions, false);
+  const cleanReason = reason.trim();
+  let prevUser: User | undefined;
+  let nextActivity: User["activity"] | undefined;
+  let auditEntry: AuditEntry | undefined;
+
+  setState((s) => {
+    const target = s.users.find((u) => u.id === userId || u.uid === userId);
+    if (!target) {
+      throw new Error("Адміністратора не знайдено.");
+    }
+    const me = currentUser(s);
+    const actorId = authSession.uid ?? me?.id;
+    const perm = canActorManageTargetAdmin(true, actorId, target);
+    if (!perm.allowed) {
+      throw new Error(perm.reason ?? "Неможливо змінювати права цього облікового запису.");
+    }
+    if (target.role !== "admin") {
+      throw new Error("Цей користувач не має ролі адміністратора.");
+    }
+
+    prevUser = target;
+    const enabledLabels = ADMIN_PERMISSION_META.filter((m) => normalizedPerms[m.key]).map(
+      (m) => m.shortLabel,
+    );
+    const summary = enabledLabels.length > 0 ? enabledLabels.join(", ") : "усі розділи закрито";
+    const note = `Оновлено права адміністратора (${summary})${cleanReason ? `: ${cleanReason}` : ""}`;
+    nextActivity = [{ at: now(), text: note }, ...target.activity];
+
+    const nextState: AppState = {
+      ...s,
+      users: s.users.map((u) =>
+        u.id === target.id
+          ? {
+              ...u,
+              adminPermissions: normalizedPerms,
+              activity: nextActivity ?? u.activity,
+            }
+          : u,
+      ),
+    };
+    auditEntry = makeAuditEntry(
+      nextState,
+      "Оновлено права доступу адміністратора",
+      `${target.name} (${target.email}) — ${summary}`,
+    );
+    return audit(nextState, auditEntry.action, auditEntry.target, "success", auditEntry);
+  });
+
+  if (prevUser && canWriteSupabase()) {
+    const snapshot = prevUser;
+    try {
+      const remote = await requestAdminManageAction({
+        userId: snapshot.id,
+        action: "update_permissions",
+        permissions: normalizedPerms,
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      });
+      if (!remote.persistedByServer) {
+        await persistUserFields(snapshot.id, {
+          adminPermissions: normalizedPerms,
+          ...(nextActivity ? { activity: nextActivity } : {}),
+        });
+        if (auditEntry && authSession.uid) {
+          void persistAuditOnly(auditEntry, authSession.uid).catch(() => {});
+        }
+      }
+    } catch (err) {
+      setState((s) => ({
+        ...s,
+        users: s.users.map((u) => (u.id === snapshot.id ? snapshot : u)),
+      }));
+      reportAsyncError(err, "Не вдалося оновити права доступу адміністратора");
+      await refreshFromSupabase();
+      throw err;
+    }
+  }
+}
+
+/**
  * Safely deletes a user account as admin.
  * - Never allows deleting the Primary Admin or the current active account.
  * - Only the Primary Admin may delete an appointed administrator.
  * - Strictly blocks deleting users with real listings, bookings, or commission history.
  */
 export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let prevUser: User | undefined;
   let removed = false;
   let targetWasAdmin = false;
@@ -3802,7 +4082,7 @@ export const adminDeleteUser = (userId: string, reason = ""): Promise<void> => {
 };
 
 export const setUserStatus = (id: string, status: User["status"], reason: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let prevUser: User | undefined;
   let targetIsAdmin = false;
   let activity: User["activity"] | undefined;
@@ -3865,7 +4145,7 @@ export const setUserStatus = (id: string, status: User["status"], reason: string
 };
 
 export const setUserTester = (id: string, isTester: boolean) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let auditEntry: AuditEntry | undefined;
 
   setState((s) => {
@@ -3912,7 +4192,7 @@ export const moderateReview = (
   action: "hide" | "restore" | "dismiss",
   reason: string,
 ) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let auditEntry: AuditEntry | undefined;
   let patch: Partial<{ status: Review["status"]; complaint: string; hiddenReason: string }> | undefined;
 
@@ -3957,7 +4237,7 @@ export const moderateReview = (
 };
 
 export const replyTicket = (id: string, text: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let nextPatch: Partial<{ status: Ticket["status"]; messages: Ticket["messages"]; updatedAt: string }> | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -3988,7 +4268,7 @@ export const replyTicket = (id: string, text: string) => {
 };
 
 export const setTicketStatus = (id: string, status: TicketStatus) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "usersListings" });
   let updatedAt = now();
   let auditEntry: AuditEntry | undefined;
 
@@ -4020,7 +4300,7 @@ export const setTicketStatus = (id: string, status: TicketStatus) => {
 };
 
 export const refundBooking = (bookingId: string, reason = "") => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   let targetBooking: Booking | undefined;
   let travelerName = "";
   let auditEntry: AuditEntry | undefined;
@@ -4079,7 +4359,7 @@ export const refundBooking = (bookingId: string, reason = "") => {
 };
 
 export const setPaymentStatus = (id: string, status: "success" | "failed") => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   let auditEntry: AuditEntry | undefined;
   setState((s) => {
     const next = { ...s, payments: s.payments.map((p) => (p.id === id ? { ...p, status } : p)) };
@@ -4101,7 +4381,7 @@ export const setPaymentStatus = (id: string, status: "success" | "failed") => {
 };
 
 export const toggleCategory = (id: CategoryId, label: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -4132,7 +4412,7 @@ export const toggleCategory = (id: CategoryId, label: string) => {
 };
 
 export const toggleRegion = (id: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -4162,7 +4442,7 @@ export const toggleRegion = (id: string) => {
 };
 
 export const addRegion = (name: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -4190,7 +4470,7 @@ export const addRegion = (name: string) => {
 };
 
 export const addCity = (regionId: string, city: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -4221,7 +4501,7 @@ export const addCity = (regionId: string, city: string) => {
 };
 
 export const removeCity = (regionId: string, city: string) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let snapshot: AppState | undefined;
   let auditEntry: AuditEntry | undefined;
 
@@ -4253,6 +4533,15 @@ export const removeCity = (regionId: string, city: string) => {
 
 export const updateSettings = (patch: Partial<Settings>, reason = "") => {
   assertCommercialWriteAllowed({ adminOnly: true });
+  const requiredPerms = getRequiredPermissionsForSettingsPatch(
+    patch as Record<string, unknown>,
+  );
+  for (const perm of requiredPerms) {
+    if (!currentAdminHasPermission(perm)) {
+      const label = ADMIN_PERMISSION_META.find((m) => m.key === perm)?.label ?? perm;
+      throw new Error(`Недостатньо прав адміністратора: потрібен доступ до «${label}».`);
+    }
+  }
   if (patch.commissionPct !== undefined) {
     const pct = Number(patch.commissionPct);
     if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
@@ -4400,7 +4689,7 @@ export const updateListingCommissionOverride = (
   commissionOverridePct: number | null,
   reason = "",
 ) => {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   if (
     commissionOverridePct !== null &&
     (!Number.isFinite(commissionOverridePct) ||
@@ -5017,7 +5306,7 @@ export async function adminIssueRefund(
   isFullRefund: boolean;
   refundRef: string;
 }> {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const s = getState();
   const b = s.bookings.find((x) => x.id === bookingId);
   if (!b) throw new Error("Бронювання не знайдено");
@@ -5318,7 +5607,7 @@ export function processPayoutRequest(
   nextStatus: PayoutRequestStatus,
   opts: { transferRef?: string; note?: string; mode?: "manual_bank" | "provider_api" } = {},
 ) {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const cleanRef = (opts.transferRef ?? "").trim();
   const cleanNote = (opts.note ?? "").trim();
   if (nextStatus === "paid" && cleanRef.length < 4) {
@@ -5780,7 +6069,7 @@ export function updateLegalDocument(
     notifyUsersOnUpdate?: boolean;
   },
 ) {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "siteSettings" });
   let savedDoc: LegalDocument | undefined;
   let versionEntry: LegalDocumentVersion | undefined;
   let snapshot: AppState | undefined;
@@ -6779,7 +7068,10 @@ export function resolveBookingDispute(
   resolution: string,
   opts?: { accrueCommission?: boolean; adjustedTotal?: number },
 ): void {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({
+    adminOnly: true,
+    permission: ["usersListings", "commissionsFinance"],
+  });
   const cleanResolution = resolution.trim();
   if (cleanResolution.length < 5) {
     throw new Error("Вкажіть обґрунтування рішення адміністратора (щонайменше 5 символів).");
@@ -6952,7 +7244,7 @@ export function recordCommissionPayment(
   entryId: string,
   input: { amount: number; paymentDate: string; reference: string; note?: string },
 ): string {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const amount = Math.round(Number(input.amount));
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new Error("Сума підтвердженого переказу повинна бути більшою за 0.");
@@ -7729,7 +8021,7 @@ export function submitCombinedCommissionPaymentClaim(input: {
  * & updates commission_entries without double-closing, marks claim approved, and notifies host.
  */
 export function approveCommissionSettlementClaim(claimId: string, adminNote = ""): string {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const snap = getState();
   const claim = getCommissionSettlementClaims(snap).find((c) => c.id === claimId);
   if (!claim) throw new Error("Заявку на підтвердження оплати не знайдено.");
@@ -8145,7 +8437,7 @@ export async function syncListingIcalFeed(
  * and notifies the host with the reason so they can submit a corrected transfer.
  */
 export function rejectCommissionSettlementClaim(claimId: string, reason: string): void {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const cleanReason = reason.trim();
   if (cleanReason.length < 3) {
     throw new Error("Вкажіть причину відхилення (мін. 3 символи).");
@@ -8254,7 +8546,7 @@ export function adjustCommissionEntry(
   newAmount: number,
   reason: string,
 ): void {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   const cleanAmount = Math.round(Number(newAmount));
   if (!Number.isFinite(cleanAmount) || cleanAmount < 0) {
     throw new Error("Нова сума комісії не може бути від'ємною.");
@@ -8344,7 +8636,7 @@ export function setHostCommissionOverride(
   pct: number | null,
   reason = "",
 ): void {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({ adminOnly: true, permission: "commissionsFinance" });
   if (pct !== null && (!Number.isFinite(pct) || pct < 0 || pct > 50)) {
     throw new Error("Індивідуальна комісія власника повинна бути від 0% до 50%.");
   }
@@ -8417,7 +8709,10 @@ export function setHostBookingRestriction(
   restricted: boolean,
   reason = "",
 ): void {
-  assertCommercialWriteAllowed({ adminOnly: true });
+  assertCommercialWriteAllowed({
+    adminOnly: true,
+    permission: ["usersListings", "commissionsFinance"],
+  });
   const cleanReason =
     reason.trim() ||
     (restricted

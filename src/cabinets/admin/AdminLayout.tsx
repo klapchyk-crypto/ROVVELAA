@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Home,
   KeyRound,
+  Lock,
   LogOut,
   Menu,
   Sliders,
@@ -16,10 +17,12 @@ import {
 import { useMemo, useState, type ReactNode } from "react";
 import { AuthRoleGate } from "@/cabinets/shared/AuthRoleGate";
 import { UserAvatar } from "@/cabinets/shared/primitives";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { isListingDeleted } from "@/modules/shared/rules";
 import {
+  currentAdminHasPermission,
   currentUser,
   getCommissionSettlementClaims,
   isCurrentUserPrimaryAdmin,
@@ -39,6 +42,43 @@ interface AdminNavItem {
   badge?: number | undefined;
 }
 
+export function AdminPermissionDenied({
+  sectionName,
+  permissionLabel,
+}: {
+  sectionName: string;
+  permissionLabel: string;
+}) {
+  return (
+    <div
+      data-testid="admin-permission-denied"
+      className="mx-auto my-8 max-w-xl rounded-3xl border border-red-200/80 bg-white/90 p-8 text-center shadow-xs"
+    >
+      <div className="mx-auto mb-4 grid size-12 place-items-center rounded-2xl bg-red-50 text-red-700">
+        <Lock className="size-6" />
+      </div>
+      <h1 className="font-display text-xl font-bold text-slate-950">
+        Доступ до розділу обмежено
+      </h1>
+      <p className="mt-2 text-sm leading-relaxed text-slate-600">
+        Для відкриття розділу «{sectionName}» потрібен дозвіл{" "}
+        <strong className="text-slate-900">«{permissionLabel}»</strong>. Зверніться до головного
+        адміністратора ROVVELA для надання доступу.
+      </p>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+        <Button asChild className="h-10 rounded-xl bg-slate-950 px-5 text-white hover:bg-slate-800">
+          <a href="/control">Повернутися до огляду</a>
+        </Button>
+        <Button asChild variant="outline" className="h-10 rounded-xl bg-white">
+          <a href="/control/settings">
+            <KeyRound className="size-4" /> Безпека та пароль
+          </a>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function isRouteActive(pathname: string, item: AdminNavItem): boolean {
   if (item.exact) {
     if (pathname === item.to || pathname === `${item.to}/`) return true;
@@ -50,9 +90,13 @@ function isRouteActive(pathname: string, item: AdminNavItem): boolean {
   return false;
 }
 
+function matchesRoutePrefix(pathname: string, prefixes: string[]): boolean {
+  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 /**
  * Clean 5-Section Executive Admin Shell (ROVVELA CONTROL).
- * Exactly 5 nav sections: Огляд · Об'єкти · Бронювання · Користувачі · Фінанси і система.
+ * Enforces granular per-admin section permissions both in navigation and direct URL routing.
  */
 export function AdminLayout({ children }: { children?: ReactNode }) {
   const app = useApp();
@@ -64,6 +108,11 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
 
   const me = currentUser(app);
   const isPrimaryAdmin = isCurrentUserPrimaryAdmin(app, session);
+
+  const canSiteSettings = currentAdminHasPermission("siteSettings", app, session);
+  const canCommissionsFinance = currentAdminHasPermission("commissionsFinance", app, session);
+  const canBankingRequisites = currentAdminHasPermission("bankingRequisites", app, session);
+  const canUsersListings = currentAdminHasPermission("usersListings", app, session);
 
   const badges = useMemo(() => {
     const pendingModeration = app.listings.filter(
@@ -81,6 +130,9 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     return { pendingModeration, openDisputes, unpaidComm: unpaidComm + pendingClaims };
   }, [app]);
 
+  const systemDefaultRoute =
+    canCommissionsFinance || canBankingRequisites ? "/control/commissions" : "/control/settings";
+
   const navItems: AdminNavItem[] = [
     {
       to: "/control",
@@ -90,34 +142,47 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       exact: true,
       aliases: ["/control/analytics"],
     },
+    ...(canUsersListings
+      ? [
+          {
+            to: "/control/listings",
+            label: t("admin.nav.listings"),
+            shortLabel: t("admin.nav.listings"),
+            icon: Building2,
+            aliases: ["/control/moderation"],
+            badge: badges.pendingModeration || undefined,
+          },
+        ]
+      : []),
+    ...(canUsersListings || canCommissionsFinance
+      ? [
+          {
+            to: "/control/bookings",
+            label: t("admin.nav.bookings"),
+            shortLabel: t("admin.nav.bookingsShort"),
+            icon: CalendarCheck,
+            badge: badges.openDisputes || undefined,
+          },
+        ]
+      : []),
+    ...(canUsersListings || isPrimaryAdmin
+      ? [
+          {
+            to: "/control/users",
+            label: t("admin.nav.users"),
+            shortLabel: t("admin.nav.usersShort"),
+            icon: Users,
+            aliases: ["/control/hosts", "/control/travelers"],
+          },
+        ]
+      : []),
     {
-      to: "/control/listings",
-      label: t("admin.nav.listings"),
-      shortLabel: t("admin.nav.listings"),
-      icon: Building2,
-      aliases: ["/control/moderation"],
-      badge: badges.pendingModeration || undefined,
-    },
-    {
-      to: "/control/bookings",
-      label: t("admin.nav.bookings"),
-      shortLabel: t("admin.nav.bookingsShort"),
-      icon: CalendarCheck,
-      badge: badges.openDisputes || undefined,
-    },
-    {
-      to: "/control/users",
-      label: t("admin.nav.users"),
-      shortLabel: t("admin.nav.usersShort"),
-      icon: Users,
-      aliases: ["/control/hosts", "/control/travelers"],
-    },
-    {
-      to: "/control/commissions",
+      to: systemDefaultRoute,
       label: t("admin.nav.system"),
       shortLabel: t("admin.nav.systemShort"),
       icon: Sliders,
       aliases: [
+        "/control/commissions",
         "/control/payments",
         "/control/payouts",
         "/control/settings",
@@ -130,11 +195,99 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
         "/control/audit",
         "/control/notifications",
       ],
-      badge: badges.unpaidComm || undefined,
+      badge: canCommissionsFinance ? badges.unpaidComm || undefined : undefined,
     },
   ];
 
+  const routeDenial = useMemo<{ sectionName: string; permissionLabel: string } | null>(() => {
+    if (isPrimaryAdmin) return null;
+    if (matchesRoutePrefix(pathname, ["/control/listings", "/control/moderation"])) {
+      if (!canUsersListings) {
+        return {
+          sectionName: "Об'єкти та модерація",
+          permissionLabel: "Керування користувачами та оголошеннями",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/users", "/control/hosts", "/control/travelers"])) {
+      if (!canUsersListings) {
+        return {
+          sectionName: "Користувачі",
+          permissionLabel: "Керування користувачами та оголошеннями",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/bookings"])) {
+      if (!canUsersListings && !canCommissionsFinance) {
+        return {
+          sectionName: "Бронювання",
+          permissionLabel: "Користувачі та оголошення або Комісії та фінансові налаштування",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/commissions", "/control/payments"])) {
+      if (!canCommissionsFinance && !canBankingRequisites) {
+        return {
+          sectionName: "Комісії та реквізити",
+          permissionLabel:
+            "Комісії та фінансові налаштування або Банківські картки та платіжні реквізити",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/payouts"])) {
+      if (!canCommissionsFinance) {
+        return {
+          sectionName: "Історія фінансових операцій",
+          permissionLabel: "Комісії та фінансові налаштування",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/regions", "/control/categories", "/control/legal"])) {
+      if (!canSiteSettings) {
+        return {
+          sectionName: "Налаштування сайту та документи",
+          permissionLabel: "Налаштування сайту",
+        };
+      }
+    }
+    if (
+      matchesRoutePrefix(pathname, ["/control/complaints", "/control/support", "/control/reviews"])
+    ) {
+      if (!canUsersListings) {
+        return {
+          sectionName: "Підтримка, скарги та відгуки",
+          permissionLabel: "Керування користувачами та оголошеннями",
+        };
+      }
+    }
+    if (matchesRoutePrefix(pathname, ["/control/audit"])) {
+      if (!canSiteSettings && !canUsersListings && !canCommissionsFinance) {
+        return {
+          sectionName: "Журнал аудиту",
+          permissionLabel: "Доступ до відповідного розділу панелі",
+        };
+      }
+    }
+    return null;
+  }, [
+    isPrimaryAdmin,
+    pathname,
+    canUsersListings,
+    canCommissionsFinance,
+    canBankingRequisites,
+    canSiteSettings,
+  ]);
+
   const activeItem = navItems.find((i) => isRouteActive(pathname, i)) ?? navItems[0];
+
+  const mobileNavColsClass =
+    navItems.length <= 2
+      ? "grid-cols-2"
+      : navItems.length === 3
+        ? "grid-cols-3"
+        : navItems.length === 4
+          ? "grid-cols-4"
+          : "grid-cols-5";
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-slate-950 text-slate-100">
@@ -275,26 +428,38 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                <Link
-                  to="/control/commissions"
-                  className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
-                >
-                  {t("admin.commissionBadge", { pct: app.settings.commissionPct })}
-                </Link>
+                {canCommissionsFinance && (
+                  <Link
+                    to="/control/commissions"
+                    className="hidden h-10 items-center rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-semibold text-slate-700 hover:bg-white sm:inline-flex tabular-nums"
+                  >
+                    {t("admin.commissionBadge", { pct: app.settings.commissionPct })}
+                  </Link>
+                )}
                 <RoleMenu compact />
               </div>
             </div>
           </header>
 
           <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
-            {children ?? <Outlet />}
+            {routeDenial ? (
+              <AdminPermissionDenied
+                sectionName={routeDenial.sectionName}
+                permissionLabel={routeDenial.permissionLabel}
+              />
+            ) : (
+              (children ?? <Outlet />)
+            )}
           </main>
         </div>
 
         <nav
           data-testid="control-mobile-bottom-nav"
           aria-label="Швидка навігація адміністратора"
-          className="glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 border-t lg:hidden"
+          className={cn(
+            "glass-nav pb-safe fixed inset-x-0 bottom-0 z-40 grid h-16 border-t lg:hidden",
+            mobileNavColsClass,
+          )}
         >
           {navItems.map((tab) => {
             const active = isRouteActive(pathname, tab);
@@ -325,3 +490,4 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     </AuthRoleGate>
   );
 }
+

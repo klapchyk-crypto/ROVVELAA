@@ -599,6 +599,12 @@ export interface ServerAdminAccessResult {
   authorized: boolean;
   verifiedByServer: boolean;
   isPrimaryAdmin?: boolean;
+  adminPermissions?: {
+    siteSettings: boolean;
+    commissionsFinance: boolean;
+    bankingRequisites: boolean;
+    usersListings: boolean;
+  };
   role?: string;
   error?: string;
 }
@@ -624,6 +630,7 @@ export async function verifyServerAdminAccess(): Promise<ServerAdminAccessResult
     const data = (await res.json()) as {
       authorized?: boolean;
       isPrimaryAdmin?: boolean;
+      adminPermissions?: ServerAdminAccessResult["adminPermissions"];
       role?: string;
       error?: string;
     };
@@ -632,6 +639,7 @@ export async function verifyServerAdminAccess(): Promise<ServerAdminAccessResult
         authorized: true,
         verifiedByServer: true,
         isPrimaryAdmin: Boolean(data.isPrimaryAdmin),
+        ...(data.adminPermissions ? { adminPermissions: data.adminPermissions } : {}),
         role: data.role ?? "admin",
       };
     }
@@ -813,10 +821,18 @@ export type AdminManageAction = "grant" | "revoke" | "block" | "unblock" | "dele
 export interface AdminManageRemoteResult {
   ok: boolean;
   persistedByServer: boolean;
+  userId?: string;
+  email?: string;
   role?: "traveler" | "host" | "admin";
   canHost?: boolean;
   status?: "active" | "blocked";
   deleted?: boolean;
+  adminPermissions?: {
+    siteSettings: boolean;
+    commissionsFinance: boolean;
+    bankingRequisites: boolean;
+    usersListings: boolean;
+  };
   error?: string;
 }
 
@@ -826,8 +842,15 @@ export interface AdminManageRemoteResult {
  * while strictly throwing on HTTP 400/401/403/409 security or validation rejections.
  */
 export async function requestAdminManageAction(payload: {
-  userId: string;
-  action: AdminManageAction;
+  userId?: string;
+  email?: string;
+  action: AdminManageAction | "update_permissions";
+  permissions?: {
+    siteSettings: boolean;
+    commissionsFinance: boolean;
+    bankingRequisites: boolean;
+    usersListings: boolean;
+  };
   reason?: string;
 }): Promise<AdminManageRemoteResult> {
   if (IS_STATIC_SPA) {
@@ -840,10 +863,13 @@ export async function requestAdminManageAction(payload: {
   });
   const data = await readJsonSafely<{
     ok?: boolean;
+    userId?: string;
+    email?: string;
     role?: "traveler" | "host" | "admin";
     canHost?: boolean;
     status?: "active" | "blocked";
     deleted?: boolean;
+    adminPermissions?: AdminManageRemoteResult["adminPermissions"];
     fallbackAllowed?: boolean;
     error?: string;
   }>(res);
@@ -859,10 +885,13 @@ export async function requestAdminManageAction(payload: {
   return {
     ok: true,
     persistedByServer: true,
+    ...(data.userId ? { userId: data.userId } : {}),
+    ...(data.email ? { email: data.email } : {}),
     ...(data.role ? { role: data.role } : {}),
     ...(typeof data.canHost === "boolean" ? { canHost: data.canHost } : {}),
     ...(data.status ? { status: data.status } : {}),
     ...(data.deleted ? { deleted: true } : {}),
+    ...(data.adminPermissions ? { adminPermissions: data.adminPermissions } : {}),
   };
 }
 

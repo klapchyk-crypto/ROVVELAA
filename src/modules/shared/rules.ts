@@ -363,3 +363,218 @@ export function canActorManageTargetAdmin(
   return { allowed: true };
 }
 
+export type GranularAdminPermissionKey =
+  | "siteSettings"
+  | "commissionsFinance"
+  | "bankingRequisites"
+  | "usersListings";
+
+export type GranularAdminPermissions = Record<GranularAdminPermissionKey, boolean>;
+
+export const ADMIN_PERMISSION_KEYS: readonly GranularAdminPermissionKey[] = [
+  "siteSettings",
+  "commissionsFinance",
+  "bankingRequisites",
+  "usersListings",
+] as const;
+
+export const ADMIN_PERMISSION_DB_KEY_MAP: Record<GranularAdminPermissionKey, string> = {
+  siteSettings: "site_settings",
+  commissionsFinance: "commissions_finance",
+  bankingRequisites: "banking_requisites",
+  usersListings: "users_listings",
+};
+
+export const FULL_ADMIN_PERMISSIONS: GranularAdminPermissions = {
+  siteSettings: true,
+  commissionsFinance: true,
+  bankingRequisites: true,
+  usersListings: true,
+};
+
+export const NONE_ADMIN_PERMISSIONS: GranularAdminPermissions = {
+  siteSettings: false,
+  commissionsFinance: false,
+  bankingRequisites: false,
+  usersListings: false,
+};
+
+export interface AdminPermissionMeta {
+  key: GranularAdminPermissionKey;
+  dbKey: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const ADMIN_PERMISSION_META: readonly AdminPermissionMeta[] = [
+  {
+    key: "siteSettings",
+    dbKey: "site_settings",
+    label: "Налаштування сайту",
+    shortLabel: "Сайт",
+    description: "Загальні параметри платформи, модерація, категорії, області, юридичні документи, режими та очищення тестових даних.",
+  },
+  {
+    key: "commissionsFinance",
+    dbKey: "commissions_finance",
+    label: "Комісії та фінансові налаштування",
+    shortLabel: "Комісії",
+    description: "Глобальні, категорійні та індивідуальні ставки комісії, облік боргів, підтвердження оплат комісії, виплати, повернення та фінансовий аудит.",
+  },
+  {
+    key: "bankingRequisites",
+    dbKey: "banking_requisites",
+    label: "Банківські картки та платіжні реквізити",
+    shortLabel: "Реквізити",
+    description: "IBAN, 16-значна банківська картка, отримувач, назва банку, МФО, шаблон призначення платежу, канали прийому та посилання на оплату комісії.",
+  },
+  {
+    key: "usersListings",
+    dbKey: "users_listings",
+    label: "Користувачі та оголошення",
+    shortLabel: "Користувачі й об'єкти",
+    description: "Модерація, редагування та видалення оголошень, керування користувачами, блокування, тестувальники, бронювання, відгуки та підтримка.",
+  },
+] as const;
+
+/**
+ * Normalizes granular admin permissions from either camelCase (client/API) or snake_case (Postgres JSONB).
+ * - Primary Administrator ALWAYS resolves to full access (all true).
+ * - When `raw` is null/undefined (legacy appointed admin before Migration 0020), defaults to full access
+ *   for backward compatibility until the Primary Admin restricts individual permissions.
+ * - When `raw` is an explicit object, missing keys fail closed (`false`).
+ */
+export function normalizeAdminPermissions(
+  raw?: Partial<Record<string, unknown>> | null,
+  isPrimaryAdmin = false,
+): GranularAdminPermissions {
+  if (isPrimaryAdmin) {
+    return { ...FULL_ADMIN_PERMISSIONS };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...FULL_ADMIN_PERMISSIONS };
+  }
+  const readBool = (camel: GranularAdminPermissionKey, snake: string): boolean => {
+    if (typeof raw[camel] === "boolean") return raw[camel] as boolean;
+    if (typeof raw[snake] === "boolean") return raw[snake] as boolean;
+    return false;
+  };
+  return {
+    siteSettings: readBool("siteSettings", "site_settings"),
+    commissionsFinance: readBool("commissionsFinance", "commissions_finance"),
+    bankingRequisites: readBool("bankingRequisites", "banking_requisites"),
+    usersListings: readBool("usersListings", "users_listings"),
+  };
+}
+
+/**
+ * Validates and converts an API/UI permissions object into PostgreSQL snake_case JSONB.
+ * Rejects non-object inputs or unknown/non-boolean values when strict validation is requested.
+ */
+export function toDbAdminPermissions(
+  perms: Partial<Record<string, unknown>>,
+): Record<"site_settings" | "commissions_finance" | "banking_requisites" | "users_listings", boolean> {
+  const normalized = normalizeAdminPermissions(perms, false);
+  return {
+    site_settings: normalized.siteSettings,
+    commissions_finance: normalized.commissionsFinance,
+    banking_requisites: normalized.bankingRequisites,
+    users_listings: normalized.usersListings,
+  };
+}
+
+export interface AdminPermissionActor extends AdminUserLike {
+  isAdmin?: boolean | null | undefined;
+  adminPermissions?: Partial<Record<string, unknown>> | null | undefined;
+}
+
+/**
+ * Evaluates whether an active administrator has a specific granular permission.
+ * Primary Admin always returns true; blocked or non-admin users always return false.
+ */
+export function hasAdminPermission(
+  actor: AdminPermissionActor | null | undefined,
+  permission: GranularAdminPermissionKey,
+): boolean {
+  if (!actor) return false;
+  if (actor.status === "blocked") return false;
+  const isAdminActor = actor.role === "admin" || Boolean(actor.isAdmin);
+  if (!isAdminActor) return false;
+  if (Boolean(actor.isPrimaryAdmin) || isPrimaryAdminEmail(actor.email)) {
+    return true;
+  }
+  return normalizeAdminPermissions(actor.adminPermissions, false)[permission];
+}
+
+export const BANKING_REQUISITE_SETTINGS_KEYS = new Set<string>([
+  "operatorIban",
+  "operatorBankCard",
+  "operatorCardHolder",
+  "operatorBankName",
+  "operatorMfo",
+  "operatorPaymentPurposeTemplate",
+  "operatorPaymentChannels",
+  "operatorActivePaymentMethod",
+  "operatorPaymentNote",
+  "operatorCommissionPaymentUrl",
+  "hostCommissionOnlinePayEnabled",
+]);
+
+export const COMMISSION_FINANCE_SETTINGS_KEYS = new Set<string>([
+  "commissionPct",
+  "providerFeePct",
+  "categoryCommissions",
+  "commissionDueDays",
+  "overdueRestrictionDays",
+  "stayConfirmationWindowDays",
+]);
+
+export const SITE_SETTINGS_KEYS = new Set<string>([
+  "platformName",
+  "supportEmail",
+  "defaultCurrency",
+  "premoderation",
+  "minPhotos",
+  "maxPhotos",
+  "minDescription",
+  "moderationSlaHours",
+  "autoFlagComplaints",
+  "notifyNewListing",
+  "notifyComplaint",
+  "notifyPayout",
+  "notifyDigest",
+  "showDemoListings",
+  "testModeEnabled",
+  "livePaymentsEnabled",
+  "operatorLegalName",
+  "operatorStatus",
+  "operatorEdrpou",
+  "operatorAddress",
+  "operatorContactEmail",
+]);
+
+/**
+ * Returns the exact list of granular permissions required to apply a partial `Settings` patch.
+ */
+export function getRequiredPermissionsForSettingsPatch(
+  patch: Record<string, unknown>,
+): GranularAdminPermissionKey[] {
+  const required = new Set<GranularAdminPermissionKey>();
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (BANKING_REQUISITE_SETTINGS_KEYS.has(key)) {
+      required.add("bankingRequisites");
+    } else if (COMMISSION_FINANCE_SETTINGS_KEYS.has(key)) {
+      required.add("commissionsFinance");
+    } else if (SITE_SETTINGS_KEYS.has(key)) {
+      required.add("siteSettings");
+    } else {
+      // Fail-closed: unknown settings field defaults to siteSettings
+      required.add("siteSettings");
+    }
+  }
+  return Array.from(required);
+}
+
+

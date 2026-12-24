@@ -12,6 +12,7 @@ import {
   getCurrentHostAgreementVersion,
   hasAcceptedCurrentHostAgreement,
   setRole,
+  syncServerAdminAccess,
   useApp,
   useAuthSession,
 } from "@/modules/shared/store";
@@ -91,6 +92,12 @@ export function AuthRoleGate({ requiredRole, productLabel, children }: AuthRoleG
       .then((res) => {
         if (!active) return;
         if (res.verifiedByServer) {
+          if (res.authorized) {
+            syncServerAdminAccess({
+              isPrimaryAdmin: res.isPrimaryAdmin,
+              adminPermissions: res.adminPermissions,
+            });
+          }
           setServerAdminStatus(res.authorized ? "ok" : "denied");
         } else {
           setServerAdminStatus(session.isAdmin ? "ok" : "denied");

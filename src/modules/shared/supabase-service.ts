@@ -8,9 +8,16 @@ import {
 import { addDays, toISODate } from "./format";
 import { DEFAULT_LEGAL_DOCS, getLegalDocList } from "./legal-defaults";
 import { resolveListingPhotoUrl } from "./photos";
-import { isPrimaryAdminEmail, isPrimaryAdminUser, pickBestProfileRow } from "./rules";
+import {
+  isPrimaryAdminEmail,
+  isPrimaryAdminUser,
+  normalizeAdminPermissions,
+  pickBestProfileRow,
+  toDbAdminPermissions,
+} from "./rules";
 import { buildSeed, isDemoEmail, isLegacyDemoListingId } from "./seed";
 import type {
+  AdminPermissions,
   AppNotification,
   AppState,
   AuditEntry,
@@ -76,6 +83,16 @@ function mapProfileRow(row: Record<string, unknown>): User {
   const email = String(row["email"] ?? "");
   const isPrimaryAdmin =
     role === "admin" && (Boolean(row["is_primary_admin"]) || isPrimaryAdminEmail(email));
+  const rawAdminPerms =
+    row["admin_permissions"] &&
+    typeof row["admin_permissions"] === "object" &&
+    !Array.isArray(row["admin_permissions"])
+      ? (row["admin_permissions"] as Record<string, unknown>)
+      : null;
+  const adminPermissions =
+    role === "admin"
+      ? normalizeAdminPermissions(rawAdminPerms, isPrimaryAdmin)
+      : undefined;
   const canHost = Boolean(row["can_host"]) || role === "host" || role === "admin";
   return {
     id,
@@ -85,6 +102,7 @@ function mapProfileRow(row: Record<string, unknown>): User {
     phone: String(row["phone"] ?? ""),
     role,
     ...(isPrimaryAdmin ? { isPrimaryAdmin: true } : {}),
+    ...(adminPermissions ? { adminPermissions } : {}),
     canHost,
     status: row["status"] === "blocked" ? "blocked" : "active",
     city: String(row["city"] ?? ""),
@@ -1061,6 +1079,9 @@ export async function loadAuthenticatedUserData(
 
   const isAdmin = currentUserRecord.role === "admin" && currentUserRecord.status === "active";
   const isPrimaryAdmin = isAdmin && isPrimaryAdminUser(currentUserRecord);
+  const adminPermissions = isAdmin
+    ? normalizeAdminPermissions(currentUserRecord.adminPermissions ?? null, isPrimaryAdmin)
+    : undefined;
   const rawDraft = profileRow ? (profileRow as Record<string, unknown>)["draft"] : null;
   const draft =
     rawDraft &&
@@ -1301,6 +1322,7 @@ export async function loadAuthenticatedUserData(
     dbSeeded,
     isAdmin,
     isPrimaryAdmin,
+    ...(adminPermissions ? { adminPermissions } : {}),
     currentUserRecord,
     favorites,
     draft,
@@ -1429,6 +1451,7 @@ export async function persistUserFields(
     lastActive: string;
     isTester: boolean;
     avatarUrl: string;
+    adminPermissions: AdminPermissions | null;
   }>,
 ): Promise<void> {
   const client = getClient();
@@ -1453,13 +1476,18 @@ export async function persistUserFields(
   if (patch.lastActive !== undefined) payload["last_active_at"] = patch.lastActive;
   if (patch.isTester !== undefined) payload["is_tester"] = patch.isTester;
   if (patch.avatarUrl !== undefined) payload["avatar_url"] = patch.avatarUrl || null;
+  if (patch.adminPermissions !== undefined) {
+    payload["admin_permissions"] =
+      patch.adminPermissions === null ? null : toDbAdminPermissions(patch.adminPermissions);
+  }
 
   if (Object.keys(payload).length === 0) return;
   const { error } = await client.from("profiles").update(payload).eq("id", profileId);
   if (error) {
-    // Graceful fallback if migration 0008 / 0010 columns aren't applied yet
+    // Graceful fallback if migration 0008 / 0010 / 0020 columns aren't applied yet
     if (/column|schema cache/i.test(error.message)) {
       delete payload["can_host"];
+      delete payload["admin_permissions"];
       delete payload["host_terms_accepted_at"];
       delete payload["host_terms_version"];
       delete payload["marketing_consent"];

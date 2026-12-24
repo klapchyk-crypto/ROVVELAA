@@ -16,8 +16,12 @@ import {
   validateIcalFeedUrl,
 } from "../modules/shared/ical";
 import {
+  type GranularAdminPermissionKey,
+  hasAdminPermission,
   isPrimaryAdminEmail,
   isProtectedPrimaryAdminTarget,
+  normalizeAdminPermissions,
+  toDbAdminPermissions,
 } from "../modules/shared/rules";
 import {
   computeCheckoutTimestampIso,
@@ -45,7 +49,7 @@ import {
   getSupabaseAdmin,
   isSupabaseServerConfigured,
 } from "./supabase-admin";
-import { verifyBearerAuth } from "./supabase-auth-verify";
+import { type VerifiedCaller, verifyBearerAuth } from "./supabase-auth-verify";
 import {
   dispatchPendingAutomationPushNotifications,
   dispatchWebPushNotification,
@@ -66,6 +70,52 @@ import {
   type PaymentStore,
   type PaymentStoreMeta,
 } from "./payment-store";
+
+function callerHasPermission(
+  caller: VerifiedCaller,
+  permission: GranularAdminPermissionKey,
+): boolean {
+  return hasAdminPermission(
+    {
+      id: caller.uid,
+      email: caller.email,
+      role: caller.role ?? (caller.isAdmin ? "admin" : "traveler"),
+      isAdmin: caller.isAdmin,
+      isPrimaryAdmin: caller.isPrimaryAdmin,
+      adminPermissions: caller.adminPermissions,
+    },
+    permission,
+  );
+}
+
+const ALLOWED_PERMISSION_INPUT_KEYS = new Set([
+  "siteSettings",
+  "commissionsFinance",
+  "bankingRequisites",
+  "usersListings",
+  "site_settings",
+  "commissions_finance",
+  "banking_requisites",
+  "users_listings",
+]);
+
+function parseStrictPermissionsInput(
+  raw: unknown,
+): { ok: true; value: ReturnType<typeof normalizeAdminPermissions> } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Передайте об'єкт прав доступу (permissions)." };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const [k, v] of Object.entries(obj)) {
+    if (!ALLOWED_PERMISSION_INPUT_KEYS.has(k)) {
+      return { ok: false, error: `Невідоме право доступу: ${k}` };
+    }
+    if (typeof v !== "boolean") {
+      return { ok: false, error: `Значення права «${k}» повинно бути булевим (true/false).` };
+    }
+  }
+  return { ok: true, value: normalizeAdminPermissions(obj, false) };
+}
 
 async function syncBookingPaymentConfirmedInSupabase(order: PaymentOrderRecord | null): Promise<void> {
   if (!order || order.status !== "paid") return;
@@ -1316,6 +1366,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!caller.isAdmin) {
       return json({ error: "Доступ до фінансового аудиту дозволено лише адміністратору" }, 403);
     }
+    if (!callerHasPermission(caller, "commissionsFinance")) {
+      return json(
+        { error: "Недостатньо прав: потрібен доступ до «Комісії та фінансові налаштування»" },
+        403,
+      );
+    }
     const [orders, auditEvents] = await Promise.all([
       store.listOrders(),
       store.listAuditEvents(150),
@@ -1827,9 +1883,16 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         return json({ error: "Некоректні параметри повернення" }, 400);
       }
 
-      // Only verified admins can request initiator="admin" or custom partial override amounts
+      // Only verified admins with `commissionsFinance` can request initiator="admin" or custom partial override amounts
+      const canAdminFinanceRefund = callerHasPermission(caller, "commissionsFinance");
+      if (body.initiator === "admin" && caller.isAdmin && !canAdminFinanceRefund) {
+        return json(
+          { error: "Недостатньо прав: потрібен доступ до «Комісії та фінансові налаштування»" },
+          403,
+        );
+      }
       const initiator =
-        body.initiator === "admin" && !caller.isAdmin ? "traveler" : (body.initiator ?? "traveler");
+        body.initiator === "admin" && !canAdminFinanceRefund ? "traveler" : (body.initiator ?? "traveler");
       const refundIdempotencyKey = body.refundIdempotencyKey?.trim() || undefined;
 
       const existingRefund = await store.getRefundByBooking(body.bookingId, refundIdempotencyKey);
@@ -1874,8 +1937,14 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       let reason = body.reason?.trim() || policyQuote.reason;
 
       if (typeof body.requestedRefundAmount === "number") {
-        if (!caller.isAdmin && initiator !== "admin") {
-          return json({ error: "Довільна сума часткового повернення доступна лише адміністратору" }, 403);
+        if (!canAdminFinanceRefund) {
+          return json(
+            {
+              error:
+                "Довільна сума часткового повернення доступна лише адміністратору з правом «Комісії та фінансові налаштування»",
+            },
+            403,
+          );
         }
         const customAmt = Math.round(body.requestedRefundAmount);
         if (!Number.isFinite(customAmt) || customAmt <= 0) {
@@ -2047,6 +2116,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!caller.isAdmin) {
       return json(
         { error: "Недостатньо прав: виплати доступні лише адміністратору ROVVELA CONTROL" },
+        403,
+      );
+    }
+    if (!callerHasPermission(caller, "commissionsFinance")) {
+      return json(
+        { error: "Недостатньо прав: потрібен доступ до «Комісії та фінансові налаштування»" },
         403,
       );
     }
@@ -2457,6 +2532,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!caller.isAdmin) {
       return json({ error: "Керування тестувальниками дозволено лише адміністратору" }, 403);
     }
+    if (!callerHasPermission(caller, "usersListings")) {
+      return json(
+        { error: "Недостатньо прав: потрібен доступ до «Користувачі та оголошення»" },
+        403,
+      );
+    }
     try {
       const body = (await request.json()) as { userId?: string; isTester?: boolean };
       const userId = body.userId?.trim();
@@ -2509,6 +2590,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!caller) return json({ error: "Потрібна авторизація адміністратора" }, 401);
     if (!caller.isAdmin) {
       return json({ error: "Керування режимами платформи дозволено лише адміністратору" }, 403);
+    }
+    if (!callerHasPermission(caller, "siteSettings")) {
+      return json(
+        { error: "Недостатньо прав: потрібен доступ до «Налаштування сайту»" },
+        403,
+      );
     }
     try {
       const body = (await request.json()) as {
@@ -2583,6 +2670,12 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     if (!caller) return json({ error: "Потрібна авторизація адміністратора" }, 401);
     if (!caller.isAdmin) {
       return json({ error: "Очищення тестових даних дозволено лише адміністратору" }, 403);
+    }
+    if (!callerHasPermission(caller, "siteSettings")) {
+      return json(
+        { error: "Недостатньо прав: потрібен доступ до «Налаштування сайту»" },
+        403,
+      );
     }
     try {
       const storePurge = await store.purgeTestOrders();
@@ -2661,12 +2754,17 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     const isPrimary = Boolean(
       caller.isPrimaryAdmin || (caller.isAdmin && isPrimaryAdminEmail(caller.email)),
     );
+    const adminPermissions = normalizeAdminPermissions(
+      caller.adminPermissions ?? null,
+      isPrimary,
+    );
     return json({
       authorized: true,
       uid: caller.uid,
       email: caller.email,
       role: "admin",
       isPrimaryAdmin: isPrimary,
+      adminPermissions,
     });
   }
 
@@ -2689,7 +2787,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         {
           ok: false,
           error:
-            "Лише головний адміністратор має право призначати, змінювати або видаляти інших адміністраторів.",
+            "Лише головний адміністратор має право призначати, змінювати права або видаляти інших адміністраторів.",
         },
         403,
       );
@@ -2698,31 +2796,87 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     try {
       const body = (await request.json()) as {
         userId?: unknown;
+        email?: unknown;
         action?: unknown;
         reason?: unknown;
+        permissions?: unknown;
       };
       const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+      const email =
+        typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const action = typeof body.action === "string" ? body.action.trim() : "";
       const reason =
         typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
 
-      if (
-        !userId ||
-        userId.length > 128 ||
-        !/^[a-zA-Z0-9_-]+$/.test(userId) ||
-        !["grant", "revoke", "block", "unblock", "delete"].includes(action)
-      ) {
+      const validActions = [
+        "grant",
+        "revoke",
+        "block",
+        "unblock",
+        "delete",
+        "update_permissions",
+      ];
+      if (!validActions.includes(action)) {
         return json(
-          { ok: false, error: "Некоректні параметри запиту керування адміністратором." },
+          { ok: false, error: "Некоректна дія керування адміністратором." },
           400,
         );
       }
 
-      if (userId === caller.uid) {
+      const hasValidUserId =
+        Boolean(userId) && userId.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(userId);
+      const hasValidEmail =
+        Boolean(email) &&
+        email.length <= 254 &&
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+      if (!hasValidUserId && !hasValidEmail) {
         return json(
           {
             ok: false,
-            error: "Неможливо змінювати власну роль адміністратора або блокувати власний акаунт.",
+            error: "Вкажіть коректний userId або email зареєстрованого користувача.",
+          },
+          400,
+        );
+      }
+      if (userId && !hasValidUserId) {
+        return json(
+          { ok: false, error: "Некоректний ідентифікатор користувача." },
+          400,
+        );
+      }
+      if (email && !hasValidEmail) {
+        return json(
+          { ok: false, error: "Вкажіть коректну email-адресу користувача." },
+          400,
+        );
+      }
+
+      let parsedPermissions: ReturnType<typeof normalizeAdminPermissions> | undefined;
+      if (action === "update_permissions") {
+        const parsed = parseStrictPermissionsInput(body.permissions);
+        if (!parsed.ok) {
+          return json({ ok: false, error: parsed.error }, 400);
+        }
+        parsedPermissions = parsed.value;
+      } else if (action === "grant" && body.permissions !== undefined) {
+        const parsed = parseStrictPermissionsInput(body.permissions);
+        if (!parsed.ok) {
+          return json({ ok: false, error: parsed.error }, 400);
+        }
+        parsedPermissions = parsed.value;
+      }
+
+      if (
+        (hasValidUserId && userId === caller.uid) ||
+        (hasValidEmail &&
+          (email === caller.email.trim().toLowerCase() || isPrimaryAdminEmail(email)))
+      ) {
+        return json(
+          {
+            ok: false,
+            error:
+              "Неможливо змінювати власну роль адміністратора, обмежувати права або блокувати акаунт головного адміністратора.",
           },
           403,
         );
@@ -2739,27 +2893,50 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           status: string;
           can_host: boolean | null;
           is_primary_admin?: boolean | null;
+          admin_permissions?: Record<string, unknown> | null;
         }
         let targetRows: TargetProfileRow[] = [];
         try {
-          targetRows = await sql<TargetProfileRow[]>`
-            select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host, is_primary_admin
-            from public.profiles
-            where id = ${userId} or auth_user_id::text = ${userId}
-            limit 1
-          `;
+          targetRows = hasValidUserId
+            ? await sql<TargetProfileRow[]>`
+                select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host, is_primary_admin, admin_permissions
+                from public.profiles
+                where id = ${userId} or auth_user_id::text = ${userId}
+                limit 1
+              `
+            : await sql<TargetProfileRow[]>`
+                select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host, is_primary_admin, admin_permissions
+                from public.profiles
+                where lower(trim(coalesce(email, ''))) = ${email}
+                limit 1
+              `;
         } catch {
-          targetRows = await sql<TargetProfileRow[]>`
-            select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host
-            from public.profiles
-            where id = ${userId} or auth_user_id::text = ${userId}
-            limit 1
-          `;
+          targetRows = hasValidUserId
+            ? await sql<TargetProfileRow[]>`
+                select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host
+                from public.profiles
+                where id = ${userId} or auth_user_id::text = ${userId}
+                limit 1
+              `
+            : await sql<TargetProfileRow[]>`
+                select id, auth_user_id::text as auth_user_id, full_name, email, role, status, can_host
+                from public.profiles
+                where lower(trim(coalesce(email, ''))) = ${email}
+                limit 1
+              `;
         }
 
         const target = targetRows[0];
         if (!target) {
-          return json({ ok: false, error: "Користувача не знайдено." }, 404);
+          return json(
+            {
+              ok: false,
+              error: hasValidEmail
+                ? `Користувача з email ${email} не знайдено. Користувач має спочатку зареєструватися.`
+                : "Користувача не знайдено.",
+            },
+            404,
+          );
         }
 
         if (
@@ -2795,11 +2972,24 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
               409,
             );
           }
-          await sql`
-            update public.profiles
-            set role = 'admin', can_host = true, updated_at = now()
-            where id = ${target.id}
-          `;
+          const finalPerms = normalizeAdminPermissions(
+            parsedPermissions ?? target.admin_permissions ?? null,
+            false,
+          );
+          const dbPerms = toDbAdminPermissions(finalPerms);
+          try {
+            await sql`
+              update public.profiles
+              set role = 'admin', can_host = true, admin_permissions = ${JSON.stringify(dbPerms)}::jsonb, updated_at = now()
+              where id = ${target.id}
+            `;
+          } catch {
+            await sql`
+              update public.profiles
+              set role = 'admin', can_host = true, updated_at = now()
+              where id = ${target.id}
+            `;
+          }
           await sql`
             insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
             values (
@@ -2807,13 +2997,66 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
               ${caller.uid},
               ${caller.uid}::uuid,
               ${caller.email || "Головний адміністратор"},
-              ${"Призначено адміністратора"},
+              ${hasValidEmail ? "Призначено адміністратора за email" : "Призначено адміністратора"},
               ${"profile"},
               ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
               ${"success"}
             )
           `;
-          return json({ ok: true, role: "admin", canHost: true });
+          return json({
+            ok: true,
+            userId: target.id,
+            email: target.email ?? "",
+            role: "admin",
+            canHost: true,
+            adminPermissions: finalPerms,
+          });
+        }
+
+        if (action === "update_permissions") {
+          if (target.role !== "admin") {
+            return json(
+              { ok: false, error: "Оновлювати права доступу можна лише для активного адміністратора." },
+              409,
+            );
+          }
+          const finalPerms = parsedPermissions!;
+          const dbPerms = toDbAdminPermissions(finalPerms);
+          try {
+            await sql`
+              update public.profiles
+              set admin_permissions = ${JSON.stringify(dbPerms)}::jsonb, updated_at = now()
+              where id = ${target.id}
+            `;
+          } catch {
+            return json(
+              {
+                ok: false,
+                error:
+                  "Застосуйте SQL-міграцію 0020 (колонка profiles.admin_permissions) для збереження індивідуальних прав адміністратора.",
+              },
+              503,
+            );
+          }
+          await sql`
+            insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
+            values (
+              ${`au-${Date.now().toString(36)}`},
+              ${caller.uid},
+              ${caller.uid}::uuid,
+              ${caller.email || "Головний адміністратор"},
+              ${"Оновлено права доступу адміністратора"},
+              ${"profile"},
+              ${`${targetLabel}${reason ? ` — ${reason}` : ""}`},
+              ${"success"}
+            )
+          `;
+          return json({
+            ok: true,
+            userId: target.id,
+            email: target.email ?? "",
+            adminPermissions: finalPerms,
+          });
         }
 
         if (action === "revoke") {
@@ -2826,11 +3069,19 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           `;
           const hasListings = Number(listingAgg?.cnt ?? 0) > 0;
           const nextRole = hasListings ? "host" : "traveler";
-          await sql`
-            update public.profiles
-            set role = ${nextRole}, can_host = ${hasListings}, updated_at = now()
-            where id = ${target.id}
-          `;
+          try {
+            await sql`
+              update public.profiles
+              set role = ${nextRole}, can_host = ${hasListings}, admin_permissions = null, updated_at = now()
+              where id = ${target.id}
+            `;
+          } catch {
+            await sql`
+              update public.profiles
+              set role = ${nextRole}, can_host = ${hasListings}, updated_at = now()
+              where id = ${target.id}
+            `;
+          }
           await sql`
             insert into public.admin_logs (id, actor_id, actor_auth_uid, actor_name, action, target_type, target_id, result)
             values (
@@ -2844,7 +3095,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
               ${"success"}
             )
           `;
-          return json({ ok: true, role: nextRole, canHost: hasListings });
+          return json({ ok: true, userId: target.id, role: nextRole, canHost: hasListings });
         }
 
         if (action === "block" || action === "unblock") {
@@ -2867,7 +3118,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
               ${"success"}
             )
           `;
-          return json({ ok: true, status: nextStatus });
+          return json({ ok: true, userId: target.id, status: nextStatus });
         }
 
         if (action === "delete") {
@@ -2945,30 +3196,53 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           if (sb && target.auth_user_id) {
             await sb.auth.admin.deleteUser(target.auth_user_id).catch(() => {});
           }
-          return json({ ok: true, deleted: true });
+          return json({ ok: true, userId: target.id, deleted: true });
         }
       }
 
       if (isSupabaseServerConfigured()) {
         const sb = getSupabaseAdmin();
         if (sb) {
-          const targetRes = await sb
-            .from("profiles")
-            .select("id, auth_user_id, full_name, email, role, status, can_host, is_primary_admin")
-            .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
-            .limit(1);
+          const selectCols =
+            "id, auth_user_id, full_name, email, role, status, can_host, is_primary_admin, admin_permissions";
+          const targetRes = hasValidUserId
+            ? await sb
+                .from("profiles")
+                .select(selectCols)
+                .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
+                .limit(1)
+            : await sb
+                .from("profiles")
+                .select(selectCols)
+                .ilike("email", email)
+                .limit(1);
           let target: Record<string, unknown> | null =
             ((targetRes.data?.[0] ?? null) as Record<string, unknown> | null);
           if (targetRes.error && /column|schema cache/i.test(targetRes.error.message)) {
-            const fallbackRes = await sb
-              .from("profiles")
-              .select("id, auth_user_id, full_name, email, role, status, can_host")
-              .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
-              .limit(1);
+            const fallbackCols = "id, auth_user_id, full_name, email, role, status, can_host";
+            const fallbackRes = hasValidUserId
+              ? await sb
+                  .from("profiles")
+                  .select(fallbackCols)
+                  .or(`id.eq.${userId},auth_user_id.eq.${userId}`)
+                  .limit(1)
+              : await sb
+                  .from("profiles")
+                  .select(fallbackCols)
+                  .ilike("email", email)
+                  .limit(1);
             target = (fallbackRes.data?.[0] ?? null) as Record<string, unknown> | null;
           }
           if (!target) {
-            return json({ ok: false, error: "Користувача не знайдено." }, 404);
+            return json(
+              {
+                ok: false,
+                error: hasValidEmail
+                  ? `Користувача з email ${email} не знайдено. Користувач має спочатку зареєструватися.`
+                  : "Користувача не знайдено.",
+              },
+              404,
+            );
           }
           const targetId = String(target["id"] ?? "");
           const targetAuthUid =
@@ -3008,14 +3282,57 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
                 409,
               );
             }
+            const finalPerms = normalizeAdminPermissions(
+              parsedPermissions ??
+                ((target["admin_permissions"] as Record<string, unknown> | null) ?? null),
+              false,
+            );
+            const dbPerms = toDbAdminPermissions(finalPerms);
+            let upd = await sb
+              .from("profiles")
+              .update({ role: "admin", can_host: true, admin_permissions: dbPerms })
+              .eq("id", targetId);
+            if (upd.error && /column|schema cache/i.test(upd.error.message)) {
+              upd = await sb
+                .from("profiles")
+                .update({ role: "admin", can_host: true })
+                .eq("id", targetId);
+            }
+            if (upd.error) {
+              return json({ ok: false, error: upd.error.message }, 500);
+            }
+            return json({
+              ok: true,
+              userId: targetId,
+              email: targetEmail,
+              role: "admin",
+              canHost: true,
+              adminPermissions: finalPerms,
+            });
+          }
+
+          if (action === "update_permissions") {
+            if (targetRole !== "admin") {
+              return json(
+                { ok: false, error: "Оновлювати права доступу можна лише для активного адміністратора." },
+                409,
+              );
+            }
+            const finalPerms = parsedPermissions!;
+            const dbPerms = toDbAdminPermissions(finalPerms);
             const upd = await sb
               .from("profiles")
-              .update({ role: "admin", can_host: true })
+              .update({ admin_permissions: dbPerms })
               .eq("id", targetId);
             if (upd.error) {
               return json({ ok: false, error: upd.error.message }, 500);
             }
-            return json({ ok: true, role: "admin", canHost: true });
+            return json({
+              ok: true,
+              userId: targetId,
+              email: targetEmail,
+              adminPermissions: finalPerms,
+            });
           }
 
           if (action === "revoke") {
@@ -3028,14 +3345,20 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
               .limit(1);
             const hasListings = (listingsRes.data?.length ?? 0) > 0;
             const nextRole = hasListings ? "host" : "traveler";
-            const upd = await sb
+            let upd = await sb
               .from("profiles")
-              .update({ role: nextRole, can_host: hasListings })
+              .update({ role: nextRole, can_host: hasListings, admin_permissions: null })
               .eq("id", targetId);
+            if (upd.error && /column|schema cache/i.test(upd.error.message)) {
+              upd = await sb
+                .from("profiles")
+                .update({ role: nextRole, can_host: hasListings })
+                .eq("id", targetId);
+            }
             if (upd.error) {
               return json({ ok: false, error: upd.error.message }, 500);
             }
-            return json({ ok: true, role: nextRole, canHost: hasListings });
+            return json({ ok: true, userId: targetId, role: nextRole, canHost: hasListings });
           }
 
           if (action === "block" || action === "unblock") {
@@ -3047,7 +3370,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
             if (upd.error) {
               return json({ ok: false, error: upd.error.message }, 500);
             }
-            return json({ ok: true, status: nextStatus });
+            return json({ ok: true, userId: targetId, status: nextStatus });
           }
 
           if (action === "delete") {
@@ -3364,7 +3687,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       // Verify real listing ownership (via public.listings + public.profiles) & feed binding when DB is configured
       const sql = getPgAdmin();
       const sb = isSupabaseServerConfigured() ? getSupabaseAdmin() : null;
-      if (!caller.isAdmin && (sql || sb)) {
+      if (!callerHasPermission(caller, "usersListings") && (sql || sb)) {
         let isOwner = false;
         if (sql) {
           const [row] = await sql<Array<{ is_owner: boolean }>>`
@@ -4196,6 +4519,16 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       if (!caller.isAdmin || !caller.emailVerified) {
         return json(
           { error: "Запуск автоматичної перевірки дозволено лише підтвердженому адміністратору" },
+          403,
+          { "cache-control": "no-store" },
+        );
+      }
+      if (!callerHasPermission(caller, "commissionsFinance")) {
+        return json(
+          {
+            error:
+              "Недостатньо прав: потрібен доступ до «Комісії та фінансові налаштування»",
+          },
           403,
           { "cache-control": "no-store" },
         );
