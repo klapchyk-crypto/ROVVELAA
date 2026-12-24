@@ -16,7 +16,6 @@ import {
   Moon,
   Sparkles,
   Star,
-  UserCheck,
   Users,
   X,
   XCircle,
@@ -41,19 +40,20 @@ import {
 } from "./primitives";
 
 export interface BookingStageInfo {
-  stageIndex: 1 | 2 | 3 | 4 | 5;
+  stageIndex: 1 | 2 | 3;
   isClosedWithoutStay: boolean;
-  canOwnerConfirmStay: boolean;
+  isDisputed: boolean;
   displayStatusKey: TranslationKey;
 }
 
 /**
- * Computes the simplified 5-stage progress model from booking status and reference date:
- * 1: Booking request (pending)
- * 2: Booking confirmed (confirmed before check-in)
- * 3: Stay period (confirmed/checked_in while check_in <= today < check_out)
- * 4: Awaiting owner confirmation (awaiting_stay_confirmation or confirmed/checked_in with today >= check_out)
- * 5: Completed (completed / early_checkout)
+ * Computes the simplified 3-stage Instant Booking progress model:
+ * 1: Confirmed (instant booking confirmed before check-in)
+ * 2: Stay period (confirmed/checked_in during stay or awaiting auto-completion at check-out time)
+ * 3: Completed (automatically completed after check-out date + check-out time)
+ *
+ * Legacy statuses (pending, awaiting_stay_confirmation, rejected, no_show, cancelled)
+ * remain cleanly readable in history without deleting or hiding records.
  */
 export function computeBookingStage(
   booking: Pick<Booking, "status" | "from" | "to">,
@@ -65,19 +65,28 @@ export function computeBookingStage(
     booking.status === "no_show"
   ) {
     return {
-      stageIndex: booking.status === "no_show" ? 4 : booking.status === "rejected" ? 1 : 2,
+      stageIndex: booking.status === "no_show" ? 2 : 1,
       isClosedWithoutStay: true,
-      canOwnerConfirmStay: false,
+      isDisputed: false,
       displayStatusKey: `status.${booking.status}` as TranslationKey,
     };
   }
 
   if (booking.status === "completed" || booking.status === "early_checkout") {
     return {
-      stageIndex: 5,
+      stageIndex: 3,
       isClosedWithoutStay: false,
-      canOwnerConfirmStay: false,
+      isDisputed: false,
       displayStatusKey: "status.completed",
+    };
+  }
+
+  if (booking.status === "needs_review") {
+    return {
+      stageIndex: 2,
+      isClosedWithoutStay: false,
+      isDisputed: true,
+      displayStatusKey: "status.needs_review",
     };
   }
 
@@ -85,33 +94,24 @@ export function computeBookingStage(
     return {
       stageIndex: 1,
       isClosedWithoutStay: false,
-      canOwnerConfirmStay: false,
+      isDisputed: false,
       displayStatusKey: "status.pending",
     };
   }
 
-  if (booking.status === "awaiting_stay_confirmation" || todayIso >= booking.to) {
+  if (todayIso >= booking.from) {
     return {
-      stageIndex: 4,
+      stageIndex: 2,
       isClosedWithoutStay: false,
-      canOwnerConfirmStay: todayIso >= booking.to,
-      displayStatusKey: "status.awaiting_stay_confirmation",
-    };
-  }
-
-  if (todayIso >= booking.from && todayIso < booking.to) {
-    return {
-      stageIndex: 3,
-      isClosedWithoutStay: false,
-      canOwnerConfirmStay: false,
+      isDisputed: false,
       displayStatusKey: "status.checked_in",
     };
   }
 
   return {
-    stageIndex: 2,
+    stageIndex: 1,
     isClosedWithoutStay: false,
-    canOwnerConfirmStay: false,
+    isDisputed: false,
     displayStatusKey: "status.confirmed",
   };
 }
@@ -132,7 +132,7 @@ function getStatusPillStyle(booking: Booking, stage: BookingStageInfo): {
       Icon: XCircle,
     };
   }
-  if (stage.stageIndex === 1 || stage.stageIndex === 4) {
+  if (stage.isDisputed || booking.status === "pending") {
     return {
       cls: "border-amber-200 bg-amber-50 text-amber-800",
       Icon: Info,
@@ -159,16 +159,15 @@ export interface BookingDetailViewProps {
   referenceDateIso?: string;
   onBack?: () => void;
   // Owner actions
-  onAcceptRequest?: (booking: Booking) => void;
-  onRejectRequest?: (booking: Booking, reason: string) => void;
-  onConfirmStayHappened?: (booking: Booking) => void;
-  onConfirmStayDidNotHappen?: (booking: Booking, reason: string) => void;
   onToggleOnsitePaid?: (booking: Booking, paid: boolean) => void;
+  onConfirmActualStay?: (booking: Booking) => void;
+  onMarkNoShow?: (booking: Booking) => void;
   // Traveler actions
   onCancelBooking?: (booking: Booking) => void;
   onLeaveReview?: (booking: Booking) => void;
   hasReview?: boolean;
-  // Shared
+  // Shared optional issue reporting (pauses automatic commission accrual until resolved)
+  onReportIssue?: (booking: Booking, reason: string) => void;
   onMessage?: (booking: Booking) => void;
 }
 
@@ -181,14 +180,13 @@ export function BookingDetailView({
   viewerRole,
   referenceDateIso,
   onBack,
-  onAcceptRequest,
-  onRejectRequest,
-  onConfirmStayHappened,
-  onConfirmStayDidNotHappen,
   onToggleOnsitePaid,
+  onConfirmActualStay,
+  onMarkNoShow,
   onCancelBooking,
   onLeaveReview,
   hasReview = false,
+  onReportIssue,
   onMessage,
 }: BookingDetailViewProps) {
   const { locale, t } = useI18n();
@@ -197,10 +195,8 @@ export function BookingDetailView({
   const pill = getStatusPillStyle(booking, stage);
   const PillIcon = pill.Icon;
 
-  const [showRejectForm, setShowRejectForm] = useState(false);
-  const [rejectReason, setRejectReason] = useState("");
-  const [showNoShowForm, setShowNoShowForm] = useState(false);
-  const [noShowReason, setNoShowReason] = useState("");
+  const [showIssueForm, setShowIssueForm] = useState(false);
+  const [issueReason, setIssueReason] = useState("");
 
   const nightsLabel =
     locale === "en"
@@ -216,45 +212,39 @@ export function BookingDetailView({
         ? plural(booking.guests, "гость", "гостя", "гостей")
         : plural(booking.guests, "гість", "гості", "гостей");
 
-  const createdTime = booking.createdAt ? fmtDateTimeShort(booking.createdAt) : undefined;
-  const confirmedTime = findEventTime(booking, [
-    "booking_confirmed",
-    "booking_auto_confirmed",
-    "status_confirmed",
-  ]);
+  const confirmedTime =
+    findEventTime(booking, [
+      "booking_auto_confirmed",
+      "booking_confirmed",
+      "status_confirmed",
+    ]) ?? booking.createdAt;
   const completedTime =
+    booking.autoCompletedAt ??
+    booking.completedAt ??
     booking.hostStayConfirmedAt ??
-    findEventTime(booking, ["stay_completed", "host_stay_confirmed"]);
+    findEventTime(booking, ["stay_auto_completed", "stay_completed", "host_stay_confirmed"]);
+  const checkOutClock = booking.checkOutTime ?? listing?.checkOut ?? "12:00";
 
   const steps = [
     {
       index: 1 as const,
-      label: t("bookingUi.stage1"),
-      sub: createdTime ?? "",
-      Icon: Check,
-    },
-    {
-      index: 2 as const,
       label: t("bookingUi.stage2"),
       sub: confirmedTime ? fmtDateTimeShort(confirmedTime) : "",
       Icon: Check,
     },
     {
-      index: 3 as const,
+      index: 2 as const,
       label: t("bookingUi.stage3"),
       sub: `${fmtDate(booking.from)} — ${fmtDate(booking.to)}`,
       Icon: BedDouble,
     },
     {
-      index: 4 as const,
-      label: t("bookingUi.stage4"),
-      sub: stage.stageIndex >= 4 ? fmtDate(booking.to) : "",
-      Icon: UserCheck,
-    },
-    {
-      index: 5 as const,
+      index: 3 as const,
       label: t("bookingUi.stage5"),
-      sub: completedTime && booking.status === "completed" ? fmtDateTimeShort(completedTime) : "",
+      sub:
+        completedTime && booking.status === "completed"
+          ? fmtDateTimeShort(completedTime)
+          : `${fmtDate(booking.to)} · ${checkOutClock}`,
       Icon: Flag,
     },
   ];
@@ -283,12 +273,14 @@ export function BookingDetailView({
     ? DIRECT_PAYMENT_METHOD_LABELS[booking.paymentMethod]
     : DIRECT_PAYMENT_METHOD_LABELS.cash;
 
-  const isHostPendingRequest = viewerRole === "host" && booking.status === "pending";
-  const isHostActiveStay =
-    viewerRole === "host" &&
-    (booking.status === "confirmed" ||
-      booking.status === "checked_in" ||
-      booking.status === "awaiting_stay_confirmation");
+  const isActiveAutomaticStay =
+    booking.status === "confirmed" ||
+    booking.status === "checked_in" ||
+    booking.status === "awaiting_stay_confirmation";
+  const canReportProblem =
+    (viewerRole === "host" || viewerRole === "traveler") &&
+    isActiveAutomaticStay &&
+    Boolean(onReportIssue);
 
   const settlementsLink = viewerRole === "admin" ? "/control/commissions" : "/host/commissions";
 
@@ -341,17 +333,17 @@ export function BookingDetailView({
           </span>
         </div>
 
-        {/* 5-step horizontal progress bar */}
+        {/* 3-step horizontal Instant Booking progress bar */}
         <div
           data-testid={`booking-stepper-${booking.id}`}
           className="no-scrollbar mt-6 overflow-x-auto pb-1"
         >
-          <div className="grid min-w-[600px] grid-cols-5 gap-2">
+          <div className="grid min-w-[420px] grid-cols-3 gap-2">
             {steps.map((step, idx) => {
               const isCompleted = !stage.isClosedWithoutStay && step.index < stage.stageIndex;
               const isCurrent = !stage.isClosedWithoutStay && step.index === stage.stageIndex;
               const isDoneFinal =
-                !stage.isClosedWithoutStay && step.index === 5 && stage.stageIndex === 5;
+                !stage.isClosedWithoutStay && step.index === 3 && stage.stageIndex === 3;
               const StepIcon = isCompleted || isDoneFinal ? Check : step.Icon;
               const leftFilled = !stage.isClosedWithoutStay && step.index <= stage.stageIndex;
               const rightFilled = !stage.isClosedWithoutStay && step.index < stage.stageIndex;
@@ -529,7 +521,7 @@ export function BookingDetailView({
               <li>{t("bookingUi.importantBullet2")}</li>
               <li>
                 {viewerRole === "traveler"
-                  ? "Після завершення проживання власник підтверджує факт проживання, після чого ви зможете залишити відгук."
+                  ? "Після настання часу виїзду проживання завершується автоматично, після чого ви зможете залишити відгук."
                   : t("bookingUi.importantBullet3")}
               </li>
             </ul>
@@ -607,14 +599,54 @@ export function BookingDetailView({
               </p>
 
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                {stage.isClosedWithoutStay
+                {stage.isClosedWithoutStay || booking.commissionEligible === false
                   ? t("bookingUi.commissionZero")
                   : commissionEntry
                     ? commissionEntry.status === "paid"
                       ? t("bookingUi.commissionPaid")
                       : t("bookingUi.commissionAccrued", { date: fmtDate(commissionEntry.dueAt) })
-                    : t("bookingUi.commissionPending")}
+                    : booking.status === "completed"
+                      ? "Проживання автоматично завершено. Комісія нараховується лише після підтвердження фактичного проживання або оплати."
+                      : t("bookingUi.commissionPending")}
               </p>
+
+              {/* Host-only post-checkout stay verification for auto-completed unverified bookings (never shown to travelers) */}
+              {viewerRole === "host" &&
+                booking.status === "completed" &&
+                !commissionEntry &&
+                booking.commissionEligible !== false &&
+                !booking.stayVerifiedAt &&
+                booking.hostStayConfirmation !== "confirmed" &&
+                !stage.isDisputed &&
+                (onConfirmActualStay || onMarkNoShow) && (
+                  <div
+                    data-testid={`booking-stay-verification-${booking.id}`}
+                    className="mt-3 flex flex-col gap-2 border-t border-[#BFDBFE]/80 pt-3"
+                  >
+                    {onConfirmActualStay && (
+                      <button
+                        type="button"
+                        data-testid={`btn-confirm-actual-stay-${booking.id}`}
+                        onClick={() => onConfirmActualStay(booking)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1A6EF5] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#155AD0]"
+                      >
+                        <CheckCircle2 className="size-3.5 shrink-0" />
+                        <span>Підтвердити фактичне проживання</span>
+                      </button>
+                    )}
+                    {onMarkNoShow && (
+                      <button
+                        type="button"
+                        data-testid={`btn-mark-no-show-${booking.id}`}
+                        onClick={() => onMarkNoShow(booking)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-50"
+                      >
+                        <XCircle className="size-3.5 shrink-0 text-rose-500" />
+                        <span>Гість не заїхав (No-show)</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {commissionEntry && (
                 <Link
@@ -667,182 +699,91 @@ export function BookingDetailView({
               )}
           </div>
 
-          {/* Owner Actions Panel — strictly role-gated & checkout-date-gated */}
-          {(isHostPendingRequest || isHostActiveStay) && (
+          {/* Automatic Instant Booking Lifecycle Card (zero manual confirmation prompts) */}
+          {isActiveAutomaticStay && (
             <div
-              data-testid={`booking-owner-actions-${booking.id}`}
+              data-testid={`booking-auto-lifecycle-${booking.id}`}
               className="rounded-2xl border border-slate-200/90 bg-white p-4"
             >
               <div className="flex items-center gap-2 text-slate-950">
                 <Sparkles className="size-4 shrink-0 text-[#1A6EF5]" />
-                <h3 className="font-display text-sm font-bold">{t("bookingUi.actionsTitle")}</h3>
+                <h3 className="font-display text-sm font-bold">
+                  Автоматичне завершення проживання
+                </h3>
               </div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                Бронювання підтверджено миттєво. Після настання часу виїзду ({fmtDate(booking.to)},{" "}
+                {checkOutClock}) проживання завершиться автоматично та перенесеться в історію без
+                ручного підтвердження.
+              </p>
 
-              {/* Stage 1: Pending booking request */}
-              {isHostPendingRequest && (
-                <div className="mt-3 space-y-2.5">
-                  {onAcceptRequest && (
-                    <Button
-                      type="button"
-                      data-testid={`host-accept-request-${booking.id}`}
-                      onClick={() => onAcceptRequest(booking)}
-                      className="h-11 w-full rounded-full bg-[#1A6EF5] font-semibold text-white hover:bg-[#155AD0]"
-                    >
-                      <Check className="size-4" />
-                      {t("bookingUi.acceptRequest")}
-                    </Button>
-                  )}
-
-                  {onRejectRequest && !showRejectForm && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      data-testid={`host-reject-request-${booking.id}`}
-                      onClick={() => setShowRejectForm(true)}
-                      className="h-11 w-full rounded-full border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <X className="size-4" />
-                      {t("bookingUi.rejectRequest")}
-                    </Button>
-                  )}
-
-                  {onRejectRequest && showRejectForm && (
-                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <textarea
-                        rows={2}
-                        value={rejectReason}
-                        onChange={(e) => setRejectReason(e.target.value)}
-                        placeholder={t("bookingUi.rejectReasonPlaceholder")}
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1A6EF5] focus:outline-hidden"
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          data-testid={`host-confirm-reject-${booking.id}`}
-                          onClick={() => {
-                            onRejectRequest(booking, rejectReason.trim());
-                            setRejectReason("");
-                            setShowRejectForm(false);
-                          }}
-                          className="flex-1 rounded-full"
-                        >
-                          {t("bookingUi.rejectRequest")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setShowRejectForm(false);
-                            setRejectReason("");
-                          }}
-                          className="rounded-full"
-                        >
-                          {t("common.cancel")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
+              {canReportProblem && !showIssueForm && (
+                <div className="mt-3 border-t border-slate-100 pt-2.5">
+                  <button
+                    type="button"
+                    data-testid={`booking-report-issue-btn-${booking.id}`}
+                    onClick={() => setShowIssueForm(true)}
+                    className="text-xs font-medium text-slate-500 transition-colors hover:text-amber-700"
+                  >
+                    Повідомити про проблему або спір
+                  </button>
                 </div>
               )}
 
-              {/* Post-checkout stay outcome buttons: rendered ONLY when today >= check_out */}
-              {isHostActiveStay && stage.canOwnerConfirmStay && (
-                <div className="mt-3 space-y-2.5">
-                  {onConfirmStayHappened && (
+              {canReportProblem && showIssueForm && (
+                <div className="mt-3 space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
+                  <label className="block text-xs font-medium text-slate-800">
+                    Опишіть проблему (автоматичне нарахування комісії буде призупинено до вирішення)
+                  </label>
+                  <textarea
+                    rows={2}
+                    data-testid={`booking-issue-reason-${booking.id}`}
+                    value={issueReason}
+                    onChange={(e) => setIssueReason(e.target.value)}
+                    placeholder="Наприклад: гість не заїхав або виникла спірна ситуація"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1A6EF5] focus:outline-hidden"
+                  />
+                  <div className="flex gap-2">
                     <Button
                       type="button"
-                      data-testid={`host-stay-happened-btn-${booking.id}`}
-                      onClick={() => onConfirmStayHappened(booking)}
-                      className="h-11 w-full rounded-full bg-[#1A6EF5] font-semibold text-white hover:bg-[#155AD0]"
+                      size="sm"
+                      data-testid={`booking-submit-issue-btn-${booking.id}`}
+                      onClick={() => {
+                        if (!onReportIssue) return;
+                        onReportIssue(booking, issueReason.trim());
+                        setIssueReason("");
+                        setShowIssueForm(false);
+                      }}
+                      className="flex-1 rounded-full bg-slate-900 text-white hover:bg-slate-800"
                     >
-                      <Check className="size-4" />
-                      {t("bookingUi.stayHappened")}
+                      Надіслати
                     </Button>
-                  )}
-
-                  {onConfirmStayDidNotHappen && !showNoShowForm && (
                     <Button
                       type="button"
+                      size="sm"
                       variant="outline"
-                      data-testid={`host-stay-not-happened-btn-${booking.id}`}
-                      onClick={() => setShowNoShowForm(true)}
-                      className="h-11 w-full rounded-full border-[#1A6EF5]/45 font-semibold text-[#1A6EF5] hover:bg-[#EFF6FF] hover:text-[#155AD0]"
+                      onClick={() => {
+                        setShowIssueForm(false);
+                        setIssueReason("");
+                      }}
+                      className="rounded-full"
                     >
-                      <X className="size-4" />
-                      {t("bookingUi.stayDidNotHappen")}
+                      {t("common.cancel")}
                     </Button>
-                  )}
-
-                  {onConfirmStayDidNotHappen && showNoShowForm && (
-                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <label className="block text-xs font-medium text-slate-700">
-                        {t("bookingUi.noShowReasonLabel")}
-                      </label>
-                      <textarea
-                        rows={2}
-                        data-testid={`host-no-show-reason-${booking.id}`}
-                        value={noShowReason}
-                        onChange={(e) => setNoShowReason(e.target.value)}
-                        placeholder={t("bookingUi.noShowReasonPlaceholder")}
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1A6EF5] focus:outline-hidden"
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          data-testid={`host-confirm-no-show-btn-${booking.id}`}
-                          onClick={() => {
-                            onConfirmStayDidNotHappen(booking, noShowReason.trim());
-                            setNoShowReason("");
-                            setShowNoShowForm(false);
-                          }}
-                          className="flex-1 rounded-full bg-slate-900 text-white hover:bg-slate-800"
-                        >
-                          {t("bookingUi.confirmNoShow")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setShowNoShowForm(false);
-                            setNoShowReason("");
-                          }}
-                          className="rounded-full"
-                        >
-                          {t("common.cancel")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-start gap-2 rounded-xl bg-[#EFF6FF] px-3 py-2.5 text-xs leading-relaxed text-[#1E40AF]">
-                    <Info className="mt-0.5 size-3.5 shrink-0 text-[#1A6EF5]" />
-                    <span>{t("bookingUi.onceNote")}</span>
                   </div>
-                </div>
-              )}
-
-              {/* Before checkout date: buttons hidden, calm explanation */}
-              {isHostActiveStay && !stage.canOwnerConfirmStay && (
-                <div
-                  data-testid={`host-before-checkout-note-${booking.id}`}
-                  className="mt-3 flex items-start gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-600"
-                >
-                  <Calendar className="mt-0.5 size-3.5 shrink-0 text-slate-400" />
-                  <span>{t("bookingUi.beforeCheckoutNote", { date: fmtDate(booking.to) })}</span>
                 </div>
               )}
             </div>
           )}
 
-          {/* Traveler passive hint when stay is awaiting owner confirmation */}
-          {viewerRole === "traveler" && stage.stageIndex === 4 && !stage.isClosedWithoutStay && (
-            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-900">
-              {t("bookingUi.guestWaitingOwner")}
+          {/* Open dispute / problem notice */}
+          {stage.isDisputed && (
+            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/80 p-4 text-xs leading-relaxed text-amber-950">
+              <p className="font-semibold">Зафіксовано звернення / спір</p>
+              <p className="mt-1">
+                {booking.disputeReason ||
+                  "Автоматичне завершення та фінансове нарахування призупинено до вирішення ситуації."}
+              </p>
             </div>
           )}
         </div>

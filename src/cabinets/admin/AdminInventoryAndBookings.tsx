@@ -18,7 +18,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ListingWizard } from "@/cabinets/host/ListingWizard";
-import { BookingDetailView, computeBookingStage } from "@/cabinets/shared/BookingDetailView";
+import { BookingDetailView } from "@/cabinets/shared/BookingDetailView";
 import {
   BookingStatusLabel,
   CommissionStatusLabel,
@@ -30,7 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { money, toISODate } from "@/modules/shared/format";
+import { money } from "@/modules/shared/format";
 import {
   calcControlCommissionMetrics,
   calcHostCommissionSummary,
@@ -543,20 +543,40 @@ export function AdminModerationPage() {
   return <AdminListingsConsole heading="Модерація об'єктів" initialTab="pending" />;
 }
 
-function ownerStayMark(val: string | undefined): { label: string; cls: string } {
-  if (val === "confirmed") return { label: "✓ Відбулося", cls: "text-emerald-700 font-semibold" };
-  if (val === "no_show") return { label: "Не відбулося", cls: "text-rose-700 font-semibold" };
-  return { label: "Очікує власника", cls: "text-slate-500" };
+function stayCompletionLabel(b: {
+  status: string;
+  to: string;
+  checkOutTime?: string;
+  autoCompletedAt?: string;
+  hostStayConfirmation?: string;
+}): { label: string; cls: string } {
+  if (b.status === "completed") {
+    return b.autoCompletedAt
+      ? { label: "✓ Автозавершено", cls: "text-emerald-700 font-semibold" }
+      : { label: "✓ Завершено", cls: "text-emerald-700 font-semibold" };
+  }
+  if (b.status === "needs_review") {
+    return { label: "Спір / перевірка", cls: "text-amber-700 font-semibold" };
+  }
+  if (b.status === "no_show" || b.hostStayConfirmation === "no_show") {
+    return { label: "Не відбулося", cls: "text-rose-700 font-semibold" };
+  }
+  if (b.status === "cancelled" || b.status === "rejected") {
+    return { label: "Закрито без проживання", cls: "text-slate-500" };
+  }
+  return {
+    label: `Авто після ${b.to} ${b.checkOutTime ?? "12:00"}`,
+    cls: "text-slate-600",
+  };
 }
 
 export function AdminBookingsPage() {
   const app = useApp();
   const deepLinkBookingId = useBookingDeepLinkParam();
-  const todayIso = toISODate(new Date());
 
   const [sectionTab, setSectionTab] = useState<"bookings" | "commissions">("bookings");
   const [filter, setFilter] = useState<
-    "all" | "pending" | "active" | "awaiting_confirm" | "completed" | "cancelled"
+    "all" | "active" | "completed" | "disputed" | "cancelled"
   >("all");
   const [commissionFilter, setCommissionFilter] = useState<"all" | "unpaid" | "paid" | "none">(
     "all",
@@ -620,27 +640,21 @@ export function AdminBookingsPage() {
       .sort((a, b) => b.summary.currentDebt - a.summary.currentDebt);
   }, [app.users, app.bookings, realCommissionEntries]);
 
-  const isAwaitingOwner = (b: (typeof app.bookings)[number]) => {
-    const st = computeBookingStage(b, todayIso);
-    return !st.isClosedWithoutStay && st.stageIndex === 4;
-  };
-
   const statusCounts = useMemo(
     () => ({
       all: app.bookings.length,
-      pending: app.bookings.filter((b) => b.status === "pending").length,
-      active: app.bookings.filter(
-        (b) => (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingOwner(b),
+      active: app.bookings.filter((b) =>
+        ["confirmed", "checked_in", "awaiting_stay_confirmation", "pending"].includes(b.status),
       ).length,
-      awaiting_confirm: app.bookings.filter(isAwaitingOwner).length,
       completed: app.bookings.filter(
         (b) => b.status === "completed" || b.status === "early_checkout",
       ).length,
+      disputed: app.bookings.filter((b) => b.status === "needs_review").length,
       cancelled: app.bookings.filter((b) =>
         ["cancelled", "rejected", "no_show"].includes(b.status),
       ).length,
     }),
-    [app.bookings, todayIso],
+    [app.bookings],
   );
 
   const filtered = useMemo(() => {
@@ -648,15 +662,14 @@ export function AdminBookingsPage() {
     return [...app.bookings]
       .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
       .filter((b) => {
-        if (filter === "pending" && b.status !== "pending") return false;
         if (
           filter === "active" &&
-          !((b.status === "confirmed" || b.status === "checked_in") && !isAwaitingOwner(b))
+          !["confirmed", "checked_in", "awaiting_stay_confirmation", "pending"].includes(b.status)
         )
           return false;
-        if (filter === "awaiting_confirm" && !isAwaitingOwner(b)) return false;
         if (filter === "completed" && b.status !== "completed" && b.status !== "early_checkout")
           return false;
+        if (filter === "disputed" && b.status !== "needs_review") return false;
         if (filter === "cancelled" && !["cancelled", "rejected", "no_show"].includes(b.status))
           return false;
 
@@ -692,7 +705,6 @@ export function AdminBookingsPage() {
     filter,
     commissionFilter,
     query,
-    todayIso,
   ]);
 
   const selectedBooking = useMemo(
@@ -711,7 +723,7 @@ export function AdminBookingsPage() {
     try {
       const stats = runStayAndCommissionAutomation();
       toast.success(
-        `Перевірку виконано: нагадування заїзду (${stats.checkInReminders}), очікують підтвердження власника (${stats.stayConfirmationRequested + stats.stayConfirmationReminders}), прострочені комісії (${stats.markedOverdue})`,
+        `Перевірку виконано: автозавершено проживань (${stats.autoCompletedStays}), нараховано комісій (${stats.commissionsAccrued}), нагадувань заїзду (${stats.checkInReminders}), прострочені комісії (${stats.markedOverdue})`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося виконати перевірку");
@@ -746,9 +758,8 @@ export function AdminBookingsPage() {
             Усі бронювання та контроль комісій
           </h1>
           <p className="mt-1 text-sm text-slate-600 tabular-nums">
-            Усього: {app.bookings.length} · Очікують підтвердження власника:{" "}
-            {statusCounts.awaiting_confirm} · Нарахованих комісій:{" "}
-            {(app.commissionEntries ?? []).length}
+            Усього: {app.bookings.length} · Активні: {statusCounts.active} · Завершені:{" "}
+            {statusCounts.completed} · Нарахованих комісій: {(app.commissionEntries ?? []).length}
           </p>
         </div>
 
@@ -991,15 +1002,10 @@ export function AdminBookingsPage() {
             {(
               [
                 { id: "all", label: "Усі", count: statusCounts.all },
-                { id: "pending", label: "Заявки", count: statusCounts.pending },
                 { id: "active", label: "Активні", count: statusCounts.active },
-                {
-                  id: "awaiting_confirm",
-                  label: "Очікують власника",
-                  count: statusCounts.awaiting_confirm,
-                },
-                { id: "completed", label: "Завершені", count: statusCounts.completed },
-                { id: "cancelled", label: "Скасовані / Не відбулися", count: statusCounts.cancelled },
+                { id: "completed", label: "Історія (Завершені)", count: statusCounts.completed },
+                { id: "disputed", label: "Спірні", count: statusCounts.disputed },
+                { id: "cancelled", label: "Скасовані / Інші", count: statusCounts.cancelled },
               ] as const
             ).map((t) => (
               <button
@@ -1154,7 +1160,7 @@ export function AdminBookingsPage() {
                     <th className="px-4 py-3">Власник / Гість</th>
                     <th className="px-4 py-3">Проживання (пряма оплата)</th>
                     <th className="px-4 py-3">Статус</th>
-                    <th className="px-4 py-3">Підтвердження власника</th>
+                    <th className="px-4 py-3">Завершення / Виїзд</th>
                     <th className="px-4 py-3">Комісія ROVVELA</th>
                     <th className="px-4 py-3 text-right">Дії</th>
                   </tr>
@@ -1169,7 +1175,7 @@ export function AdminBookingsPage() {
                       (u) => u.id === b.hostId || (b.hostUid && u.uid === b.hostUid),
                     );
                     const comm = commissionByBooking.get(b.id);
-                    const hostMark = ownerStayMark(b.hostStayConfirmation);
+                    const completionMark = stayCompletionLabel(b);
                     const isSelected = selectedId === b.id;
 
                     return (
@@ -1214,7 +1220,7 @@ export function AdminBookingsPage() {
                           <BookingStatusLabel status={b.status} />
                         </td>
                         <td className="px-4 py-3 align-top">
-                          <span className={hostMark.cls}>{hostMark.label}</span>
+                          <span className={completionMark.cls}>{completionMark.label}</span>
                         </td>
                         <td
                           data-testid={`admin-booking-commission-cell-${b.id}`}
@@ -1305,7 +1311,7 @@ export function AdminBookingsPage() {
                   (u) => u.id === b.hostId || (b.hostUid && u.uid === b.hostUid),
                 );
                 const comm = commissionByBooking.get(b.id);
-                const hostMark = ownerStayMark(b.hostStayConfirmation);
+                const completionMark = stayCompletionLabel(b);
 
                 return (
                   <div
@@ -1332,7 +1338,8 @@ export function AdminBookingsPage() {
                       {fmtRange(b.from, b.to)}
                     </p>
                     <p className="text-xs text-slate-600">
-                      Підтвердження власника: <span className={hostMark.cls}>{hostMark.label}</span>
+                      Завершення:{" "}
+                      <span className={completionMark.cls}>{completionMark.label}</span>
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                       {comm ? (

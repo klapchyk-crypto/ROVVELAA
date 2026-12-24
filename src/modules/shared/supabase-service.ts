@@ -431,6 +431,34 @@ function mapBookingRow(row: Record<string, unknown>): Booking {
           actualTotalAmount: Number(row["actual_total_amount"] ?? row["actual_total"]),
         }
       : {}),
+    ...(typeof row["check_out_time"] === "string" && row["check_out_time"]
+      ? { checkOutTime: row["check_out_time"] }
+      : {}),
+    ...(typeof row["timezone"] === "string" && row["timezone"]
+      ? { timezone: row["timezone"] }
+      : {}),
+    ...(typeof row["checkout_at"] === "string" && row["checkout_at"]
+      ? { checkoutAt: row["checkout_at"] }
+      : {}),
+    ...(typeof row["completed_at"] === "string" && row["completed_at"]
+      ? { completedAt: row["completed_at"] }
+      : {}),
+    ...(typeof row["auto_completed_at"] === "string" && row["auto_completed_at"]
+      ? { autoCompletedAt: row["auto_completed_at"] }
+      : {}),
+    ...(typeof row["stay_verified_at"] === "string" && row["stay_verified_at"]
+      ? { stayVerifiedAt: row["stay_verified_at"] }
+      : {}),
+    ...(typeof row["stay_verified_by"] === "string" &&
+    (row["stay_verified_by"] === "host" ||
+      row["stay_verified_by"] === "host_payment" ||
+      row["stay_verified_by"] === "mutual_checkin" ||
+      row["stay_verified_by"] === "admin")
+      ? { stayVerifiedBy: row["stay_verified_by"] }
+      : {}),
+    ...(typeof row["commission_eligible"] === "boolean"
+      ? { commissionEligible: row["commission_eligible"] }
+      : {}),
     ...(row["is_test"] ? { isTest: true } : {}),
   };
 }
@@ -1824,7 +1852,7 @@ export async function persistCreateBooking(
     p_check_in: booking.from,
     p_check_out: booking.to,
     p_guests: booking.guests,
-    p_initial_status: booking.status === "pending" ? "pending" : "confirmed",
+    p_initial_status: "confirmed",
     p_is_test: Boolean(booking.isTest),
     p_payment_method: booking.paymentMethod ?? "cash",
   });
@@ -1835,12 +1863,15 @@ export async function persistCreateBooking(
       p_check_in: booking.from,
       p_check_out: booking.to,
       p_guests: booking.guests,
-      p_initial_status: booking.status === "pending" ? "pending" : "confirmed",
+      p_initial_status: "confirmed",
       p_is_test: Boolean(booking.isTest),
     });
     error = fallback.error;
   }
   if (error) {
+    if (/23P01|23505|зайняті|заброньовано|conflict|overlap|blocked/i.test(error.message)) {
+      throw new Error("Ці дати вже зайняті, оберіть інші дати.");
+    }
     throw new Error(error.message);
   }
 
@@ -1849,14 +1880,18 @@ export async function persistCreateBooking(
     userId: notice.hostId,
     userUid: notice.hostUid ?? notice.hostId,
     role: "host",
-    event: "booking_created",
-    title: booking.isTest ? `[TEST] Нове бронювання ${booking.id}` : `Нове бронювання ${booking.id}`,
+    event: "booking_confirmed",
+    title: booking.isTest
+      ? `[TEST] Нове підтверджене бронювання ${booking.id}`
+      : `Нове підтверджене бронювання ${booking.id}`,
     body: notice.text,
     channel: "in_app",
     emailStatus: "not_applicable",
     read: false,
     createdAt: notice.at,
-    link: "/host/bookings",
+    link: `/host/bookings?booking=${encodeURIComponent(booking.id)}`,
+    bookingId: booking.id,
+    dedupeKey: `booking_created:host:${booking.id}`,
     ...(booking.isTest ? { isTest: true } : {}),
   });
 }
@@ -2466,15 +2501,11 @@ export async function persistCommissionRateChange(change: CommissionRateChange):
 export async function persistRunStayAndCommissionAutomation(
   referenceDate?: string,
 ): Promise<Record<string, unknown> | null> {
-  const client = getClient();
-  const { data, error } = await client.rpc("run_stay_and_commission_automation", {
-    p_reference_date: referenceDate ?? toISODate(new Date()),
-  });
-  if (error) {
-    if (/Could not find the function|PGRST202/i.test(error.message)) return null;
-    throw new Error(error.message);
-  }
-  return (data as Record<string, unknown> | null) ?? null;
+  // Service SQL functions are strictly restricted to service_role (REVOKE ALL from anon/authenticated).
+  // Trigger automation exclusively through the authenticated admin server endpoint /api/automation/run.
+  const { triggerAutomationRunRemote } = await import("../../lib/commercial-client");
+  const resp = await triggerAutomationRunRemote(referenceDate);
+  return resp.result ?? null;
 }
 
 export async function persistAdminDeleteBooking(

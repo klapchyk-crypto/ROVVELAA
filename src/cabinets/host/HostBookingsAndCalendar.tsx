@@ -21,7 +21,6 @@ import { toast } from "sonner";
 import {
   BookingDetailView,
   BookingListCard,
-  computeBookingStage,
 } from "@/cabinets/shared/BookingDetailView";
 import { NotificationsView } from "@/cabinets/shared/NotificationsView";
 import { fmtDateTimeShort, fmtRange, useBookingDeepLinkParam } from "@/cabinets/shared/primitives";
@@ -36,21 +35,20 @@ import { isListingDeleted } from "@/modules/shared/rules";
 import type { Booking, CommissionEntry, IcalSourcePlatform } from "@/modules/shared/types";
 import {
   addListingIcalFeed,
-  confirmOwnerStayOutcome,
   currentUser,
   deleteListingIcalFeed,
   getOrCreateListingIcalToken,
   isHostOfRecord,
   isOwnerOfListing,
   markThreadRead,
-  rejectBooking,
+  openBookingDispute,
   rotateListingIcalToken,
   sendThreadMessage,
   setBasePrice,
   setBlockedDatesBatch,
-  setBookingStatus,
   setMinNights,
   setSeasonal,
+  submitStayConfirmation,
   syncListingIcalFeed,
   toggleBlockedDate,
   updateHostPaymentStatus,
@@ -407,7 +405,8 @@ export function HostCalendarPage() {
             Календар і ціни
           </h1>
           <p className="mt-1 text-sm text-neutral-600">
-            Натискайте на дні для швидкого блокування або закривайте періоди з сезонними цінами.
+            Відкриті дати доступні для миттєвого бронювання. Натискайте на дні для швидкого
+            блокування або налаштуйте періоди та сезонні ціни.
           </p>
         </div>
 
@@ -986,11 +985,10 @@ export function HostBookingsPage({
   const { t } = useI18n();
   const me = currentUser(app);
   const deepLinkBookingId = useBookingDeepLinkParam();
-  const todayIso = toISODate(new Date());
 
   const [section, setSection] = useState<"bookings" | "messages" | "notifications">(defaultSection);
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "pending" | "active" | "awaiting_confirm" | "completed" | "cancelled"
+    "all" | "active" | "completed" | "cancelled"
   >("all");
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(deepLinkBookingId);
 
@@ -1023,19 +1021,14 @@ export function HostBookingsPage({
     return map;
   }, [app.commissionEntries]);
 
-  const isAwaitingConfirm = (b: Booking) => {
-    const st = computeBookingStage(b, todayIso);
-    return !st.isClosedWithoutStay && st.stageIndex === 4;
-  };
-
   const counts = useMemo(
     () => ({
       all: myBookings.length,
-      pending: myBookings.filter((b) => b.status === "pending").length,
-      active: myBookings.filter(
-        (b) => (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b),
+      active: myBookings.filter((b) =>
+        ["confirmed", "checked_in", "awaiting_stay_confirmation", "pending", "needs_review"].includes(
+          b.status,
+        ),
       ).length,
-      awaiting_confirm: myBookings.filter(isAwaitingConfirm).length,
       completed: myBookings.filter(
         (b) => b.status === "completed" || b.status === "early_checkout",
       ).length,
@@ -1043,23 +1036,27 @@ export function HostBookingsPage({
         ["cancelled", "rejected", "no_show"].includes(b.status),
       ).length,
     }),
-    [myBookings, todayIso],
+    [myBookings],
   );
 
   const shownBookings = useMemo(
     () =>
       myBookings.filter((b) => {
-        if (statusFilter === "pending") return b.status === "pending";
         if (statusFilter === "active")
-          return (b.status === "confirmed" || b.status === "checked_in") && !isAwaitingConfirm(b);
-        if (statusFilter === "awaiting_confirm") return isAwaitingConfirm(b);
+          return [
+            "confirmed",
+            "checked_in",
+            "awaiting_stay_confirmation",
+            "pending",
+            "needs_review",
+          ].includes(b.status);
         if (statusFilter === "completed")
           return b.status === "completed" || b.status === "early_checkout";
         if (statusFilter === "cancelled")
           return ["cancelled", "rejected", "no_show"].includes(b.status);
         return true;
       }),
-    [myBookings, statusFilter, todayIso],
+    [myBookings, statusFilter],
   );
 
   const activeDetailBooking = useMemo(() => {
@@ -1086,47 +1083,12 @@ export function HostBookingsPage({
   const activeThread =
     myThreads.find((tr) => tr.id === selectedThreadId) ?? myThreads[0] ?? null;
 
-  const handleConfirm = (booking: Booking) => {
+  const handleReportIssue = (booking: Booking, reason: string) => {
     try {
-      setBookingStatus(booking.id, "confirmed");
-      toast.success("Заявку на бронювання підтверджено");
+      openBookingDispute(booking.id, "stay", reason || "Власник повідомив про проблему по бронюванню");
+      toast.success("Звернення зафіксовано. Автоматичне нарахування комісії призупинено до вирішення.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити");
-    }
-  };
-
-  const handleReject = (booking: Booking, reason: string) => {
-    try {
-      rejectBooking(booking.id, reason || "Обрані дати недоступні");
-      toast.success("Заявку відхилено");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося відхилити");
-    }
-  };
-
-  const handleStayHappened = (booking: Booking) => {
-    try {
-      const res = confirmOwnerStayOutcome(booking.id, "completed");
-      if (res.idempotent) {
-        toast.info("Проживання вже підтверджено раніше");
-      } else {
-        toast.success(t("bookingUi.hostConfirmedStay"));
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити проживання");
-    }
-  };
-
-  const handleStayDidNotHappen = (booking: Booking, reason: string) => {
-    try {
-      const res = confirmOwnerStayOutcome(booking.id, "no_show", { note: reason });
-      if (res.idempotent) {
-        toast.info("Бронювання вже закрито як таке, що не відбулося");
-      } else {
-        toast.success(t("bookingUi.hostMarkedNoShow"));
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус бронювання");
+      toast.error(err instanceof Error ? err.message : "Не вдалося надіслати звернення");
     }
   };
 
@@ -1142,6 +1104,32 @@ export function HostBookingsPage({
       toast.success(paid ? "Позначено як оплачено на місці" : "Позначку оплати оновлено");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося оновити статус оплати");
+    }
+  };
+
+  const handleConfirmActualStay = (booking: Booking) => {
+    try {
+      const res = submitStayConfirmation(booking.id, "host", "confirmed", {
+        note: "Власник підтвердив фактичне проживання після виїзду",
+      });
+      toast.success(
+        res.commissionAccrued
+          ? "Фактичне проживання підтверджено. Комісію ROVVELA нараховано."
+          : "Фактичне проживання підтверджено.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити проживання");
+    }
+  };
+
+  const handleMarkNoShow = (booking: Booking) => {
+    try {
+      submitStayConfirmation(booking.id, "host", "no_show", {
+        note: "Гість не заїхав (no-show). Комісія не нараховується.",
+      });
+      toast.success("Позначено як незаїзд (No-show). Комісія ROVVELA не нараховується.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не вдалося позначити незаїзд");
     }
   };
 
@@ -1167,8 +1155,8 @@ export function HostBookingsPage({
                 : t("roleMenu.notifications")}
           </h1>
           <p className="mt-1 text-sm text-slate-600 tabular-nums">
-            Усього бронювань: {myBookings.length} · Очікують підтвердження:{" "}
-            {counts.awaiting_confirm} · Чати: {myThreads.length}
+            Усього бронювань: {myBookings.length} · Активні: {counts.active} · Завершені:{" "}
+            {counts.completed} · Чати: {myThreads.length}
           </p>
         </div>
 
@@ -1299,15 +1287,9 @@ export function HostBookingsPage({
               {(
                 [
                   { id: "all", label: t("common.all"), count: counts.all },
-                  { id: "pending", label: "Заявки", count: counts.pending },
                   { id: "active", label: "Активні", count: counts.active },
-                  {
-                    id: "awaiting_confirm",
-                    label: "Очікують підтвердження",
-                    count: counts.awaiting_confirm,
-                  },
-                  { id: "completed", label: "Завершені", count: counts.completed },
-                  { id: "cancelled", label: "Скасовані / Не відбулися", count: counts.cancelled },
+                  { id: "completed", label: "Історія (Завершені)", count: counts.completed },
+                  { id: "cancelled", label: "Скасовані / Інші", count: counts.cancelled },
                 ] as const
               ).map((f) => (
                 <button
@@ -1349,11 +1331,10 @@ export function HostBookingsPage({
               commissionEntry={commissionByBooking.get(activeDetailBooking.id)}
               viewerRole="host"
               {...(myBookings.length > 1 ? { onBack: () => setSelectedBookingId(null) } : {})}
-              onAcceptRequest={handleConfirm}
-              onRejectRequest={handleReject}
-              onConfirmStayHappened={handleStayHappened}
-              onConfirmStayDidNotHappen={handleStayDidNotHappen}
               onToggleOnsitePaid={handleToggleOnsitePaid}
+              onConfirmActualStay={handleConfirmActualStay}
+              onMarkNoShow={handleMarkNoShow}
+              onReportIssue={handleReportIssue}
               onMessage={() => setSection("messages")}
             />
           ) : (

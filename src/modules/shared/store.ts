@@ -23,7 +23,9 @@ import {
   dispatchEmailNotification,
   dispatchPushNotification,
   requestAdminManageAction,
+  requestInstantBooking,
   requestServerRefund,
+  triggerAutomationRunRemote,
 } from "@/lib/commercial-client";
 import { showBrowserNotification } from "@/lib/pwa";
 import { DEMO_ACCOUNT } from "./catalog";
@@ -59,8 +61,14 @@ import {
 } from "./rules";
 import {
   bookingIssue,
+  computeCheckoutTimestampIso,
   findBookedConflictsInDates,
+  hasCheckoutTimePassed,
+  hasOpenBookingIssueOrDispute,
+  isBookingVerifiedForCommission,
   isValidISODate,
+  normalizeCheckOutTime,
+  normalizeTimezone,
 } from "./booking-rules";
 import {
   buildBlocksFromIcsEvents,
@@ -107,7 +115,6 @@ import {
   persistReviewPatch,
   persistSettlementClaimDecision,
   isDedicatedSettlementClaimsTableAvailable,
-  persistRunStayAndCommissionAutomation,
   persistSetHostBookingRestriction,
   persistSetHostCommissionOverride,
   persistSubmitStayConfirmation,
@@ -1400,15 +1407,20 @@ export function createBooking(
     initialStatus?: "confirmed" | "pending" | "awaiting_payment";
     isTest?: boolean;
     paymentMethod?: DirectPaymentMethod;
+    /** Internal flag when server/DB already persisted the booking atomically. */
+    skipRemotePersist?: boolean;
+    /** Optional pre-generated booking ID from atomic server call. */
+    bookingId?: string;
+    /** Optional authoritative checkout timestamp returned by server. */
+    checkoutAt?: string;
   },
 ): string {
   assertCommercialWriteAllowed();
   let createdBooking: Booking | null = null;
   let createdNotice: HostNotice | null = null;
-  // Automated booking model: free dates auto-confirm immediately ("confirmed").
-  // Legacy "pending" is only used when explicitly requested.
-  const initialStatus: BookingStatus = opts?.initialStatus === "pending" ? "pending" : "confirmed";
-  let id = `RV-${Math.floor(2000 + Math.random() * 7000)}`;
+  // Instant Booking model: every new booking is immediately confirmed on free dates (zero manual approval step).
+  const initialStatus: BookingStatus = "confirmed";
+  let id = opts?.bookingId?.trim() || `RV-${Math.floor(2000 + Math.random() * 7000)}`;
 
   setState((s) => {
     const l = s.listings.find((x) => x.id === listingId);
@@ -1425,9 +1437,14 @@ export function createBooking(
     }
 
     const isDemo = isDemoListingRecord(l);
-    const allowTest = isTestEnvironment()
-      ? Boolean(opts?.isTest || authSession.isAdmin || authSession.isTester)
-      : canUseTestMode(s, authSession);
+    const hasTesterRole = Boolean(
+      authSession.isAdmin ||
+        authSession.isTester ||
+        s.role === "admin" ||
+        me.role === "admin" ||
+        me.isTester,
+    );
+    const allowTest = isTestEnvironment() ? hasTesterRole : canUseTestMode(s, authSession);
     const shouldBeTest = Boolean(opts?.isTest || l.isTest || (isDemo && !isTestEnvironment()));
 
     if (!isTestEnvironment() && isDemo && !allowTest) {
@@ -1435,7 +1452,7 @@ export function createBooking(
         "Демонстраційні оголошення доступні лише для перегляду. Бронювання вимкнене.",
       );
     }
-    if (!isTestEnvironment() && shouldBeTest && !allowTest) {
+    if (shouldBeTest && !allowTest) {
       throw new Error(
         "Тестовий режим (TEST MODE) доступний лише адміністратору та дозволеним тестувальникам.",
       );
@@ -1462,7 +1479,7 @@ export function createBooking(
     const issue = bookingIssue(l, relevantBookings, from, to, guests);
     if (issue) throw new Error(issue);
 
-    if (shouldBeTest) {
+    if (shouldBeTest && !opts?.bookingId) {
       id = `TB-${Math.floor(2000 + Math.random() * 7000)}`;
     }
 
@@ -1481,6 +1498,10 @@ export function createBooking(
     const hostUid = l.hostUid ?? l.hostId;
     const travelerUid = me.uid ?? me.id;
     const createdTs = now();
+    const checkOutTime = normalizeCheckOutTime(l.checkOut);
+    const timezone = normalizeTimezone(l.timezone);
+    const checkoutAt = opts?.checkoutAt || computeCheckoutTimestampIso(to, checkOutTime, timezone);
+
     createdBooking = {
       id,
       listingId,
@@ -1490,6 +1511,9 @@ export function createBooking(
       hostUid,
       from,
       to,
+      checkOutTime,
+      timezone,
+      checkoutAt,
       guests,
       nights: p.nights,
       total: p.total,
@@ -1511,14 +1535,11 @@ export function createBooking(
       lifecycleEvents: appendBookingEvent(
         [],
         {
-          type: initialStatus === "confirmed" ? "booking_auto_confirmed" : "booking_requested",
+          type: "booking_auto_confirmed",
           actorRole: "traveler",
           actorId: me.id,
           actorName: me.name,
-          note:
-            initialStatus === "confirmed"
-              ? `Бронювання створено та підтверджено (${from} — ${to})`
-              : `Гість надіслав заявку на бронювання (${from} — ${to})`,
+          note: `Миттєве бронювання підтверджено автоматично (${from} — ${to}, виїзд до ${checkOutTime})`,
         },
         createdTs,
       ),
@@ -1529,9 +1550,7 @@ export function createBooking(
       hostUid,
       shouldBeTest
         ? `[TEST] Тестове бронювання ${id} на «${l.title}» підтверджено автоматично`
-        : initialStatus === "confirmed"
-          ? `Нове бронювання ${id} на «${l.title}» (${from} — ${to}) підтверджено автоматично. Дати заблоковано, оплата проживання — власнику на місці.`
-          : `Нове бронювання ${id} на «${l.title}» очікує підтвердження`,
+        : `Нове підтверджене бронювання ${id} на «${l.title}» (${from} — ${to}, гостей: ${guests}). Дати автоматично закрито в календарі; оплата проживання — власнику на місці.`,
       id,
     );
 
@@ -1542,7 +1561,7 @@ export function createBooking(
     return notify(next, l.hostId, createdNotice.text, createdNotice);
   });
 
-  if (createdBooking && (createdBooking as Booking).status === "confirmed" && !(createdBooking as Booking).isTest) {
+  if (createdBooking && !(createdBooking as Booking).isTest) {
     const bSnap = createdBooking as Booking;
     const existingKeys = new Set(bookingLocks.map((lk) => lk.id));
     const added: BookingLock[] = [];
@@ -1565,7 +1584,7 @@ export function createBooking(
     }
   }
 
-  if (canWriteSupabase() && createdBooking && createdNotice) {
+  if (!opts?.skipRemotePersist && canWriteSupabase() && createdBooking && createdNotice) {
     const bookingSnapshot = createdBooking;
     const noticeSnapshot = createdNotice;
     void persistCreateBooking(bookingSnapshot, noticeSnapshot).catch((err) => {
@@ -1583,18 +1602,13 @@ export function createBooking(
     );
     const listing = sNow.listings.find((l) => l.id === bSnap.listingId);
     const listingTitle = listing?.title ?? "Об'єкт";
-    const isAutoConfirmed = bSnap.status === "confirmed";
     void emitCommercialNotification({
       userId: bSnap.hostId,
       userUid: bSnap.hostUid ?? bSnap.hostId,
       role: "host",
-      event: isAutoConfirmed ? "booking_confirmed" : "booking_created",
-      title: isAutoConfirmed
-        ? `Нове підтверджене бронювання ${bSnap.id}`
-        : `Нова заявка на бронювання ${bSnap.id}`,
-      body: isAutoConfirmed
-        ? `${travelerUser?.name ?? "Мандрівник"} забронював «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Дати заблоковано, оплата проживання — власнику на місці.`
-        : `${travelerUser?.name ?? "Мандрівник"} надіслав заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Підтвердіть або відхиліть заявку в 1 клік.`,
+      event: "booking_confirmed",
+      title: `Нове підтверджене бронювання ${bSnap.id}`,
+      body: `${travelerUser?.name ?? "Мандрівник"} забронював «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, сума: ${bSnap.total} ${bSnap.currency ?? "UAH"}). Дати автоматично заблоковано, оплата проживання — власнику на місці.`,
       emailTo: hostUser?.email,
       link: buildBookingDeepLink("host", bSnap.id),
       bookingId: bSnap.id,
@@ -1604,13 +1618,9 @@ export function createBooking(
       userId: bSnap.travelerId,
       userUid: bSnap.travelerUid ?? bSnap.travelerId,
       role: "traveler",
-      event: isAutoConfirmed ? "booking_confirmed" : "booking_created",
-      title: isAutoConfirmed
-        ? `Бронювання ${bSnap.id} підтверджено`
-        : `Заявку ${bSnap.id} надіслано власнику`,
-      body: isAutoConfirmed
-        ? `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) підтверджено. Дата заїзду: ${bSnap.from}. Оплата — власнику при заселенні.`
-        : `Заявку на «${listingTitle}» (${bSnap.from} — ${bSnap.to}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) надіслано власнику. Щойно власник підтвердить її, ми надішлемо сповіщення.`,
+      event: "booking_confirmed",
+      title: `Бронювання ${bSnap.id} підтверджено`,
+      body: `Бронювання «${listingTitle}» (${bSnap.from} — ${bSnap.to}, гостей: ${bSnap.guests}, ${bSnap.total} ${bSnap.currency ?? "UAH"}) автоматично підтверджено. Заїзд: ${bSnap.from}, виїзд до ${bSnap.checkOutTime ?? "12:00"} (${bSnap.to}). Оплата проживання — власнику на місці.`,
       emailTo: travelerUser?.email,
       link: buildBookingDeepLink("traveler", bSnap.id),
       bookingId: bSnap.id,
@@ -1621,27 +1631,186 @@ export function createBooking(
   return id;
 }
 
+/**
+ * Atomic Instant Booking entry point for UI & production flows:
+ * 1) Validates availability & rules locally.
+ * 2) When connected to server/Supabase, executes atomic DB booking creation BEFORE mutating local state
+ *    so concurrent double-booking attempts strictly fail with a clear conflict error (409) without stale optimistic records.
+ * 3) Updates local store, calendar locks, and notifications immediately with `status = "confirmed"`.
+ */
+export async function createInstantBooking(
+  listingId: string,
+  from: string,
+  to: string,
+  guests: number,
+  opts?: {
+    isTest?: boolean;
+    paymentMethod?: DirectPaymentMethod;
+  },
+): Promise<{ bookingId: string; booking: Booking }> {
+  assertCommercialWriteAllowed();
+  const s = getState();
+  const l = s.listings.find((x) => x.id === listingId);
+  const me = currentUser(s);
+  const effectiveRole =
+    s.role ?? (authSession.uid ? (authSession.accountRole ?? me?.role ?? "traveler") : null);
+  if (!l || !me || !effectiveRole || me.status === "blocked") {
+    throw new Error("Бронювання недоступне");
+  }
+  const hostUser = s.users.find((u) => u.id === l.hostId || (l.hostUid && u.uid === l.hostUid));
+  if (hostUser?.newBookingsRestricted) {
+    throw new Error(
+      "Прийом нових бронювань для цього власника тимчасово обмежено через прострочену комісію платформи.",
+    );
+  }
+  const isDemo = isDemoListingRecord(l);
+  const allowTest = isTestEnvironment()
+    ? Boolean(opts?.isTest || authSession.isAdmin || authSession.isTester)
+    : canUseTestMode(s, authSession);
+  const shouldBeTest = Boolean(opts?.isTest || l.isTest || (isDemo && !isTestEnvironment()));
+  if (!isTestEnvironment() && isDemo && !allowTest) {
+    throw new Error("Демонстраційні оголошення доступні лише для перегляду. Бронювання вимкнене.");
+  }
+  const relevantBookings = shouldBeTest
+    ? s.bookings.filter((b) => Boolean(b.isTest))
+    : getLockedBookingsForAvailability(
+        listingId,
+        s.bookings.filter((b) => !b.isTest),
+      );
+  const issue = bookingIssue(l, relevantBookings, from, to, guests);
+  if (issue) throw new Error(issue);
+
+  const generatedId = shouldBeTest
+    ? `TB-${Math.floor(2000 + Math.random() * 7000)}`
+    : `RV-${Math.floor(2000 + Math.random() * 7000)}`;
+
+  let persistedByServer = false;
+  let serverCheckoutAt: string | undefined;
+  let serverBookingId = generatedId;
+
+  if (!isTestEnvironment() && canWriteSupabase()) {
+    const remote = await requestInstantBooking({
+      bookingId: generatedId,
+      listingId,
+      from,
+      to,
+      guests,
+      ...(opts?.paymentMethod ? { paymentMethod: opts.paymentMethod } : {}),
+      ...(shouldBeTest ? { isTest: true } : {}),
+    });
+    if (remote.persistedByServer) {
+      persistedByServer = true;
+      if (remote.bookingId) serverBookingId = remote.bookingId;
+      serverCheckoutAt = remote.checkoutAt;
+    } else {
+      // Fallback directly to atomic PostgreSQL RPC `create_booking_atomic` before touching local state
+      const acceptedMethods: DirectPaymentMethod[] =
+        l.acceptedPaymentMethods && l.acceptedPaymentMethods.length > 0
+          ? l.acceptedPaymentMethods
+          : ["cash", "card_to_owner"];
+      const chosenMethod: DirectPaymentMethod =
+        opts?.paymentMethod && acceptedMethods.includes(opts.paymentMethod)
+          ? opts.paymentMethod
+          : acceptedMethods[0] ?? "cash";
+      const effectiveCommissionPct = resolveEffectiveCommissionPct(s.settings, l, hostUser);
+      const p = calcPrice(l, from, to, guests, effectiveCommissionPct, 0);
+      const checkOutTime = normalizeCheckOutTime(l.checkOut);
+      const timezone = normalizeTimezone(l.timezone);
+      const checkoutAt = computeCheckoutTimestampIso(to, checkOutTime, timezone);
+      const createdTs = now();
+      const draftBooking: Booking = {
+        id: generatedId,
+        listingId,
+        travelerId: me.id,
+        travelerUid: me.uid ?? me.id,
+        hostId: l.hostId,
+        hostUid: l.hostUid ?? l.hostId,
+        from,
+        to,
+        checkOutTime,
+        timezone,
+        checkoutAt,
+        guests,
+        nights: p.nights,
+        total: p.total,
+        commission: p.commission,
+        commissionPct: p.commissionPct,
+        status: "confirmed",
+        paymentMethod: chosenMethod,
+        currency: l.currency ?? s.settings.defaultCurrency,
+        createdAt: createdTs,
+        ...(shouldBeTest ? { isTest: true } : {}),
+      };
+      const draftNotice = createNoticeRecord(
+        l.hostId,
+        l.hostUid ?? l.hostId,
+        `Нове підтверджене бронювання ${generatedId} на «${l.title}» (${from} — ${to}, гостей: ${guests}).`,
+        generatedId,
+      );
+      await persistCreateBooking(draftBooking, draftNotice);
+      persistedByServer = true;
+      serverCheckoutAt = checkoutAt;
+    }
+  }
+
+  const finalId = createBooking(listingId, from, to, guests, {
+    ...(opts?.isTest ? { isTest: opts.isTest } : {}),
+    ...(opts?.paymentMethod ? { paymentMethod: opts.paymentMethod } : {}),
+    bookingId: serverBookingId,
+    ...(serverCheckoutAt ? { checkoutAt: serverCheckoutAt } : {}),
+    skipRemotePersist: persistedByServer,
+  });
+
+  const created = getState().bookings.find((b) => b.id === finalId);
+  if (!created) {
+    throw new Error("Не вдалося зберегти бронювання");
+  }
+  return { bookingId: finalId, booking: created };
+}
+
 function accrueCommissionInState(
   s: AppState,
   booking: Booking,
-  referenceDateIso?: string,
+  referenceNowInput?: string | Date,
 ): { nextState: AppState; createdEntry: CommissionEntry | null } {
   if (booking.isTest) {
     return { nextState: s, createdEntry: null };
   }
-  const effectiveRefDate =
-    referenceDateIso && isValidISODate(referenceDateIso)
-      ? referenceDateIso
-      : toISODate(new Date());
-  const ownerConfirmedStay =
-    booking.status === "completed" &&
-    booking.hostStayConfirmation === "confirmed" &&
-    effectiveRefDate >= booking.to;
-  const adminResolved =
+  if (booking.commissionEligible === false) {
+    return { nextState: s, createdEntry: null };
+  }
+  const listing = s.listings.find((l) => l.id === booking.listingId);
+  if (listing && isDemoListingRecord(listing)) {
+    return { nextState: s, createdEntry: null };
+  }
+  if (hasOpenBookingIssueOrDispute(booking)) {
+    return { nextState: s, createdEntry: null };
+  }
+
+  const refNow: Date | string = referenceNowInput ?? new Date();
+  const refDateStr =
+    typeof refNow === "string"
+      ? isValidISODate(refNow)
+        ? refNow
+        : refNow.slice(0, 10)
+      : toISODate(refNow);
+
+  // Event B strictly requires explicit verified actual stay proof — NEVER accrues solely
+  // because checkout time elapsed or because no complaint was filed.
+  const verifiedStay = isBookingVerifiedForCommission(booking);
+  if (!verifiedStay) {
+    return { nextState: s, createdEntry: null };
+  }
+
+  const checkoutElapsed =
+    hasCheckoutTimePassed(booking, refNow) ||
+    (booking.status === "completed" && Boolean(booking.autoCompletedAt));
+  const adminResolvedVerified =
     (booking.status === "completed" || booking.status === "early_checkout") &&
-    Boolean(booking.disputeResolvedAt) &&
-    Boolean(booking.disputeResolution && booking.disputeResolution.trim().length >= 5);
-  if (!ownerConfirmedStay && !adminResolved) {
+    booking.commissionEligible === true &&
+    Boolean(booking.disputeResolvedAt);
+
+  if (!checkoutElapsed && refDateStr < booking.to && !adminResolvedVerified) {
     return { nextState: s, createdEntry: null };
   }
   const existing = (s.commissionEntries ?? []).find((c) => c.bookingId === booking.id);
@@ -1657,7 +1826,7 @@ function accrueCommissionInState(
         : s.settings.commissionPct;
   const amount = Math.round((effectiveTotal * pct) / 100);
   const ts = now();
-  const baseDate = referenceDateIso ?? ts.slice(0, 10);
+  const baseDate = isValidISODate(refDateStr) ? refDateStr : ts.slice(0, 10);
   const dueDays = Math.max(1, Number(s.settings.commissionDueDays ?? 14));
   const dueAt = addDays(baseDate, dueDays);
   const entry: CommissionEntry = {
@@ -6081,6 +6250,7 @@ export function updateHostPaymentStatus(
   assertCommercialWriteAllowed();
   const cleanNote = note.trim();
   let updated: Booking | undefined;
+  let accruedCommission: CommissionEntry | null = null;
   let listingTitle = "Об'єкт";
 
   setState((s) => {
@@ -6108,7 +6278,16 @@ export function updateHostPaymentStatus(
     updated = {
       ...b,
       hostPaymentStatus: status,
-      ...(status === "owner_confirmed" ? { hostPaymentConfirmedAt: ts } : {}),
+      ...(status === "owner_confirmed"
+        ? {
+            hostPaymentConfirmedAt: ts,
+            stayVerifiedAt: b.stayVerifiedAt ?? ts,
+            stayVerifiedBy: b.stayVerifiedBy ?? ("host_payment" as const),
+            ...(b.commissionEligible === undefined || b.commissionEligible === null
+              ? { commissionEligible: true }
+              : {}),
+          }
+        : {}),
       ...(cleanNote ? { hostPaymentNote: cleanNote } : {}),
       ...(status === "disputed"
         ? {
@@ -6120,16 +6299,67 @@ export function updateHostPaymentStatus(
           }
         : {}),
     };
-    return {
+    let nextState: AppState = {
       ...s,
       bookings: s.bookings.map((x) => (x.id === bookingId ? updated! : x)),
     };
+    // If owner confirms receiving on-site payment on an already-completed stay after checkout,
+    // actual stay is verified -> accrue ROVVELA commission strictly once.
+    if (
+      status === "owner_confirmed" &&
+      updated.status === "completed" &&
+      updated.commissionEligible !== false &&
+      !hasOpenBookingIssueOrDispute(updated)
+    ) {
+      const accrued = accrueCommissionInState(nextState, updated);
+      nextState = accrued.nextState;
+      accruedCommission = accrued.createdEntry;
+      if (accruedCommission) {
+        updated = {
+          ...updated,
+          lifecycleEvents: appendBookingEvent(
+            updated.lifecycleEvents,
+            {
+              type: "commission_accrued",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `Нараховано комісію ${accruedCommission.commissionAmount} ${accruedCommission.currency} (${accruedCommission.commissionPct}%) після підтвердження отримання оплати`,
+            },
+            ts,
+          ),
+        };
+        nextState = {
+          ...nextState,
+          bookings: nextState.bookings.map((x) => (x.id === bookingId ? updated! : x)),
+        };
+      }
+    }
+    return nextState;
   });
 
   if (canWriteSupabase() && updated) {
     void persistUpdateHostPaymentStatus(bookingId, status, cleanNote).catch((err) => {
       reportAsyncError(err, "Не вдалося оновити статус оплати власнику");
       void refreshFromSupabase();
+    });
+  }
+
+  if (updated && accruedCommission) {
+    const bSnap = updated;
+    const entry = accruedCommission as CommissionEntry;
+    const sNow = getState();
+    const host = sNow.users.find((u) => u.id === bSnap.hostId || u.uid === bSnap.hostUid);
+    void emitCommercialNotification({
+      userId: bSnap.hostId,
+      userUid: bSnap.hostUid ?? bSnap.hostId,
+      role: "host",
+      event: "commission_accrued",
+      title: `Нараховано комісію за ${bSnap.id}`,
+      body: `Проживання в «${listingTitle}» підтверджено. Нараховано комісію ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%). Перейдіть у розділ «Взаєморозрахунки» (сплатити до ${entry.dueAt}).`,
+      emailTo: host?.email,
+      link: buildBookingDeepLink("host", bSnap.id, "commissions"),
+      bookingId: bSnap.id,
+      dedupeKey: `commission_accrued:host:${bSnap.id}`,
     });
   }
 
@@ -6197,7 +6427,15 @@ export function submitStayConfirmation(
       );
     }
 
-    if (b.status === "completed" && outcome === "confirmed") {
+    const alreadyVerifiedCompleted =
+      b.status === "completed" &&
+      (b.hostStayConfirmation === "confirmed" || Boolean(b.stayVerifiedAt));
+    const isUnverifiedAutoCompleted =
+      b.status === "completed" &&
+      !b.stayVerifiedAt &&
+      b.hostStayConfirmation !== "confirmed";
+
+    if (alreadyVerifiedCompleted && outcome === "confirmed") {
       idempotent = true;
       updated = b;
       return s;
@@ -6210,15 +6448,15 @@ export function submitStayConfirmation(
     if (
       b.status === "cancelled" ||
       b.status === "rejected" ||
-      b.status === "completed" ||
-      b.status === "no_show"
+      b.status === "no_show" ||
+      (b.status === "completed" && !isUnverifiedAutoCompleted)
     ) {
       throw new Error("Це бронювання вже закрито.");
     }
     if (b.status === "pending" || b.status === "awaiting_payment") {
       throw new Error("Підтвердити проживання можна лише після підтвердження бронювання.");
     }
-    if (refDate < b.to) {
+    if (refDate < b.to && !hasCheckoutTimePassed(b, refDate)) {
       throw new Error("Підтвердити підсумок проживання можна лише після настання дати виїзду.");
     }
 
@@ -6237,24 +6475,30 @@ export function submitStayConfirmation(
         },
         ts,
       );
-      events = appendBookingEvent(
-        events,
-        {
-          type: "stay_completed",
-          actorRole: "system",
-          actorName: "ROVVELA",
-          note: "Бронювання завершено після підтвердження власником",
-        },
-        ts,
-      );
+      if (b.status !== "completed") {
+        events = appendBookingEvent(
+          events,
+          {
+            type: "stay_completed",
+            actorRole: "system",
+            actorName: "ROVVELA",
+            note: "Бронювання завершено після підтвердження власником",
+          },
+          ts,
+        );
+      }
 
       // Direct guest-to-owner payment is coordinated directly between parties;
       // never auto-mutate paymentStatus or hostPaymentStatus on stay confirmation.
       updated = {
         ...b,
         status: "completed",
+        completedAt: b.completedAt ?? ts,
         hostStayConfirmation: "confirmed",
         hostStayConfirmedAt: ts,
+        stayVerifiedAt: ts,
+        stayVerifiedBy: "host",
+        commissionEligible: true,
         ...(cleanNote ? { hostStayNote: cleanNote } : {}),
         lifecycleEvents: events,
       };
@@ -6309,6 +6553,7 @@ export function submitStayConfirmation(
       status: "no_show",
       hostStayConfirmation: "no_show",
       hostStayConfirmedAt: ts,
+      commissionEligible: false,
       ...(cleanNote ? { hostStayNote: cleanNote } : {}),
       lifecycleEvents: events,
     };
@@ -6558,9 +6803,18 @@ export function resolveBookingDispute(
         : undefined;
     const actorUser = currentUser(s);
     // Never auto-set paymentStatus = "paid" or hostPaymentStatus = "owner_confirmed".
+    // Explicitly lock commissionEligible so subsequent Cron runs NEVER override admin's accrueCommission = false decision!
     updated = {
       ...b,
       status: finalStatus,
+      ...(finalStatus === "completed" ? { completedAt: b.completedAt ?? ts } : {}),
+      commissionEligible: Boolean(canAccrueForStatus && shouldAccrue),
+      ...(canAccrueForStatus && shouldAccrue
+        ? {
+            stayVerifiedAt: b.stayVerifiedAt ?? ts,
+            stayVerifiedBy: b.stayVerifiedBy ?? ("admin" as const),
+          }
+        : {}),
       ...((finalStatus === "cancelled" || finalStatus === "no_show") &&
       (b.hostPaymentStatus === "awaiting_onsite" || b.hostPaymentStatus === "disputed")
         ? { hostPaymentStatus: "unconfirmed" as const }
@@ -8233,15 +8487,28 @@ export function setHostBookingRestriction(
 }
 
 /**
- * Scheduled / manual automation cycle for:
- * 1) Upcoming check-in reminders (traveler & host).
- * 2) Post-checkout stay confirmation requests (confirmed/checked_in -> awaiting_stay_confirmation + deadline).
- * 3) Reminders for unanswered stay confirmations.
- * 4) Escalating unanswered stays past deadline to "needs_review" (NEVER auto-completing from silence!).
- * 5) Commission due-date reminders, overdue transition, overdue reminders, and restricting NEW bookings
- *    for hosts with overdue debt beyond `overdueRestrictionDays` (never cancelling confirmed bookings).
+ * Scheduled / manual automation cycle (Instant Booking & Automatic Stay Completion):
+ *
+ * Strictly separated, guarded operations:
+ *   Operation A: Auto-complete ended stays whose check-out date + check-out time (timezone-aware)
+ *                has passed and which have NO open dispute/issue/no-show/cancellation.
+ *                Automatically moves them into History and sends deduplicated completion notices
+ *                to BOTH traveler and owner.
+ *   Operation B: Guarded ROVVELA commission accrual for completed stays (once per booking, strictly
+ *                skipped if open dispute/issue/no-show/cancelled/demo/test/already accrued;
+ *                commission notification goes to OWNER ONLY).
+ *   Operation C: Upcoming check-in reminders (1 day before check-in).
+ *   Operation D: Commission due-date reminders, overdue status updates, and restricting NEW bookings
+ *                for hosts with prolonged overdue commission debt.
+ *
+ * Accepts either an ISO date string ("YYYY-MM-DD"), an ISO timestamp ("YYYY-MM-DDTHH:mm:ssZ"), or a Date.
+ * Idempotent and resilient to retries / missed runs.
  */
-export function runStayAndCommissionAutomation(referenceDateIso?: string): {
+export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Date): {
+  autoCompletedStays: number;
+  commissionsAccrued: number;
+  skippedDisputed: number;
+  skippedUnverified: number;
   checkInReminders: number;
   stayConfirmationRequested: number;
   stayConfirmationReminders: number;
@@ -8251,13 +8518,34 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
   overdueNotices: number;
   hostsRestricted: number;
 } {
-  const refDate =
-    referenceDateIso && isValidISODate(referenceDateIso)
-      ? referenceDateIso
-      : toISODate(new Date());
+  let refDate: string;
+  let refNow: Date | string;
+  if (referenceNowOrDate instanceof Date) {
+    refNow = referenceNowOrDate;
+    refDate = toISODate(referenceNowOrDate);
+  } else if (typeof referenceNowOrDate === "string" && referenceNowOrDate.trim()) {
+    const trimmed = referenceNowOrDate.trim();
+    if (isValidISODate(trimmed)) {
+      refDate = trimmed;
+      refNow = `${trimmed}T23:59:59.999Z`;
+    } else if (Number.isFinite(Date.parse(trimmed))) {
+      refNow = new Date(Date.parse(trimmed));
+      refDate = refNow.toISOString().slice(0, 10);
+    } else {
+      refNow = new Date();
+      refDate = toISODate(refNow);
+    }
+  } else {
+    refNow = new Date();
+    refDate = toISODate(refNow);
+  }
   const ts = now();
 
   const summary = {
+    autoCompletedStays: 0,
+    commissionsAccrued: 0,
+    skippedDisputed: 0,
+    skippedUnverified: 0,
     checkInReminders: 0,
     stayConfirmationRequested: 0,
     stayConfirmationReminders: 0,
@@ -8282,7 +8570,6 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
   }[] = [];
 
   setState((s) => {
-    const windowDays = Math.max(1, Number(s.settings.stayConfirmationWindowDays ?? 5));
     const restrictDays = Math.max(1, Number(s.settings.overdueRestrictionDays ?? 14));
     const existingNotifs = s.notifications ?? [];
     const hasEventForBooking = (role: Role, event: string, bookingId: string, dedupeKey?: string) =>
@@ -8298,13 +8585,16 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
 
     const tomorrowIso = addDays(refDate, 1);
 
-    const nextBookings = s.bookings.map((b) => {
+    // =========================================================================
+    // Operation A: Automatic Stay Completion (and upcoming check-in reminders)
+    // =========================================================================
+    const afterCompletionBookings = s.bookings.map((b) => {
       if (b.isTest) return b;
       const title = listingTitleOf(b.listingId);
       const traveler = userOf(b.travelerId, b.travelerUid);
       const host = userOf(b.hostId, b.hostUid);
 
-      // 1) Upcoming stay reminder 1 day before check-in (no check-in confirmation prompts)
+      // C) Upcoming stay reminder 1 day before check-in
       if (b.status === "confirmed" && b.from === tomorrowIso) {
         if (
           !hasEventForBooking(
@@ -8321,7 +8611,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             role: "traveler",
             event: "checkin_reminder",
             title: `Нагадування про заїзд (${b.id})`,
-            body: `Ваш заїзд у «${title}» заплановано на ${b.from}. Оплата проживання (${b.total} ${b.currency ?? "UAH"}) здійснюється безпосередньо власнику за вашою домовленістю.`,
+            body: `Ваш заїзд у «${title}» заплановано на ${b.from}. Оплата проживання (${b.total} ${b.currency ?? "UAH"}) здійснюється безпосередньо власнику.`,
             ...(traveler?.email ? { emailTo: traveler.email } : {}),
             link: buildBookingDeepLink("traveler", b.id),
             bookingId: b.id,
@@ -8337,7 +8627,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
             role: "host",
             event: "checkin_reminder",
             title: `Найближчий заїзд гостя (${b.id})`,
-            body: `Гість заїжджає в «${title}» ${b.from}. Після дати виїзду (${b.to}) підтвердьте в кабінеті власника, чи відбулося проживання.`,
+            body: `Гість заїжджає в «${title}» ${b.from}. Бронювання завершиться автоматично після часу виїзду (${b.to}, ${b.checkOutTime ?? "12:00"}).`,
             ...(host?.email ? { emailTo: host.email } : {}),
             link: buildBookingDeepLink("host", b.id),
             bookingId: b.id,
@@ -8346,78 +8636,157 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
         }
       }
 
-      // 2) Post-checkout: transition to awaiting_stay_confirmation & notify owner ONLY
-      //    (NEVER auto-complete or auto-accrue commission!)
-      if ((b.status === "confirmed" || b.status === "checked_in") && b.to <= refDate) {
-        const deadline = addDays(b.to, windowDays);
-        summary.stayConfirmationRequested += 1;
-        pendingNotifications.push({
-          userId: b.hostId,
-          userUid: b.hostUid ?? b.hostId,
-          role: "host",
-          event: "stay_confirmation_request",
-          title: `Підтвердіть проживання (${b.id})`,
-          body: `Дата виїзду за бронюванням «${title}» (${b.to}) настала. Позначте в кабінеті власника, чи відбулося проживання.`,
-          ...(host?.email ? { emailTo: host.email } : {}),
-          link: buildBookingDeepLink("host", b.id),
-          bookingId: b.id,
-          dedupeKey: `stay_confirmation_request:host:${b.id}`,
-        });
+      // A) Auto-complete stays after check-out date + check-out time in listing timezone
+      //    Never auto-completes cancelled, rejected, no_show, needs_review, or disputed bookings.
+      if (
+        (b.status === "confirmed" ||
+          b.status === "checked_in" ||
+          b.status === "awaiting_stay_confirmation") &&
+        hasCheckoutTimePassed(b, refNow)
+      ) {
+        if (hasOpenBookingIssueOrDispute(b)) {
+          summary.skippedDisputed += 1;
+          return b;
+        }
+
+        summary.autoCompletedStays += 1;
+        if (
+          !hasEventForBooking(
+            "traveler",
+            "booking_completed",
+            b.id,
+            `booking_completed:traveler:${b.id}`,
+          )
+        ) {
+          pendingNotifications.push({
+            userId: b.travelerId,
+            userUid: b.travelerUid ?? b.travelerId,
+            role: "traveler",
+            event: "booking_completed",
+            title: `Проживання ${b.id} завершено`,
+            body: `Ваше проживання в «${title}» (${b.from} — ${b.to}) автоматично завершено та перенесено в історію. Дякуємо за подорож з ROVVELA — ви можете залишити відгук.`,
+            ...(traveler?.email ? { emailTo: traveler.email } : {}),
+            link: buildBookingDeepLink("traveler", b.id),
+            bookingId: b.id,
+            dedupeKey: `booking_completed:traveler:${b.id}`,
+          });
+        }
+        if (
+          !hasEventForBooking("host", "booking_completed", b.id, `booking_completed:host:${b.id}`)
+        ) {
+          pendingNotifications.push({
+            userId: b.hostId,
+            userUid: b.hostUid ?? b.hostId,
+            role: "host",
+            event: "booking_completed",
+            title: `Проживання ${b.id} завершено`,
+            body: `Бронювання «${title}» (${b.from} — ${b.to}) автоматично завершено після часу виїзду та перенесено в історію.`,
+            ...(host?.email ? { emailTo: host.email } : {}),
+            link: buildBookingDeepLink("host", b.id),
+            bookingId: b.id,
+            dedupeKey: `booking_completed:host:${b.id}`,
+          });
+        }
+
         return {
           ...b,
-          status: "awaiting_stay_confirmation" as BookingStatus,
-          stayConfirmationRequestedAt: ts,
-          stayConfirmationDeadline: deadline,
+          status: "completed" as BookingStatus,
+          completedAt: b.completedAt ?? ts,
+          autoCompletedAt: b.autoCompletedAt ?? ts,
           lifecycleEvents: appendBookingEvent(
             b.lifecycleEvents,
             {
-              type: "stay_confirmation_requested",
+              type: "stay_auto_completed",
               actorRole: "system",
               actorName: "ROVVELA",
-              note: "Очікується підтвердження власника після дати виїзду",
+              note: `Проживання автоматично завершено після часу виїзду (${b.to} ${b.checkOutTime ?? "12:00"})`,
             },
             ts,
           ),
         };
       }
 
-      // 3) Awaiting owner confirmation: send one deduplicated reminder to host ONLY.
-      //    NEVER escalate to needs_review/dispute and NEVER auto-accrue commission.
-      if (b.status === "awaiting_stay_confirmation") {
+      return b;
+    });
+
+    // =========================================================================
+    // Operation B (Separate & Guarded): Commission accrual ONLY for VERIFIED completed stays
+    // =========================================================================
+    let stateAfterCommission: AppState = {
+      ...s,
+      bookings: afterCompletionBookings,
+    };
+
+    const finalBookings = stateAfterCommission.bookings.map((b) => {
+      if (b.isTest || b.status !== "completed" || hasOpenBookingIssueOrDispute(b)) {
+        return b;
+      }
+      if (b.commissionEligible === false) {
+        return b;
+      }
+      const alreadyHasCommission = (stateAfterCommission.commissionEntries ?? []).some(
+        (c) => c.bookingId === b.id,
+      );
+      if (alreadyHasCommission) {
+        return b;
+      }
+      if (!isBookingVerifiedForCommission(b)) {
+        summary.skippedUnverified += 1;
+        return b;
+      }
+      const accrued = accrueCommissionInState(stateAfterCommission, b, refNow);
+      stateAfterCommission = accrued.nextState;
+      if (accrued.createdEntry) {
+        const entry = accrued.createdEntry;
+        summary.commissionsAccrued += 1;
+        const title = listingTitleOf(b.listingId);
+        const host = userOf(b.hostId, b.hostUid);
         if (
-          (b.hostStayConfirmation ?? "pending") === "pending" &&
           !hasEventForBooking(
             "host",
-            "stay_confirmation_reminder",
+            "commission_accrued",
             b.id,
-            `stay_confirmation_reminder:host:${b.id}`,
+            `commission_accrued:host:${b.id}`,
           )
         ) {
-          summary.stayConfirmationReminders += 1;
           pendingNotifications.push({
             userId: b.hostId,
             userUid: b.hostUid ?? b.hostId,
             role: "host",
-            event: "stay_confirmation_reminder",
-            title: `Нагадування: підтвердіть проживання (${b.id})`,
-            body: `Будь ласка, позначте в кабінеті власника, чи відбулося проживання в «${title}» (${b.from} — ${b.to}).`,
+            event: "commission_accrued",
+            title: `Нараховано комісію за ${b.id}`,
+            body: `Проживання в «${title}» завершено. Нараховано комісію ROVVELA ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%). Перейдіть у розділ «Взаєморозрахунки» (сплатити до ${entry.dueAt}).`,
             ...(host?.email ? { emailTo: host.email } : {}),
-            link: buildBookingDeepLink("host", b.id),
+            link: buildBookingDeepLink("host", b.id, "commissions"),
             bookingId: b.id,
-            dedupeKey: `stay_confirmation_reminder:host:${b.id}`,
+            dedupeKey: `commission_accrued:host:${b.id}`,
           });
         }
+        return {
+          ...b,
+          lifecycleEvents: appendBookingEvent(
+            b.lifecycleEvents,
+            {
+              type: "commission_accrued",
+              actorRole: "system",
+              actorName: "ROVVELA",
+              note: `Нараховано комісію ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%)`,
+            },
+            ts,
+          ),
+        };
       }
-
       return b;
     });
 
-    // 5) Commission due-date reminders & overdue status updates (strictly deduplicated)
+    // =========================================================================
+    // Operation D: Commission due-date reminders, overdue & host restrictions
+    // =========================================================================
     const hostsToRestrict = new Set<string>();
     const reminderCutoff = addDays(refDate, 3);
     const restrictionCutoff = addDays(refDate, -restrictDays);
 
-    const nextEntries = (s.commissionEntries ?? []).map((entry) => {
+    const nextEntries = (stateAfterCommission.commissionEntries ?? []).map((entry) => {
       const remaining = Math.max(0, entry.commissionAmount - entry.paidAmount);
       if (
         remaining <= 0 ||
@@ -8517,8 +8886,8 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
     });
 
     return {
-      ...s,
-      bookings: nextBookings,
+      ...stateAfterCommission,
+      bookings: finalBookings,
       commissionEntries: nextEntries,
       users: nextUsers,
     };
@@ -8529,7 +8898,7 @@ export function runStayAndCommissionAutomation(referenceDateIso?: string): {
   }
 
   if (canWriteSupabase() && authSession.isAdmin) {
-    void persistRunStayAndCommissionAutomation(refDate).catch(() => {});
+    void triggerAutomationRunRemote(refDate).catch(() => {});
   }
 
   return summary;

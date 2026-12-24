@@ -216,7 +216,7 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     // Calendar is immediately locked against overlapping bookings
     expect(bookingIssue(listing, getState().bookings, from, to, 2)).not.toBe("");
     expect(() => createBooking(listing.id, addDays(from, 1), addDays(to, 1), 2)).toThrow(
-      /заброньовано/,
+      /зайняті|заброньовано/,
     );
 
     // Host marks check-in and updates direct payment status
@@ -282,37 +282,52 @@ describe("ROVVELA Direct-to-Owner Business Model, Automated Booking, Stay Verifi
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === bid)).toHaveLength(1);
   });
 
-  it("4. keeps unanswered post-checkout bookings in awaiting_stay_confirmation without auto-completing, accruing commission, or escalating to disputes", () => {
+  it("4. auto-completes eligible stays after check-out time, accrues commission strictly once, and blocks auto-completion when a dispute is open", () => {
     const host = getState().users.find((u) => u.role === "host")!;
     const listing = getState().listings.find((l) => l.status === "published" && l.hostId === host.id)!;
 
     setRole("traveler");
-    const fromSilent = addDays(toISODate(new Date()), 55);
-    const toSilent = addDays(toISODate(new Date()), 57);
-    const bSilent = createBooking(listing.id, fromSilent, toSilent, 2);
+    const fromAuto = addDays(toISODate(new Date()), 55);
+    const toAuto = addDays(toISODate(new Date()), 57);
+    const bAuto = createBooking(listing.id, fromAuto, toAuto, 2);
 
-    // Run automation on checkout date -> transitions to awaiting_stay_confirmation & notifies owner only
-    const afterCheckout = runStayAndCommissionAutomation(toSilent);
-    expect(afterCheckout.stayConfirmationRequested).toBeGreaterThanOrEqual(1);
-    expect(getState().bookings.find((b) => b.id === bSilent)?.status).toBe("awaiting_stay_confirmation");
-    expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bSilent)).toBe(false);
+    // Before check-out time -> bAuto NOT completed, zero commission
+    runStayAndCommissionAutomation(`${toAuto}T06:00:00.000Z`);
+    expect(getState().bookings.find((b) => b.id === bAuto)?.status).toBe("confirmed");
+    expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bAuto)).toBe(false);
+
+    // After check-out time -> Event A auto-completes stay; Event B waits for verified stay proof (0 commission yet!)
+    const afterCheckout = runStayAndCommissionAutomation(`${toAuto}T23:00:00.000Z`);
+    expect(afterCheckout.autoCompletedStays).toBeGreaterThanOrEqual(1);
+    expect(afterCheckout.commissionsAccrued).toBe(0);
+    expect(getState().bookings.find((b) => b.id === bAuto)?.status).toBe("completed");
+    expect(
+      (getState().commissionEntries ?? []).filter((c) => c.bookingId === bAuto),
+    ).toHaveLength(0);
     expect(
       getState().notifications.some(
-        (n) => n.bookingId === bSilent && n.role === "host" && n.event === "stay_confirmation_request",
+        (n) => n.bookingId === bAuto && n.role === "host" && n.event === "booking_completed",
       ),
     ).toBe(true);
     expect(
       getState().notifications.some(
-        (n) => n.bookingId === bSilent && n.role === "traveler" && n.event === "stay_confirmation_request",
+        (n) => n.bookingId === bAuto && n.role === "traveler" && n.event === "booking_completed",
       ),
-    ).toBe(false);
+    ).toBe(true);
 
-    // Run automation past deadline -> stays awaiting_stay_confirmation (NO auto-commission, NO needs_review dispute)
-    const pastWindowDate = addDays(toSilent, 6);
-    const afterDeadline = runStayAndCommissionAutomation(pastWindowDate);
-    expect(afterDeadline.escalatedToReview).toBe(0);
-    expect(getState().bookings.find((b) => b.id === bSilent)?.status).toBe("awaiting_stay_confirmation");
-    expect((getState().commissionEntries ?? []).some((c) => c.bookingId === bSilent)).toBe(false);
+    // Event B: Owner verifies actual stay -> accrues commission strictly once
+    setRole("host");
+    submitStayConfirmation(bAuto, "host", "confirmed", { referenceDate: toAuto });
+    expect(
+      (getState().commissionEntries ?? []).filter((c) => c.bookingId === bAuto),
+    ).toHaveLength(1);
+
+    // Repeat run -> idempotent, zero duplicate commissions
+    const repeatRun = runStayAndCommissionAutomation(addDays(toAuto, 6));
+    expect(repeatRun.autoCompletedStays).toBe(0);
+    expect(
+      (getState().commissionEntries ?? []).filter((c) => c.bookingId === bAuto),
+    ).toHaveLength(1);
   });
 
   it("5. resolves commission rate hierarchy (listing > host > category > global > 10%) strictly for future bookings only with immutable rate history", () => {

@@ -69,8 +69,8 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     const pendingModeration = app.listings.filter(
       (l) => !isListingDeleted(l) && l.status === "pending",
     ).length;
-    const awaitingOwnerConfirm = app.bookings.filter(
-      (b) => !b.isTest && b.status === "awaiting_stay_confirmation",
+    const openDisputes = app.bookings.filter(
+      (b) => !b.isTest && b.status === "needs_review",
     ).length;
     const unpaidComm = (app.commissionEntries ?? []).filter(
       (c) => !c.isTest && c.status !== "paid" && c.status !== "waived",
@@ -78,7 +78,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
     const pendingClaims = getCommissionSettlementClaims(app).filter(
       (cl) => cl.status === "pending_review",
     ).length;
-    return { pendingModeration, awaitingOwnerConfirm, unpaidComm: unpaidComm + pendingClaims };
+    return { pendingModeration, openDisputes, unpaidComm: unpaidComm + pendingClaims };
   }, [app]);
 
   const navItems: AdminNavItem[] = [
@@ -103,7 +103,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       label: t("admin.nav.bookings"),
       shortLabel: t("admin.nav.bookingsShort"),
       icon: CalendarCheck,
-      badge: badges.awaitingOwnerConfirm || undefined,
+      badge: badges.openDisputes || undefined,
     },
     {
       to: "/control/users",

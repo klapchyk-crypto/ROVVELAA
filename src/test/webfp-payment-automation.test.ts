@@ -252,11 +252,9 @@ describe("WebFP (WayForPay) Full Payment Automation — 13 Required Scenarios", 
     expect(blockedOnline.status).toBe(410);
     expect(blockedOnline.data["code"]).toBe("STAY_ONLINE_PAYMENTS_DISABLED");
 
-    const bookingId = createBooking(listing.id, from, to, 2, {
-      initialStatus: "pending",
-    });
+    const bookingId = createBooking(listing.id, from, to, 2);
     const booking = getState().bookings.find((b) => b.id === bookingId)!;
-    expect(booking.status).toBe("pending");
+    expect(booking.status).toBe("confirmed");
     expect(booking.paymentStatus).toBe("unpaid");
 
     const createRes = await createServerOrder({
@@ -391,9 +389,9 @@ describe("WebFP (WayForPay) Full Payment Automation — 13 Required Scenarios", 
     const order = statusRes.data["order"] as JsonMap;
     expect(order["status"]).toBe("failed");
 
-    // pending legacy booking does NOT block dates for other bookings
-    expect(getState().bookings.find((b) => b.id === bookingId)?.status).toBe("pending");
-    expect(bookingIssue(listing, getState().bookings, from, to, 2)).toBe("");
+    // Payment order stays failed and paymentStatus remains unpaid
+    expect(getState().bookings.find((b) => b.id === bookingId)?.status).toBe("confirmed");
+    expect(getState().bookings.find((b) => b.id === bookingId)?.paymentStatus).toBe("unpaid");
   });
 
   // 3. Duplicate webhook replay -> idempotent, no duplicate ledger entries
@@ -503,7 +501,7 @@ describe("WebFP (WayForPay) Full Payment Automation — 13 Required Scenarios", 
     const order = checkRes.data["order"] as JsonMap;
     expect(order["status"]).toBe("pending");
     expect(order["webhookVerified"]).toBe(false);
-    expect(getState().bookings.find((b) => b.id === bookingId)?.status).toBe("pending");
+    expect(getState().bookings.find((b) => b.id === bookingId)?.paymentStatus).toBe("unpaid");
   });
 
   // 5. Retry payment after failure succeeds with fresh orderReference; retry on already-paid returns 409

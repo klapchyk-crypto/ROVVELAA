@@ -3,14 +3,12 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
-  Check,
   ExternalLink,
   Pause,
   Pencil,
   Play,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -32,8 +30,6 @@ import {
   hostPause,
   isHostOfRecord,
   isOwnerOfListing,
-  rejectBooking,
-  setBookingStatus,
   startNewDraft,
   useApp,
   useAuthSession,
@@ -74,11 +70,6 @@ export function HostHomePage() {
     [myBookings, myCommissions],
   );
 
-  const pendingRequests = useMemo(
-    () => myBookings.filter((b) => b.status === "pending"),
-    [myBookings],
-  );
-
   const upcomingCheckIns = useMemo(
     () =>
       myBookings
@@ -88,32 +79,9 @@ export function HostHomePage() {
     [myBookings],
   );
 
-  const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
-
   const handleAdd = () => {
     startNewDraft();
     void navigate({ to: "/host/add" });
-  };
-
-  const handleConfirm = (bookingId: string) => {
-    try {
-      setBookingStatus(bookingId, "confirmed");
-      toast.success("Бронювання підтверджено");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося підтвердити");
-    }
-  };
-
-  const handleReject = (bookingId: string) => {
-    try {
-      rejectBooking(bookingId, rejectReason.trim() || "Обрані дати недоступні");
-      setRejectingId(null);
-      setRejectReason("");
-      toast.success("Запит відхилено");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не вдалося відхилити");
-    }
   };
 
   const firstName =
@@ -191,17 +159,14 @@ export function HostHomePage() {
           {
             label: t("host.home.kpiUpcoming"),
             value: String(summary.upcomingCount + summary.activeStaysCount),
-            sub:
-              summary.awaitingConfirmationCount > 0
-                ? `Очікують підтвердження: ${summary.awaitingConfirmationCount}`
-                : `Запитів на розгляд: ${pendingRequests.length}`,
+            sub: "Підтверджені миттєвим бронюванням",
             tone: "text-neutral-950",
           },
           {
-            label: t("host.home.kpiPending"),
-            value: String(pendingRequests.length),
+            label: "Завершені проживання",
+            value: String(summary.completedCount),
             sub: `Усього бронювань: ${myBookings.length}`,
-            tone: pendingRequests.length > 0 ? "text-amber-700" : "text-neutral-950",
+            tone: "text-neutral-950",
           },
           {
             label: t("host.home.kpiCommissionDue"),
@@ -232,92 +197,6 @@ export function HostHomePage() {
           </div>
         ))}
       </div>
-
-      {/* Actionable Pending Requests */}
-      {pendingRequests.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold text-neutral-950">
-              Нові запити на бронювання ({pendingRequests.length})
-            </h2>
-            <Link to="/host/bookings" className="text-sm font-medium text-[#0F4C45] hover:underline">
-              Усі бронювання
-            </Link>
-          </div>
-          <div className="divide-y divide-neutral-200/80 overflow-hidden rounded-3xl border border-amber-200/70 bg-white/90 shadow-xs">
-            {pendingRequests.slice(0, 5).map((b) => {
-              const listing = myListings.find((l) => l.id === b.listingId);
-              const guest = app.users.find(
-                (u) => u.id === b.travelerId || (b.travelerUid && u.uid === b.travelerUid),
-              );
-              return (
-                <div key={b.id} className="space-y-3 p-5">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="font-display text-base font-semibold text-neutral-950">
-                        {listing?.title ?? "Об'єкт"}
-                      </p>
-                      <p className="mt-0.5 text-sm text-neutral-600 tabular-nums">
-                        {guest?.name ?? "Гість"} · {fmtRange(b.from, b.to)} · {b.guests} гост. ·{" "}
-                        <span className="font-semibold text-neutral-950">{money(b.total)}</span>
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => handleConfirm(b.id)}
-                        className="h-10 rounded-xl bg-[#0F4C45] px-4 text-white hover:bg-[#0B3B35]"
-                      >
-                        <Check className="size-4" /> Підтвердити
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setRejectingId(b.id)}
-                        className="h-10 rounded-xl border-red-200 text-red-700 hover:bg-red-50"
-                      >
-                        <X className="size-4" /> Відхилити
-                      </Button>
-                    </div>
-                  </div>
-                  {rejectingId === b.id && (
-                    <div className="flex flex-col gap-2 rounded-2xl bg-red-50/70 p-3 sm:flex-row">
-                      <Input
-                        value={rejectReason}
-                        onChange={(e) => setRejectReason(e.target.value)}
-                        placeholder="Причина відхилення (напр. дати вже зайняті)"
-                        className="h-10 rounded-xl bg-white"
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => handleReject(b.id)}
-                          className="h-10 rounded-xl"
-                        >
-                          Підтвердити
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setRejectingId(null)}
-                          className="h-10 rounded-xl"
-                        >
-                          Скасувати
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* Upcoming Check-ins */}
       {upcomingCheckIns.length > 0 && (

@@ -57,11 +57,13 @@ describe('Stage 1 demo integration',()=>{
  });
  it('hides disabled categories and regions from travel',()=>{const l=getState().listings[0];if(!l)throw new Error('Missing fixture');expect(isVisibleToTravelers({...l,status:'published'},[l.category],[])).toBe(false);expect(isVisibleToTravelers({...l,status:'published'},[],[l.region])).toBe(false)});
  it('creates an auto-confirmed booking on free dates and notifies its owner',()=>{const l=getState().listings[0];if(!l)throw new Error('Missing fixture');setState(s=>({...s,bookings:[],listings:s.listings.map(x=>x.id===l.id?{...x,status:'published',blockedDates:[]}:x)}));setRole('traveler');const id=createBooking(l.id,'2027-03-10','2027-03-20',1);expect(getState().bookings.find(b=>b.id===id)?.status).toBe('confirmed');expect(getState().notices[0]?.hostId).toBe(l.hostId)});
- it('prevents two overlapping pending requests from both being confirmed',()=>{
+ it('prevents overlapping bookings immediately via Instant Booking date locking',()=>{
   const l=getState().listings[0];if(!l)throw new Error('Missing fixture');
   setState(s=>({...s,bookings:[],listings:s.listings.map(x=>x.id===l.id?{...x,status:'published',blockedDates:[]}:x)}));
-  setRole('traveler');const first=createBooking(l.id,'2027-03-10','2027-03-20',1,{initialStatus:'pending'});const second=createBooking(l.id,'2027-03-12','2027-03-22',1,{initialStatus:'pending'});
-  setRole('host');setBookingStatus(first,'confirmed');expect(()=>setBookingStatus(second,'confirmed')).toThrow();expect(getState().bookings.find(b=>b.id===second)?.status).toBe('pending');
+  setRole('traveler');const first=createBooking(l.id,'2027-03-10','2027-03-20',1);
+  expect(getState().bookings.find(b=>b.id===first)?.status).toBe('confirmed');
+  expect(()=>createBooking(l.id,'2027-03-12','2027-03-22',1)).toThrow(/зайняті/i);
+  expect(getState().bookings).toHaveLength(1);
  });
  it('accrues commission only once on completed stays and never on cancelled bookings',()=>{
   const l=getState().listings[0];if(!l)throw new Error('Missing fixture');

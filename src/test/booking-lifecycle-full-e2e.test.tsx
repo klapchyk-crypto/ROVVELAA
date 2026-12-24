@@ -224,7 +224,7 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     setAuthVerifierForTests(null);
   });
 
-  it("enforces simplified 5-stage lifecycle: pending -> confirmed -> stay period -> awaiting owner -> completed with single UAH commission and strict future-stay block", () => {
+  it("enforces Instant Booking + automatic post-checkout stay completion lifecycle with single UAH commission and strict pre-checkout block", () => {
     const { hostId, travelerId, adminId, listingId } = seedParticipantsAndListing();
 
     // Listing-specific commission override (12%) verifies hierarchy (listing > host > category > global)
@@ -234,39 +234,24 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     const from = addDays(toISODate(new Date()), 5);
     const to = addDays(from, 3); // 3 nights * 2500 = 7500 UAH, 12% = 900 UAH
 
-    // Stage 1: Guest creates pending booking request
+    // Stage 1 (Instant Booking): Guest books free dates -> immediately confirmed, zero pending wait
     actAs("traveler", travelerId);
-    const bookingId = createBooking(listingId, from, to, 2, { initialStatus: "pending" });
+    const bookingId = createBooking(listingId, from, to, 2);
     let booking = getState().bookings.find((b) => b.id === bookingId)!;
-    expect(booking.status).toBe("pending");
+    expect(booking.status).toBe("confirmed");
     expect(computeBookingStage(booking, addDays(from, -2)).stageIndex).toBe(1);
     expect(booking.commissionPct).toBe(12);
     expect(booking.commission).toBe(900);
     expect(getState().commissionEntries).toHaveLength(0);
 
-    // Both guest and host receive deep-linked notifications
+    // Both guest and host receive deep-linked confirmation notifications
     const initNotifs = getState().notifications.filter((n) => n.bookingId === bookingId);
     expect(
       initNotifs.some((n) => n.role === "host" && n.link === `/host/bookings?booking=${bookingId}`),
     ).toBe(true);
     expect(
       initNotifs.some(
-        (n) => n.role === "traveler" && n.link === `/account/bookings?booking=${bookingId}`,
-      ),
-    ).toBe(true);
-
-    // Stage 2: Host confirms booking request -> guest notified with direct-payment details
-    actAs("host", hostId);
-    setBookingStatus(bookingId, "confirmed");
-    booking = getState().bookings.find((b) => b.id === bookingId)!;
-    expect(booking.status).toBe("confirmed");
-    expect(computeBookingStage(booking, addDays(from, -2)).stageIndex).toBe(2);
-    expect(computeBookingStage(booking, addDays(from, -2)).canOwnerConfirmStay).toBe(false);
-    expect(getState().commissionEntries).toHaveLength(0);
-    expect(
-      getState().notifications.some(
         (n) =>
-          n.bookingId === bookingId &&
           n.role === "traveler" &&
           n.event === "booking_confirmed" &&
           n.link === `/account/bookings?booking=${bookingId}`,
@@ -282,68 +267,30 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     expect(auto2.checkInReminders).toBe(0);
     expect(getState().notifications.length).toBe(notifCountAfterAuto1);
 
-    // Stage 3: Stay period (from <= today < to) — owner CANNOT complete future stay yet!
-    expect(computeBookingStage(booking, from).stageIndex).toBe(3);
-    expect(computeBookingStage(booking, from).canOwnerConfirmStay).toBe(false);
+    // Stage 2: Stay period (from <= today < to) — stay CANNOT complete before checkout time!
+    expect(computeBookingStage(booking, from).stageIndex).toBe(2);
+    actAs("host", hostId);
     expect(() =>
       confirmOwnerStayOutcome(bookingId, "completed", { referenceDate: from }),
     ).toThrow(/виїзду/i);
-    expect(() =>
-      confirmOwnerStayOutcome(bookingId, "no_show", { referenceDate: addDays(to, -1) }),
-    ).toThrow(/виїзду/i);
+    expect(runStayAndCommissionAutomation(`${to}T06:00:00.000Z`).autoCompletedStays).toBe(0);
     expect(getState().commissionEntries).toHaveLength(0);
 
-    // Stage 4: On checkout date -> automation transitions to awaiting_stay_confirmation & notifies ONLY owner
-    expect(computeBookingStage(booking, to).stageIndex).toBe(4);
-    expect(computeBookingStage(booking, to).canOwnerConfirmStay).toBe(true);
-    const autoCheckout = runStayAndCommissionAutomation(to);
-    expect(autoCheckout.stayConfirmationRequested).toBe(1);
-    expect(getState().bookings.find((b) => b.id === bookingId)?.status).toBe(
-      "awaiting_stay_confirmation",
-    );
-    expect(getState().commissionEntries).toHaveLength(0);
-    expect(
-      getState().notifications.some(
-        (n) =>
-          n.bookingId === bookingId &&
-          n.role === "host" &&
-          n.event === "stay_confirmation_request",
-      ),
-    ).toBe(true);
-    expect(
-      getState().notifications.some(
-        (n) =>
-          n.bookingId === bookingId &&
-          n.role === "traveler" &&
-          n.event === "stay_confirmation_request",
-      ),
-    ).toBe(false);
-
-    // Actor isolation: Guest and Admin CANNOT confirm stay on behalf of owner
-    actAs("traveler", travelerId);
-    expect(() =>
-      submitStayConfirmation(bookingId, "traveler", "confirmed", { referenceDate: to }),
-    ).toThrow();
-    expect(() =>
-      submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: to }),
-    ).toThrow();
-    actAs("admin", adminId);
-    expect(() =>
-      submitStayConfirmation(bookingId, "host", "confirmed", { referenceDate: to }),
-    ).toThrow();
-
-    // Stage 5: Owner clicks «Проживання відбулося» on checkout date -> completed + EXACTLY ONE commission
-    actAs("host", hostId);
-    const hostStay = confirmOwnerStayOutcome(bookingId, "completed", { referenceDate: to });
-    expect(hostStay.status).toBe("completed");
-    expect(hostStay.commissionAccrued).toBe(true);
+    // Stage 3: After check-out time passes -> Event A auto-completes stay, Event B waits for verified stay proof!
+    const autoDone = runStayAndCommissionAutomation(`${to}T23:00:00.000Z`);
+    expect(autoDone.autoCompletedStays).toBe(1);
+    expect(autoDone.commissionsAccrued).toBe(0);
+    expect(autoDone.skippedUnverified).toBe(1);
 
     booking = getState().bookings.find((b) => b.id === bookingId)!;
     expect(booking.status).toBe("completed");
-    expect(computeBookingStage(booking, to).stageIndex).toBe(5);
+    expect(computeBookingStage(booking, to).stageIndex).toBe(3);
     // Direct-to-owner payment must stay separate (NOT auto-marked paid/owner_confirmed)
     expect(booking.paymentStatus).not.toBe("paid");
     expect(booking.hostPaymentStatus).toBe("awaiting_onsite");
+    expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === bookingId)).toHaveLength(0);
+
+    // Event B: Owner confirms receiving direct payment (or confirms actual stay) -> accrues EXACTLY ONE commission!
     updateHostPaymentStatus(bookingId, "owner_confirmed", "Отримано готівкою на місці");
     expect(getState().bookings.find((b) => b.id === bookingId)?.hostPaymentStatus).toBe(
       "owner_confirmed",
@@ -366,31 +313,32 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
       ),
     ).toBe(true);
 
-    // Repeating owner confirmation NEVER duplicates commission
-    const repeat = confirmOwnerStayOutcome(bookingId, "completed", {
-      referenceDate: addDays(to, 1),
-    });
-    expect(repeat.idempotent).toBe(true);
+    // Repeating automation NEVER duplicates completion or commission
+    const repeat = runStayAndCommissionAutomation(addDays(to, 2));
+    expect(repeat.autoCompletedStays).toBe(0);
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === bookingId)).toHaveLength(1);
   });
 
-  it("handles owner silence (no auto-commission, no dispute), owner no-show (0 commission, frees dates), guest cancel, and host reject", async () => {
+  it("handles automatic post-checkout completion, owner no-show (0 commission, frees dates), guest cancel, and host reject", async () => {
     const { hostId, travelerId, listingId } = seedParticipantsAndListing();
     const base = addDays(toISODate(new Date()), 2);
 
-    // Case A: Owner clicks neither button -> stays awaiting_stay_confirmation, NO auto-commission, NO needs_review dispute
+    // Case A: Standard stay passes check-out time -> Event A auto-completes; Event B accrues once verified
     actAs("traveler", travelerId);
-    const silentId = createBooking(listingId, base, addDays(base, 2), 2);
+    const autoId = createBooking(listingId, base, addDays(base, 2), 2);
     const checkoutDate = addDays(base, 2);
-    runStayAndCommissionAutomation(checkoutDate);
+    runStayAndCommissionAutomation(`${checkoutDate}T23:00:00.000Z`);
+    expect(getState().bookings.find((b) => b.id === autoId)?.status).toBe("completed");
+    expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === autoId)).toHaveLength(0);
+    // Host confirms actual stay -> accrues strictly ONE commission, idempotent across repeated runs
+    actAs("host", hostId);
+    confirmOwnerStayOutcome(autoId, "completed", { referenceDate: checkoutDate });
     const laterRun = runStayAndCommissionAutomation(addDays(checkoutDate, 10));
-    expect(laterRun.escalatedToReview).toBe(0);
-    expect(getState().bookings.find((b) => b.id === silentId)?.status).toBe(
-      "awaiting_stay_confirmation",
-    );
-    expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === silentId)).toHaveLength(0);
+    expect(laterRun.autoCompletedStays).toBe(0);
+    expect(getState().bookings.find((b) => b.id === autoId)?.status).toBe("completed");
+    expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === autoId)).toHaveLength(1);
 
-    // Case B: Owner clicks «Проживання не відбулося» with reason -> no_show, 0 commission, frees dates, logs reason
+    // Case B: Legacy/admin no-show outcome -> no_show, 0 commission, frees dates, logs reason
     actAs("traveler", travelerId);
     const noShowFrom = addDays(base, 10);
     const noShowTo = addDays(base, 12);
@@ -418,18 +366,16 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
       ),
     ).toBe("");
 
-    // Case C: Guest cancellation -> cancelled, 0 commission
+    // Case C: Guest cancellation -> cancelled, 0 commission, never auto-completes
     actAs("traveler", travelerId);
     const cancelId = createBooking(listingId, addDays(base, 15), addDays(base, 17), 2);
     await cancelBookingWithPolicyRefund(cancelId, "traveler", "Змінилися плани");
     expect(getState().bookings.find((b) => b.id === cancelId)?.status).toBe("cancelled");
     expect((getState().commissionEntries ?? []).filter((c) => c.bookingId === cancelId)).toHaveLength(0);
 
-    // Case D: Host rejects pending booking -> rejected, 0 commission
+    // Case D: Host rejects/cancels booking -> rejected, 0 commission
     actAs("traveler", travelerId);
-    const rejectId = createBooking(listingId, addDays(base, 20), addDays(base, 22), 2, {
-      initialStatus: "pending",
-    });
+    const rejectId = createBooking(listingId, addDays(base, 20), addDays(base, 22), 2);
     actAs("host", hostId);
     setBookingStatus(rejectId, "rejected", { reason: "Плановий ремонт" });
     expect(getState().bookings.find((b) => b.id === rejectId)?.status).toBe("rejected");
@@ -552,31 +498,32 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     expect(vercelConfig.crons?.some((c) => c.path === "/api/automation/run")).toBe(true);
   });
 
-  it("renders redesigned Airbnb-style UI across Guest, Host, and Admin cabinets with strict checkout-date gating and UK/RU/EN i18n", async () => {
+  it("renders streamlined Instant Booking UI across Guest, Host, and Admin cabinets with automatic completion, ZERO manual owner buttons, and UK/RU/EN i18n", async () => {
     const { hostId, travelerId, adminId, listingId } = seedParticipantsAndListing();
     const today = toISODate(new Date());
 
-    // Create 1 future confirmed booking + 2 bookings whose checkout date has already arrived
+    // Create 1 future confirmed booking + 1 booking that has passed checkout & auto-completed
     actAs("traveler", travelerId);
     const futureId = createBooking(listingId, addDays(today, 5), addDays(today, 7), 2);
     const pastDoneId = createBooking(listingId, addDays(today, 10), addDays(today, 12), 2);
-    const pastNoShowId = createBooking(listingId, addDays(today, 15), addDays(today, 17), 2);
 
-    // Move pastDoneId & pastNoShowId checkout dates into the past to simulate post-checkout state
+    // Move pastDoneId into the past and run automatic completion
     setState((s) => ({
       ...s,
-      bookings: s.bookings.map((b) => {
-        if (b.id === pastDoneId) {
-          return { ...b, from: addDays(today, -4), to: addDays(today, -1), status: "awaiting_stay_confirmation" };
-        }
-        if (b.id === pastNoShowId) {
-          return { ...b, from: addDays(today, -8), to: addDays(today, -5), status: "awaiting_stay_confirmation" };
-        }
-        return b;
-      }),
+      bookings: s.bookings.map((b) =>
+        b.id === pastDoneId
+          ? {
+              ...b,
+              from: addDays(today, -4),
+              to: addDays(today, -1),
+              checkoutAt: `${addDays(today, -1)}T09:00:00.000Z`,
+            }
+          : b,
+      ),
     }));
+    runStayAndCommissionAutomation(`${today}T12:00:00.000Z`);
 
-    // 1. Guest UI: opens future booking -> sees 5-step stepper & direct-payment info, ZERO commission card & ZERO check-in/stay/dispute buttons
+    // 1. Guest UI: opens future booking -> sees 3-step stepper & direct-payment info, ZERO commission card & ZERO legacy buttons
     const guestView = await renderAtPath(`/account/bookings?booking=${futureId}`, () =>
       actAs("traveler", travelerId),
     );
@@ -587,7 +534,6 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     expect(screen.queryByTestId(`host-stay-not-happened-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`traveler-confirm-checkin-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`traveler-confirm-stay-btn-${futureId}`)).toBeNull();
-    expect(screen.queryByText(/Відкрити спір/i)).toBeNull();
 
     // Verify RU and EN translations render cleanly on the live booking detail card without showing commission to traveler
     act(() => setLocale("ru"));
@@ -603,51 +549,37 @@ describe("ROVVELA Simplified 5-Stage Booking, Post-Checkout Owner Confirmation, 
     act(() => setLocale("uk"));
     guestView.unmount();
 
-    // 2. Host UI on FUTURE booking: outcome buttons MUST BE HIDDEN, calm checkout-date note shown instead
+    // 2. Host UI on active booking: calm automatic completion block shown, ZERO legacy Accept/Reject/Stay buttons
     const hostFutureView = await renderAtPath(`/host/bookings?booking=${futureId}`, () =>
       actAs("host", hostId),
     );
     expect(await screen.findByTestId(`booking-detail-${futureId}`)).toBeTruthy();
-    expect(screen.getByTestId(`host-before-checkout-note-${futureId}`)).toBeTruthy();
+    expect(screen.getByTestId(`booking-auto-lifecycle-${futureId}`)).toBeTruthy();
     expect(screen.queryByTestId(`host-stay-happened-btn-${futureId}`)).toBeNull();
     expect(screen.queryByTestId(`host-stay-not-happened-btn-${futureId}`)).toBeNull();
+    expect(screen.queryByTestId(`host-accept-request-${futureId}`)).toBeNull();
     hostFutureView.unmount();
 
-    // 3. Host UI on POST-CHECKOUT booking: clicks «Проживання відбулося» -> completed + single commission + Settlements link
+    // 3. Host UI on AUTO-COMPLETED booking: initially unverified (0 commission) -> host confirms actual stay -> single commission + Settlements link
     const hostDoneView = await renderAtPath(`/host/bookings?booking=${pastDoneId}`, () =>
       actAs("host", hostId),
     );
-    const stayHappenedBtn = await screen.findByTestId(`host-stay-happened-btn-${pastDoneId}`);
-    fireEvent.click(stayHappenedBtn);
-
-    await waitFor(() => {
-      expect(getState().bookings.find((b) => b.id === pastDoneId)?.status).toBe("completed");
-      expect(
-        (getState().commissionEntries ?? []).filter((c) => c.bookingId === pastDoneId),
-      ).toHaveLength(1);
+    expect(await screen.findByTestId(`booking-detail-${pastDoneId}`)).toBeTruthy();
+    expect(getState().bookings.find((b) => b.id === pastDoneId)?.status).toBe("completed");
+    expect(
+      (getState().commissionEntries ?? []).filter((c) => c.bookingId === pastDoneId),
+    ).toHaveLength(0);
+    const verifyBtn = await screen.findByTestId(`btn-confirm-actual-stay-${pastDoneId}`);
+    act(() => {
+      verifyBtn.click();
     });
+    expect(
+      (getState().commissionEntries ?? []).filter((c) => c.bookingId === pastDoneId),
+    ).toHaveLength(1);
     expect(await screen.findByTestId(`booking-settlements-link-${pastDoneId}`)).toBeTruthy();
     hostDoneView.unmount();
 
-    // 4. Host UI on second POST-CHECKOUT booking: clicks «Проживання не відбулося», enters reason -> no_show, 0 commission
-    const hostNoShowView = await renderAtPath(`/host/bookings?booking=${pastNoShowId}`, () =>
-      actAs("host", hostId),
-    );
-    const notHappenedBtn = await screen.findByTestId(`host-stay-not-happened-btn-${pastNoShowId}`);
-    fireEvent.click(notHappenedBtn);
-    const reasonInput = await screen.findByTestId(`host-no-show-reason-${pastNoShowId}`);
-    fireEvent.change(reasonInput, { target: { value: "Гість скасував в останній момент" } });
-    fireEvent.click(screen.getByTestId(`host-confirm-no-show-btn-${pastNoShowId}`));
-
-    await waitFor(() => {
-      expect(getState().bookings.find((b) => b.id === pastNoShowId)?.status).toBe("no_show");
-    });
-    expect(
-      (getState().commissionEntries ?? []).filter((c) => c.bookingId === pastNoShowId),
-    ).toHaveLength(0);
-    hostNoShowView.unmount();
-
-    // 5. Admin UI: opens deep-linked booking -> sees detail card & commission status, NO dispute resolution panel
+    // 4. Admin UI: opens deep-linked booking -> sees detail card & commission status, NO dispute resolution panel
     const adminView = await renderAtPath(`/control/bookings?booking=${pastDoneId}`, () =>
       actAs("admin", adminId),
     );

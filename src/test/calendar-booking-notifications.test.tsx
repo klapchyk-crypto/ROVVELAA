@@ -180,7 +180,7 @@ describe("ROVVELA Calendar, Pricing, Booking Workflow & Notifications", () => {
 
     // Overlapping d12 -> d14 MUST fail
     expect(() => createBooking(listing.id, futureDate(62), futureDate(64), 2)).toThrow(
-      /вже заброньовано/i,
+      /зайняті|вже заброньовано/i,
     );
 
     // Calendar helper confirms d10 is valid checkout for d08 even though d10 is booked

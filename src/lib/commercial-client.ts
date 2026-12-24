@@ -677,7 +677,10 @@ export async function calculateCommissionRemote(payload: {
   }
 }
 
-export async function triggerAutomationRunRemote(referenceDate?: string): Promise<{
+export async function triggerAutomationRunRemote(
+  referenceDate?: string,
+  referenceNow?: string,
+): Promise<{
   ok: boolean;
   mode?: string;
   result?: Record<string, unknown>;
@@ -687,10 +690,13 @@ export async function triggerAutomationRunRemote(referenceDate?: string): Promis
   if (IS_STATIC_SPA) {
     throw new Error("Серверна автоматизація недоступна у статичному режимі GitHub Pages.");
   }
+  const body: Record<string, string> = {};
+  if (referenceDate) body["referenceDate"] = referenceDate;
+  if (referenceNow) body["referenceNow"] = referenceNow;
   const res = await fetch("/api/automation/run", {
     method: "POST",
     headers: await buildAuthHeaders(),
-    body: JSON.stringify(referenceDate ? { referenceDate } : {}),
+    body: JSON.stringify(body),
   });
   const data = await readJsonSafely<{
     ok?: boolean;
@@ -707,6 +713,98 @@ export async function triggerAutomationRunRemote(referenceDate?: string): Promis
     ...(data.mode ? { mode: data.mode } : {}),
     ...(data.result ? { result: data.result } : {}),
     ...(data.note ? { note: data.note } : {}),
+  };
+}
+
+export interface InstantBookingRemoteResult {
+  ok: boolean;
+  persistedByServer: boolean;
+  bookingId?: string;
+  status?: "confirmed";
+  checkOutTime?: string;
+  timezone?: string;
+  checkoutAt?: string;
+  total?: number;
+  commission?: number;
+  commissionPct?: number;
+  nights?: number;
+  currency?: Currency;
+  conflict?: boolean;
+  error?: string;
+}
+
+/**
+ * Calls server-authoritative POST /api/bookings/instant for atomic double-booking protection.
+ * Returns `persistedByServer: false` ONLY when server API/DB is unavailable (404 / static SPA / 503 fallback),
+ * while strictly throwing on HTTP 400/401/403/409 validation, auth, or date-conflict rejections.
+ */
+export async function requestInstantBooking(payload: {
+  bookingId: string;
+  listingId: string;
+  from: string;
+  to: string;
+  guests: number;
+  paymentMethod?: "cash" | "card_to_owner" | "other_agreed";
+  isTest?: boolean;
+}): Promise<InstantBookingRemoteResult> {
+  if (IS_STATIC_SPA) {
+    return { ok: false, persistedByServer: false };
+  }
+  let res: Response;
+  try {
+    res = await fetch("/api/bookings/instant", {
+      method: "POST",
+      headers: await buildAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return { ok: false, persistedByServer: false };
+  }
+  const data = await readJsonSafely<{
+    ok?: boolean;
+    booking?: {
+      id?: string;
+      status?: "confirmed";
+      checkOutTime?: string;
+      timezone?: string;
+      checkoutAt?: string;
+      total?: number;
+      commission?: number;
+      commissionPct?: number;
+      nights?: number;
+      currency?: Currency;
+    };
+    conflict?: boolean;
+    fallbackAllowed?: boolean;
+    error?: string;
+  }>(res);
+  if (res.status === 404 || !data) {
+    return { ok: false, persistedByServer: false };
+  }
+  if (res.status === 503 && data.fallbackAllowed) {
+    return { ok: false, persistedByServer: false };
+  }
+  if (res.status === 409 || data.conflict) {
+    throw new Error(data.error || "Ці дати вже зайняті, оберіть інші дати.");
+  }
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || "Не вдалося виконати миттєве бронювання.");
+  }
+  return {
+    ok: true,
+    persistedByServer: true,
+    ...(data.booking?.id ? { bookingId: data.booking.id } : {}),
+    status: "confirmed",
+    ...(data.booking?.checkOutTime ? { checkOutTime: data.booking.checkOutTime } : {}),
+    ...(data.booking?.timezone ? { timezone: data.booking.timezone } : {}),
+    ...(data.booking?.checkoutAt ? { checkoutAt: data.booking.checkoutAt } : {}),
+    ...(typeof data.booking?.total === "number" ? { total: data.booking.total } : {}),
+    ...(typeof data.booking?.commission === "number" ? { commission: data.booking.commission } : {}),
+    ...(typeof data.booking?.commissionPct === "number"
+      ? { commissionPct: data.booking.commissionPct }
+      : {}),
+    ...(typeof data.booking?.nights === "number" ? { nights: data.booking.nights } : {}),
+    ...(data.booking?.currency ? { currency: data.booking.currency } : {}),
   };
 }
 
@@ -767,4 +865,5 @@ export async function requestAdminManageAction(payload: {
     ...(data.deleted ? { deleted: true } : {}),
   };
 }
+
 

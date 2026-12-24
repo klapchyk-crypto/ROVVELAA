@@ -387,12 +387,12 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     }
   });
 
-  it("runs complete Traveler pending request -> Host confirm/reject -> mutual stay confirmation -> commission accrual workflow", () => {
+  it("runs complete Traveler Instant Booking -> double-booking lock -> post-checkout completion -> commission accrual workflow", () => {
     const initial = getState();
     const listing = initial.listings.find((l) => l.status === "published");
     expect(listing).toBeTruthy();
 
-    // 1. Traveler submits booking request (pending owner confirmation)
+    // 1. Traveler creates an Instant Booking (immediately confirmed, dates locked)
     setState((s) => ({ ...s, role: "traveler" }));
     setAuthSessionForTests({
       uid: DEMO_ACCOUNT.traveler,
@@ -407,20 +407,16 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
       syncing: false,
     });
 
-    const b1Id = createBooking(listing!.id, "2027-07-10", "2027-07-13", 2, {
-      initialStatus: "pending",
-    });
-    expect(getState().bookings.find((b) => b.id === b1Id)?.status).toBe("pending");
+    const b1Id = createBooking(listing!.id, "2027-07-10", "2027-07-13", 2);
+    expect(getState().bookings.find((b) => b.id === b1Id)?.status).toBe("confirmed");
 
-    const b2Id = createBooking(listing!.id, "2027-07-11", "2027-07-14", 2, {
-      initialStatus: "pending",
-    });
-    expect(getState().bookings.find((b) => b.id === b2Id)?.status).toBe("pending");
+    // Overlapping booking attempt is rejected immediately
+    expect(() => createBooking(listing!.id, "2027-07-11", "2027-07-14", 2)).toThrow(/зайняті/i);
 
-    // Zero commission before confirmed completed stay
+    // Zero commission before completed stay
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b1Id)).toBe(false);
 
-    // 2. Host confirms first request -> locks dates, prevents confirming overlapping request, rejects second
+    // 2. Host context — before checkout date, completion is blocked with zero commission
     setState((s) => ({ ...s, role: "host" }));
     setAuthSessionForTests({
       uid: listing!.hostUid ?? listing!.hostId,
@@ -435,21 +431,10 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
       syncing: false,
     });
 
-    setBookingStatus(b1Id, "confirmed");
-    expect(getState().bookings.find((b) => b.id === b1Id)?.status).toBe("confirmed");
-
-    // Overlapping pending request cannot be confirmed while b1 holds the dates
-    expect(() => setBookingStatus(b2Id, "confirmed")).toThrow();
-
-    // Host rejects second request with reason
-    setBookingStatus(b2Id, "rejected", { reason: "Дати вже зайняті" });
-    expect(getState().bookings.find((b) => b.id === b2Id)?.status).toBe("rejected");
-
-    // 3. Before checkout date, owner stay confirmation is blocked with zero commission
     expect(() => submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: "2027-07-12" })).toThrow();
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b1Id)).toBe(false);
 
-    // 4. On checkout date, owner confirms stay -> completed + commission accrues once at admin-configured rate
+    // 3. On checkout date, stay completes -> commission accrues once at admin-configured rate
     const hostConfirm = submitStayConfirmation(b1Id, "host", "confirmed", { referenceDate: "2027-07-13" });
     expect(hostConfirm.status).toBe("completed");
     expect(hostConfirm.commissionAccrued).toBe(true);

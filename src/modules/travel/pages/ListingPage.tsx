@@ -40,7 +40,7 @@ import {
 } from "@/modules/shared/pricing";
 import {
   canUseTestMode,
-  createBooking,
+  createInstantBooking,
   getLockedBookingsForAvailability,
   isDemoListingRecord,
   loginWithGoogle,
@@ -264,18 +264,17 @@ function BookingCard({
     }
     setBusy(true);
     try {
-      const id = createBooking(listing.id, from, to, guests, {
-        initialStatus: "pending",
+      const { bookingId: id } = await createInstantBooking(listing.id, from, to, guests, {
         paymentMethod: selectedMethod,
         ...(effectiveIsTest ? { isTest: true } : {}),
       });
       toast.success(
         effectiveIsTest
-          ? `Тестову заявку ${id} (TEST) надіслано власнику`
-          : `Заявку на бронювання ${id} надіслано власнику`,
+          ? `Тестове бронювання ${id} (TEST) підтверджено автоматично`
+          : `Бронювання ${id} підтверджено`,
         {
           description:
-            "Очікуйте підтвердження власника. Після підтвердження дати закріпляться в календарі, оплата — безпосередньо власнику.",
+            "Дати автоматично закріплено в календарі. Оплата проживання здійснюється безпосередньо власнику.",
         },
       );
       await navigate({ to: "/account/bookings", search: { booking: id } as never });
@@ -452,11 +451,11 @@ function BookingCard({
         <span>
           {effectiveIsTest
             ? "Тестове бронювання (TEST) ізольоване від реальних фінансів і календаря гостей."
-            : "Заявка надсилається власнику на підтвердження. Після підтвердження дати закріплюються в календарі, а оплата проживання здійснюється безпосередньо власнику."}
+            : "Миттєве бронювання: вільні дати підтверджуються автоматично одразу після натискання кнопки. Оплата проживання здійснюється безпосередньо власнику."}
         </span>
       </p>
       <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-        Надсилаючи заявку, ви погоджуєтеся з{" "}
+        Оформлюючи бронювання, ви погоджуєтеся з{" "}
         <Link
           to="/legal/$slug"
           params={{ slug: "booking-rules" }}

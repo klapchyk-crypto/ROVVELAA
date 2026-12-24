@@ -19,7 +19,21 @@ import {
   isPrimaryAdminEmail,
   isProtectedPrimaryAdminTarget,
 } from "../modules/shared/rules";
-import type { Cancellation, Currency, IcalSourcePlatform, SeasonalPrice } from "../modules/shared/types";
+import {
+  computeCheckoutTimestampIso,
+  hasCheckoutTimePassed,
+  isValidISODate,
+  normalizeCheckOutTime,
+  normalizeTimezone,
+} from "../modules/shared/booking-rules";
+import { addDays, nightsBetween, toISODate } from "../modules/shared/format";
+import type {
+  Cancellation,
+  Currency,
+  IcalSourcePlatform,
+  Listing,
+  SeasonalPrice,
+} from "../modules/shared/types";
 import {
   findNearbySettlements,
   loadUkraineGeoCatalog,
@@ -71,15 +85,19 @@ async function syncBookingPaymentConfirmedInSupabase(order: PaymentOrderRecord |
     }
     const sql = getPgAdmin();
     if (sql) {
-      await sql`
-        select public.submit_booking_pay_atomic(
-          ${order.bookingId},
-          ${order.orderId},
-          ${order.provider},
-          ${order.isTest ? "test" : order.mode},
-          ${order.transactionRef ?? null}
-        )
-      `;
+      await sql.begin(async (tx) => {
+        const txSql = tx as unknown as typeof sql;
+        await txSql`select set_config('request.jwt.claim.role', 'service_role', true)`;
+        await txSql`
+          select public.submit_booking_pay_atomic(
+            ${order.bookingId},
+            ${order.orderId},
+            ${order.provider},
+            ${order.isTest ? "test" : order.mode},
+            ${order.transactionRef ?? null}
+          )
+        `;
+      });
     }
   } catch {
     // Non-blocking sync: payment webhook ack must still succeed
@@ -143,6 +161,379 @@ export function registerIcalExportRecordForTests(record: IcalExportMemoryRecord)
 
 export function clearIcalExportRegistryForTests(): void {
   icalExportMemoryRegistry.clear();
+}
+
+export interface InstantBookingMemoryListing {
+  listingId: string;
+  title: string;
+  hostId: string;
+  hostUid?: string;
+  price: number;
+  currency?: Currency;
+  includedGuests?: number;
+  extraGuestFee?: number;
+  minNights?: number;
+  maxGuests?: number;
+  checkOutTime?: string;
+  timezone?: string;
+  commissionPct?: number;
+  blockedDates?: string[];
+  icalBlocks?: Array<{ startDate: string; endDate: string; sourcePlatform?: string }>;
+  hostRestricted?: boolean;
+  isDemo?: boolean;
+}
+
+export interface InstantBookingMemoryRecord {
+  id: string;
+  listingId: string;
+  travelerId: string;
+  travelerUid: string;
+  hostId: string;
+  hostUid: string;
+  from: string;
+  to: string;
+  checkOutTime: string;
+  timezone: string;
+  checkoutAt: string;
+  guests: number;
+  nights: number;
+  total: number;
+  commission: number;
+  commissionPct: number;
+  currency: Currency;
+  status:
+    | "pending"
+    | "awaiting_payment"
+    | "confirmed"
+    | "checked_in"
+    | "awaiting_stay_confirmation"
+    | "completed"
+    | "cancelled"
+    | "rejected"
+    | "no_show"
+    | "needs_review"
+    | "early_checkout";
+  expiresAt?: string;
+  hostStayConfirmation?: "pending" | "confirmed" | "no_show" | "early_checkout";
+  hostPaymentStatus?: "awaiting_onsite" | "guest_marked_paid" | "owner_confirmed" | "owner_disputed";
+  mutualCheckInConfirmedAt?: string;
+  stayVerifiedAt?: string;
+  stayVerifiedBy?: "host" | "host_payment" | "mutual_checkin" | "admin";
+  commissionEligible?: boolean | null;
+  disputeOpenedAt?: string;
+  disputeResolvedAt?: string;
+  disputeReason?: string;
+  disputeResolution?: string;
+  completedAt?: string;
+  autoCompletedAt?: string;
+  createdAt: string;
+  isTest?: boolean;
+}
+
+export interface InstantBookingMemoryCommission {
+  id: string;
+  bookingId: string;
+  listingId: string;
+  hostId: string;
+  bookingTotal: number;
+  commissionPct: number;
+  commissionAmount: number;
+  currency: Currency;
+  status: "accrued" | "paid";
+  accruedAt: string;
+}
+
+export interface InstantBookingMemoryNotification {
+  role: "traveler" | "host" | "admin";
+  userId: string;
+  event: string;
+  title: string;
+  body: string;
+  bookingId: string;
+  dedupeKey: string;
+  createdAt: string;
+}
+
+const instantBookingMemory = {
+  listings: new Map<string, InstantBookingMemoryListing>(),
+  bookings: new Map<string, InstantBookingMemoryRecord>(),
+  lockedNights: new Set<string>(),
+  commissions: new Map<string, InstantBookingMemoryCommission>(),
+  notifications: [] as InstantBookingMemoryNotification[],
+};
+
+let automationRunInFlight = false;
+
+export function registerInstantBookingListingForTests(listing: InstantBookingMemoryListing): void {
+  instantBookingMemory.listings.set(listing.listingId, listing);
+}
+
+export function seedLegacyBookingInMemoryForTests(record: InstantBookingMemoryRecord): void {
+  instantBookingMemory.bookings.set(record.id, record);
+}
+
+export function getInstantBookingMemoryStateForTests() {
+  return {
+    listings: instantBookingMemory.listings,
+    bookings: instantBookingMemory.bookings,
+    lockedNights: instantBookingMemory.lockedNights,
+    commissions: instantBookingMemory.commissions,
+    notifications: instantBookingMemory.notifications,
+  };
+}
+
+export function cancelInstantBookingInMemoryForTests(bookingId: string): boolean {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b || b.status === "cancelled" || b.status === "completed") return false;
+  b.status = "cancelled";
+  b.commissionEligible = false;
+  for (let i = 0; i < b.nights; i += 1) {
+    instantBookingMemory.lockedNights.delete(`${b.listingId}:${addDays(b.from, i)}`);
+  }
+  return true;
+}
+
+export function openDisputeInMemoryForTests(bookingId: string, reason: string): boolean {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b) return false;
+  b.status = "needs_review";
+  b.disputeOpenedAt = new Date().toISOString();
+  b.disputeReason = reason;
+  return true;
+}
+
+export function verifyStayInMemoryForTests(
+  bookingId: string,
+  mode: "host" | "host_payment" | "mutual_checkin" = "host",
+  verifiedAtIso = new Date().toISOString(),
+): boolean {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b) return false;
+  if (b.status === "cancelled" || b.status === "rejected" || b.status === "no_show") return false;
+  if (mode === "host") {
+    b.hostStayConfirmation = "confirmed";
+  } else if (mode === "host_payment") {
+    b.hostPaymentStatus = "owner_confirmed";
+  } else {
+    b.mutualCheckInConfirmedAt = verifiedAtIso;
+  }
+  b.stayVerifiedAt = verifiedAtIso;
+  b.stayVerifiedBy = mode;
+  b.commissionEligible = true;
+  return true;
+}
+
+export function markNoShowInMemoryForTests(bookingId: string): boolean {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b) return false;
+  if (b.stayVerifiedAt || b.hostStayConfirmation === "confirmed") return false;
+  b.status = "no_show";
+  b.hostStayConfirmation = "no_show";
+  b.commissionEligible = false;
+  for (let i = 0; i < b.nights; i += 1) {
+    instantBookingMemory.lockedNights.delete(`${b.listingId}:${addDays(b.from, i)}`);
+  }
+  return true;
+}
+
+export function resolveDisputeInMemoryForTests(
+  bookingId: string,
+  opts: {
+    resolution: string;
+    outcomeStatus?: "completed" | "no_show" | "cancelled";
+    accrueCommission: boolean;
+    resolvedAt?: string;
+  },
+): boolean {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b) return false;
+  const at = opts.resolvedAt ?? new Date().toISOString();
+  const status = opts.outcomeStatus ?? (opts.accrueCommission ? "completed" : "no_show");
+  b.status = status;
+  b.disputeResolvedAt = at;
+  b.disputeResolution = opts.resolution;
+  if (status === "completed") {
+    b.completedAt = b.completedAt ?? at;
+  }
+  if (status === "completed" && opts.accrueCommission) {
+    b.commissionEligible = true;
+    b.stayVerifiedAt = b.stayVerifiedAt ?? at;
+    b.stayVerifiedBy = b.stayVerifiedBy ?? "admin";
+  } else {
+    b.commissionEligible = false;
+  }
+  return true;
+}
+
+export function updateCheckoutTimingInMemoryForTests(
+  bookingId: string,
+  patch: { to?: string; checkOutTime?: string; timezone?: string },
+): string | null {
+  const b = instantBookingMemory.bookings.get(bookingId);
+  if (!b) return null;
+  if (patch.to) b.to = patch.to;
+  if (patch.checkOutTime) b.checkOutTime = normalizeCheckOutTime(patch.checkOutTime);
+  if (patch.timezone) b.timezone = normalizeTimezone(patch.timezone);
+  b.checkoutAt = computeCheckoutTimestampIso(b.to, b.checkOutTime, b.timezone);
+  return b.checkoutAt;
+}
+
+export function clearInstantBookingMemoryForTests(): void {
+  instantBookingMemory.listings.clear();
+  instantBookingMemory.bookings.clear();
+  instantBookingMemory.lockedNights.clear();
+  instantBookingMemory.commissions.clear();
+  instantBookingMemory.notifications.length = 0;
+  automationRunInFlight = false;
+}
+
+function isMemoryBookingBlocking(b: InstantBookingMemoryRecord, nowMs: number): boolean {
+  if (
+    b.status === "confirmed" ||
+    b.status === "checked_in" ||
+    b.status === "awaiting_stay_confirmation"
+  ) {
+    return true;
+  }
+  if (b.status === "pending" || b.status === "awaiting_payment") {
+    if (!b.expiresAt) return true;
+    const exp = Date.parse(b.expiresAt);
+    return !Number.isFinite(exp) || exp > nowMs;
+  }
+  return false;
+}
+
+function isMemoryBookingVerifiedForCommission(b: InstantBookingMemoryRecord): boolean {
+  if (b.commissionEligible === false) return false;
+  if (b.stayVerifiedAt) return true;
+  if (b.hostStayConfirmation === "confirmed") return true;
+  if (b.hostPaymentStatus === "owner_confirmed") return true;
+  if (b.mutualCheckInConfirmedAt) return true;
+  if (
+    b.commissionEligible === true &&
+    Boolean(b.disputeResolvedAt) &&
+    Boolean(b.disputeResolution && b.disputeResolution.trim().length >= 5)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function pushMemoryNotificationOnce(item: InstantBookingMemoryNotification): boolean {
+  if (
+    instantBookingMemory.notifications.some(
+      (n) => n.dedupeKey === item.dedupeKey && n.role === item.role,
+    )
+  ) {
+    return false;
+  }
+  instantBookingMemory.notifications.push(item);
+  return true;
+}
+
+function runMemoryAutomationCycle(referenceNowIso: string): {
+  autoCompletedStays: number;
+  commissionsAccrued: number;
+  skippedDisputed: number;
+  skippedUnverified: number;
+  referenceNow: string;
+} {
+  let autoCompletedStays = 0;
+  let commissionsAccrued = 0;
+  let skippedDisputed = 0;
+  let skippedUnverified = 0;
+
+  // Step A (Separate Event A): Auto-complete ended stays after check-out date + check-out time.
+  // NEVER marks stay as verified and NEVER accrues commission purely because checkout elapsed.
+  for (const b of instantBookingMemory.bookings.values()) {
+    if (b.isTest) continue;
+    if (b.status !== "confirmed") continue;
+    if (!hasCheckoutTimePassed(b, referenceNowIso)) continue;
+    if (b.disputeOpenedAt && !b.disputeResolvedAt) {
+      skippedDisputed += 1;
+      continue;
+    }
+
+    const listing = instantBookingMemory.listings.get(b.listingId);
+    const title = listing?.title ?? "Об'єкт";
+    b.status = "completed";
+    b.completedAt = referenceNowIso;
+    b.autoCompletedAt = referenceNowIso;
+    autoCompletedStays += 1;
+
+    pushMemoryNotificationOnce({
+      role: "traveler",
+      userId: b.travelerId,
+      event: "booking_completed",
+      title: `Проживання ${b.id} завершено`,
+      body: `Ваше проживання в «${title}» (${b.from} — ${b.to}) автоматично завершено та перенесено в історію.`,
+      bookingId: b.id,
+      dedupeKey: `booking_completed:traveler:${b.id}`,
+      createdAt: referenceNowIso,
+    });
+    pushMemoryNotificationOnce({
+      role: "host",
+      userId: b.hostId,
+      event: "booking_completed",
+      title: `Проживання ${b.id} завершено`,
+      body: `Бронювання «${title}» (${b.from} — ${b.to}) автоматично завершено після часу виїзду.`,
+      bookingId: b.id,
+      dedupeKey: `booking_completed:host:${b.id}`,
+      createdAt: referenceNowIso,
+    });
+  }
+
+  // Step B (Separate Event B): Accrue ROVVELA commission strictly once per VERIFIED completed stay.
+  // NEVER accrue solely from checkout elapsed or absence of complaint.
+  for (const b of instantBookingMemory.bookings.values()) {
+    if (b.isTest) continue;
+    if (b.status !== "completed") continue;
+    if (b.disputeOpenedAt && !b.disputeResolvedAt) continue;
+    if (b.commissionEligible === false) continue;
+    const listing = instantBookingMemory.listings.get(b.listingId);
+    if (listing?.isDemo) continue;
+    if (!hasCheckoutTimePassed(b, referenceNowIso)) continue;
+    if (instantBookingMemory.commissions.has(b.id)) continue;
+
+    if (!isMemoryBookingVerifiedForCommission(b)) {
+      skippedUnverified += 1;
+      continue;
+    }
+
+    const entry: InstantBookingMemoryCommission = {
+      id: `CE-${b.id}`,
+      bookingId: b.id,
+      listingId: b.listingId,
+      hostId: b.hostId,
+      bookingTotal: b.total,
+      commissionPct: b.commissionPct,
+      commissionAmount: b.commission,
+      currency: b.currency,
+      status: b.commission <= 0 ? "paid" : "accrued",
+      accruedAt: referenceNowIso,
+    };
+    instantBookingMemory.commissions.set(b.id, entry);
+    commissionsAccrued += 1;
+
+    pushMemoryNotificationOnce({
+      role: "host",
+      userId: b.hostId,
+      event: "commission_accrued",
+      title: `Нараховано комісію за ${b.id}`,
+      body: `Нараховано комісію ROVVELA ${entry.commissionAmount} ${entry.currency} (${entry.commissionPct}%) за підтверджене проживання.`,
+      bookingId: b.id,
+      dedupeKey: `commission_accrued:host:${b.id}`,
+      createdAt: referenceNowIso,
+    });
+  }
+
+  return {
+    autoCompletedStays,
+    commissionsAccrued,
+    skippedDisputed,
+    skippedUnverified,
+    referenceNow: referenceNowIso,
+  };
 }
 
 async function fetchExternalIcsSafe(feedUrl: string): Promise<string> {
@@ -2170,7 +2561,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         return json({
           ok: true,
           showDemoListings: false,
-          testModeEnabled: updated?.test_mode_enabled !== false,
+          testModeEnabled: updated?.test_mode_enabled === true,
           livePaymentsEnabled: false,
         });
       }
@@ -2178,7 +2569,7 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       return json({
         ok: true,
         showDemoListings: false,
-        testModeEnabled: body.testModeEnabled ?? true,
+        testModeEnabled: Boolean(body.testModeEnabled),
         livePaymentsEnabled: false,
         localOnly: true,
       });
@@ -2205,9 +2596,13 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
 
       const sql = getPgAdmin();
       if (sql) {
-        const [res] = await sql<Array<{ result: { ok?: boolean; deleted?: Record<string, number> } }>>`
-          select public.cleanup_test_data_atomic() as result
-        `;
+        const [res] = await sql.begin(async (tx) => {
+          const txSql = tx as unknown as typeof sql;
+          await txSql`select set_config('request.jwt.claim.role', 'service_role', true)`;
+          return txSql<Array<{ result: { ok?: boolean; deleted?: Record<string, number> } }>>`
+            select public.cleanup_test_data_atomic() as result
+          `;
+        });
         if (res?.result?.deleted) {
           dbDeleted = res.result.deleted;
         }
@@ -3146,6 +3541,632 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     }
   }
 
+  // =========================================================================
+  // Atomic Instant Booking endpoint (server + PostgreSQL row-lock protection)
+  // =========================================================================
+  if (path === "/api/bookings/instant" && method === "POST") {
+    const caller = await verifyBearerAuth(request);
+    if (!caller) {
+      return json({ error: "Для бронювання увійдіть у свій акаунт." }, 401);
+    }
+
+    let body: {
+      bookingId?: string;
+      listingId?: string;
+      from?: string;
+      to?: string;
+      guests?: number;
+      paymentMethod?: string;
+      isTest?: boolean;
+    };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json({ error: "Некоректний JSON у запиті бронювання." }, 400);
+    }
+
+    const listingId = String(body.listingId ?? "").trim();
+    const from = String(body.from ?? "").trim();
+    const to = String(body.to ?? "").trim();
+    const guests = Number(body.guests ?? 0);
+    const paymentMethod =
+      body.paymentMethod === "card_to_owner" || body.paymentMethod === "other_agreed"
+        ? body.paymentMethod
+        : "cash";
+    const isTest = Boolean(body.isTest);
+
+    if (!listingId || !isValidISODate(from) || !isValidISODate(to)) {
+      return json({ error: "Оберіть коректні дати заїзду та виїзду." }, 400);
+    }
+    if (to <= from) {
+      return json({ error: "Дата виїзду має бути пізніше за дату заїзду." }, 400);
+    }
+    const todayIso = toISODate(new Date());
+    if (from < todayIso) {
+      return json({ error: "Дата заїзду не може бути в минулому." }, 400);
+    }
+    if (!Number.isInteger(guests) || guests < 1 || guests > 50) {
+      return json({ error: "Вкажіть коректну кількість гостей." }, 400);
+    }
+
+    const nights = nightsBetween(from, to);
+    const safeBookingId =
+      typeof body.bookingId === "string" && /^[A-Za-z0-9_-]{4,40}$/.test(body.bookingId.trim())
+        ? body.bookingId.trim()
+        : `${isTest ? "TB" : "RV"}-${randomBytes(4).toString("hex").toUpperCase()}`;
+
+    // 1. Atomic PostgreSQL transaction path (production with DATABASE_URL)
+    const sql = getPgAdmin();
+    if (sql) {
+      try {
+        const created = await sql.begin(async (tx) => {
+          const txSql = tx as unknown as typeof sql;
+          const [profile] = await txSql<
+            Array<{
+              id: string;
+              full_name: string | null;
+              status: string | null;
+              role: string | null;
+              is_tester: boolean | null;
+            }>
+          >`
+            select id, full_name, status, role, is_tester
+            from public.profiles
+            where auth_user_id = ${caller.uid}::uuid
+            limit 1
+          `;
+          if (!profile) {
+            throw Object.assign(new Error("Профіль користувача не знайдено."), { httpStatus: 403 });
+          }
+          if (profile.status === "blocked") {
+            throw Object.assign(new Error("Заблокований користувач не може створювати бронювання."), {
+              httpStatus: 403,
+            });
+          }
+
+          const [settingsRow] = await txSql<
+            Array<{
+              commission_pct: number | null;
+              category_commissions: Record<string, number> | null;
+              test_mode_enabled: boolean | null;
+            }>
+          >`
+            select commission_pct, category_commissions, test_mode_enabled
+            from public.platform_settings
+            where id = 'platform'
+            limit 1
+          `;
+
+          // Row-level lock FOR UPDATE serializes concurrent Instant Booking requests on the same listing
+          const [listing] = await txSql<
+            Array<{
+              id: string;
+              title: string;
+              host_id: string;
+              host_auth_uid: string | null;
+              status: string;
+              is_demo: boolean | null;
+              is_test: boolean | null;
+              price: number;
+              currency: string | null;
+              included_guests: number | null;
+              extra_guest_fee: number | null;
+              min_nights: number | null;
+              guests: number | null;
+              check_out_time: string | null;
+              timezone: string | null;
+              category: string | null;
+              commission_override_pct: number | null;
+            }>
+          >`
+            select id, title, host_id, host_auth_uid, status, is_demo, is_test, price, currency,
+                   included_guests, extra_guest_fee, min_nights, guests, check_out_time,
+                   coalesce(to_jsonb(listings)->>'timezone', 'Europe/Kyiv') as timezone,
+                   category, commission_override_pct
+            from public.listings
+            where id = ${listingId}
+              and deleted_at is null
+              and status <> 'deleted'
+            for update
+          `;
+          if (!listing) {
+            throw Object.assign(new Error("Об'єкт не знайдено."), { httpStatus: 404 });
+          }
+
+          const effectiveIsTest = isTest || Boolean(listing.is_test);
+          const canUseTestMode =
+            (profile.role === "admin" || profile.is_tester === true) &&
+            Boolean(settingsRow?.test_mode_enabled);
+          if (effectiveIsTest && !canUseTestMode) {
+            throw Object.assign(
+              new Error(
+                "Тестовий режим (TEST MODE) доступний лише адміністратору або дозволеному тестувальнику.",
+              ),
+              { httpStatus: 403 },
+            );
+          }
+
+          if (listing.status !== "published" && !effectiveIsTest) {
+            throw Object.assign(new Error("Об'єкт недоступний для бронювання."), { httpStatus: 400 });
+          }
+          if (listing.is_demo && !effectiveIsTest) {
+            throw Object.assign(new Error("Демонстраційні оголошення недоступні для бронювання."), {
+              httpStatus: 400,
+            });
+          }
+
+          const [hostProfile] = await txSql<
+            Array<{ id: string; commission_override_pct: number | null; new_bookings_restricted: boolean | null }>
+          >`
+            select id, commission_override_pct, new_bookings_restricted
+            from public.profiles
+            where id = ${listing.host_id}
+               or (${listing.host_auth_uid}::uuid is not null and auth_user_id = ${listing.host_auth_uid}::uuid)
+            limit 1
+          `;
+          if (hostProfile?.new_bookings_restricted && !effectiveIsTest) {
+            throw Object.assign(
+              new Error(
+                "Прийом нових бронювань для цього власника тимчасово обмежено через прострочену комісію платформи.",
+              ),
+              { httpStatus: 403 },
+            );
+          }
+
+          const minNights = Math.max(1, Number(listing.min_nights ?? 1));
+          const maxGuests = Math.max(1, Number(listing.guests ?? 1));
+          if (nights < minNights) {
+            throw Object.assign(new Error(`Мінімальний термін — ${minNights} ночей.`), {
+              httpStatus: 400,
+            });
+          }
+          if (guests > maxGuests) {
+            throw Object.assign(new Error("Перевищено максимальну кількість гостей."), {
+              httpStatus: 400,
+            });
+          }
+
+          if (!effectiveIsTest) {
+            const [availConflict] = await txSql<Array<{ cnt: string }>>`
+              select count(*)::text as cnt
+              from public.availability
+              where listing_id = ${listingId}
+                and day >= ${from}::date
+                and day < ${to}::date
+                and status in ('blocked', 'booked')
+            `;
+            if (Number(availConflict?.cnt ?? 0) > 0) {
+              throw Object.assign(new Error("Ці дати вже зайняті, оберіть інші дати."), {
+                httpStatus: 409,
+                conflict: true,
+              });
+            }
+
+            // Include confirmed/active bookings AND unexpired legacy pending/awaiting_payment holds
+            // Half-open [check_in, check_out): checkout day remains available for next guest
+            const [bookingConflict] = await txSql<Array<{ cnt: string }>>`
+              select count(*)::text as cnt
+              from public.bookings
+              where listing_id = ${listingId}
+                and is_test = false
+                and is_demo = false
+                and (
+                  status in ('confirmed', 'checked_in', 'awaiting_stay_confirmation')
+                  or (
+                    status in ('pending', 'awaiting_payment')
+                    and (expires_at is null or expires_at > now())
+                  )
+                )
+                and ${from}::date < check_out
+                and ${to}::date > check_in
+            `;
+            if (Number(bookingConflict?.cnt ?? 0) > 0) {
+              throw Object.assign(new Error("Ці дати вже зайняті, оберіть інші дати."), {
+                httpStatus: 409,
+                conflict: true,
+              });
+            }
+
+            const [icalReg] = await txSql<Array<{ exists: boolean }>>`
+              select (to_regclass('public.listing_calendar_blocks') is not null) as exists
+            `;
+            if (icalReg?.exists) {
+              const [icalConflict] = await txSql<Array<{ cnt: string }>>`
+                select count(*)::text as cnt
+                from public.listing_calendar_blocks
+                where listing_id = ${listingId}
+                  and ${from}::date < end_date
+                  and ${to}::date > start_date
+              `;
+              if (Number(icalConflict?.cnt ?? 0) > 0) {
+                throw Object.assign(
+                  new Error("Обрані дати зайняті в синхронізованому зовнішньому календарі."),
+                  { httpStatus: 409, conflict: true },
+                );
+              }
+            }
+          } else {
+            // Test bookings check overlap only against other test bookings and NEVER touch live availability
+            const [testBookingConflict] = await txSql<Array<{ cnt: string }>>`
+              select count(*)::text as cnt
+              from public.bookings
+              where listing_id = ${listingId}
+                and is_test = true
+                and status in ('pending', 'awaiting_payment', 'confirmed', 'checked_in', 'awaiting_stay_confirmation')
+                and ${from}::date < check_out
+                and ${to}::date > check_in
+            `;
+            if (Number(testBookingConflict?.cnt ?? 0) > 0) {
+              throw Object.assign(new Error("Тестові дати вже зайняті іншим тестовим бронюванням."), {
+                httpStatus: 409,
+                conflict: true,
+              });
+            }
+          }
+
+          const seasonalRows = await txSql<
+            Array<{ id: string; start_date: string; end_date: string; price: number; label: string | null }>
+          >`
+            select id, start_date::text as start_date, end_date::text as end_date, price, label
+            from public.seasonal_prices
+            where listing_id = ${listingId}
+          `;
+          const seasonal: SeasonalPrice[] = seasonalRows.map((s) => ({
+            id: s.id,
+            from: s.start_date,
+            to: s.end_date,
+            price: Number(s.price),
+            label: s.label ?? "",
+          }));
+
+          const baseCommissionPct = Number(settingsRow?.commission_pct ?? DEFAULT_COMMISSION_PCT);
+          const effectivePct = resolveEffectiveCommissionPct(
+            {
+              commissionPct: baseCommissionPct,
+              ...(settingsRow?.category_commissions
+                ? {
+                    categoryCommissions: settingsRow.category_commissions as Partial<
+                      Record<Listing["category"], number>
+                    >,
+                  }
+                : {}),
+            },
+            {
+              category: (listing.category ?? "house") as Listing["category"],
+              commissionOverridePct: listing.commission_override_pct,
+            },
+            { commissionOverridePct: hostProfile?.commission_override_pct ?? null },
+          );
+          const priced = calcPrice(
+            {
+              price: Number(listing.price ?? 0),
+              seasonal,
+              includedGuests: Number(listing.included_guests ?? 2),
+              extraGuestFee: Number(listing.extra_guest_fee ?? 0),
+            },
+            from,
+            to,
+            guests,
+            effectivePct,
+            0,
+          );
+
+          const checkOutTime = normalizeCheckOutTime(listing.check_out_time);
+          const timezone = normalizeTimezone(listing.timezone);
+          const checkoutAt = computeCheckoutTimestampIso(to, checkOutTime, timezone);
+          const currency: Currency =
+            listing.currency === "EUR" || listing.currency === "USD" ? listing.currency : "UAH";
+          const createdAtIso = new Date().toISOString();
+
+          const lifecycleJson = JSON.stringify([
+            {
+              id: `ev_${randomBytes(6).toString("hex")}`,
+              type: "booking_auto_confirmed",
+              actorRole: "traveler",
+              actorId: profile.id,
+              actorName: profile.full_name ?? "Гість",
+              note: `Миттєве бронювання підтверджено автоматично (${from} — ${to}, виїзд до ${checkOutTime})`,
+              at: createdAtIso,
+            },
+          ]);
+
+          await txSql`select set_config('request.jwt.claim.role', 'service_role', true)`;
+          await txSql`
+            insert into public.bookings (
+              id, listing_id, traveler_id, traveler_auth_uid, host_id, host_auth_uid,
+              check_in, check_out, guests, nights, total_amount, commission_amount, commission_pct,
+              provider_fee_pct, provider_fee, net_platform_revenue, currency, status,
+              payment_status, payment_method, host_payment_status, host_stay_confirmation,
+              traveler_stay_confirmation, is_demo, is_test, lifecycle_events
+            ) values (
+              ${safeBookingId}, ${listingId}, ${profile.id}, ${caller.uid}::uuid,
+              ${listing.host_id}, ${listing.host_auth_uid}::uuid,
+              ${from}::date, ${to}::date, ${guests}, ${priced.nights}, ${priced.total},
+              ${priced.commission}, ${priced.commissionPct}, 0, 0, ${priced.commission},
+              ${currency}, 'confirmed', 'unpaid', ${paymentMethod}, 'awaiting_onsite',
+              'pending', 'pending', false, ${effectiveIsTest}, ${lifecycleJson}::jsonb
+            )
+          `;
+
+          // Persist checkout timing columns when Migration 0019 is applied (graceful if not yet migrated)
+          const [hasCheckoutCol] = await txSql<Array<{ exists: boolean }>>`
+            select exists(
+              select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'bookings' and column_name = 'checkout_at'
+            ) as exists
+          `;
+          if (hasCheckoutCol?.exists) {
+            await txSql`
+              update public.bookings
+              set check_out_time = ${checkOutTime},
+                  timezone = ${timezone},
+                  checkout_at = ${checkoutAt}::timestamptz
+              where id = ${safeBookingId}
+            `;
+          }
+
+          if (!effectiveIsTest) {
+            for (let i = 0; i < nights; i += 1) {
+              const dayIso = addDays(from, i);
+              const lockedRows = await txSql<Array<{ day: string }>>`
+                insert into public.availability (listing_id, day, status, booking_id, host_auth_uid, reason)
+                values (${listingId}, ${dayIso}::date, 'booked', ${safeBookingId}, ${listing.host_auth_uid}::uuid, '')
+                on conflict (listing_id, day) do update
+                  set status = 'booked', booking_id = excluded.booking_id, reason = ''
+                where public.availability.status = 'available'
+                returning day::text as day
+              `;
+              if (lockedRows.length === 0) {
+                throw Object.assign(new Error("Ці дати вже зайняті, оберіть інші дати."), {
+                  httpStatus: 409,
+                  conflict: true,
+                });
+              }
+            }
+          }
+
+          // Instant notifications for BOTH traveler and owner (deduplicated; zero commission info to traveler)
+          await txSql`
+            insert into public.notifications (
+              id, user_id, user_auth_uid, role, event, title, body,
+              channel, email_status, is_read, link, booking_id, dedupe_key, is_test
+            ) values (
+              ${`ntf_ib_tr_${safeBookingId}`}, ${profile.id}, ${caller.uid}::uuid, 'traveler',
+              'booking_confirmed',
+              ${`Бронювання ${safeBookingId} підтверджено`},
+              ${`Ваше бронювання «${listing.title}» (${from} — ${to}, гостей: ${guests}) автоматично підтверджено. Оплата проживання — власнику на місці.`},
+              'in_app', 'not_applicable', false,
+              ${`/account/bookings?booking=${safeBookingId}`},
+              ${safeBookingId}, ${`booking_created:traveler:${safeBookingId}`}, ${effectiveIsTest}
+            ) on conflict do nothing
+          `;
+          await txSql`
+            insert into public.notifications (
+              id, user_id, user_auth_uid, role, event, title, body,
+              channel, email_status, is_read, link, booking_id, dedupe_key, is_test
+            ) values (
+              ${`ntf_ib_ho_${safeBookingId}`}, ${listing.host_id}, ${listing.host_auth_uid}::uuid, 'host',
+              'booking_confirmed',
+              ${`Нове підтверджене бронювання ${safeBookingId}`},
+              ${`Нове миттєве бронювання об'єкта «${listing.title}» (${from} — ${to}, гостей: ${guests}). Дати автоматично закрито в календарі.`},
+              'in_app', 'not_applicable', false,
+              ${`/host/bookings?booking=${safeBookingId}`},
+              ${safeBookingId}, ${`booking_created:host:${safeBookingId}`}, ${effectiveIsTest}
+            ) on conflict do nothing
+          `;
+
+          return {
+            id: safeBookingId,
+            listingId,
+            from,
+            to,
+            guests,
+            nights: priced.nights,
+            total: priced.total,
+            commission: priced.commission,
+            commissionPct: priced.commissionPct,
+            currency,
+            status: "confirmed" as const,
+            checkOutTime,
+            timezone,
+            checkoutAt,
+            isTest: effectiveIsTest,
+          };
+        });
+
+        return json({ ok: true, mode: "postgres_atomic", booking: created }, 201);
+      } catch (err) {
+        const typed = err as { httpStatus?: number; conflict?: boolean; code?: string; message?: string };
+        const msg = typed?.message || "Не вдалося виконати миттєве бронювання.";
+        const isConflict =
+          typed?.conflict ||
+          typed?.httpStatus === 409 ||
+          typed?.code === "23P01" ||
+          typed?.code === "23505" ||
+          /зайняті|заброньовано|overlap|conflict/i.test(msg);
+        if (isConflict) {
+          return json(
+            { ok: false, conflict: true, error: "Ці дати вже зайняті, оберіть інші дати." },
+            409,
+          );
+        }
+        return json({ ok: false, error: msg }, typed?.httpStatus ?? 500);
+      }
+    }
+
+    // 2. Atomic in-memory path for integration/race-condition tests (synchronous critical section)
+    const memListing = instantBookingMemory.listings.get(listingId);
+    if (memListing) {
+      if (isTest && !(caller.isAdmin || caller.isTester)) {
+        return json(
+          {
+            ok: false,
+            error:
+              "Тестовий режим (TEST MODE) доступний лише адміністратору або дозволеному тестувальнику.",
+          },
+          403,
+        );
+      }
+      if (memListing.isDemo && !isTest) {
+        return json({ ok: false, error: "Демонстраційні оголошення недоступні для бронювання." }, 400);
+      }
+      if (memListing.hostRestricted && !isTest) {
+        return json(
+          {
+            ok: false,
+            error:
+              "Прийом нових бронювань для цього власника тимчасово обмежено через прострочену комісію платформи.",
+          },
+          403,
+        );
+      }
+      const minNights = Math.max(1, memListing.minNights ?? 1);
+      const maxGuests = Math.max(1, memListing.maxGuests ?? 10);
+      if (nights < minNights) {
+        return json({ ok: false, error: `Мінімальний термін — ${minNights} ночей.` }, 400);
+      }
+      if (guests > maxGuests) {
+        return json({ ok: false, error: "Перевищено максимальну кількість гостей." }, 400);
+      }
+
+      const nowMs = Date.now();
+      const nightKeys: string[] = [];
+      const blockedSet = new Set(memListing.blockedDates ?? []);
+      for (let i = 0; i < nights; i += 1) {
+        const d = addDays(from, i);
+        if (!isTest && blockedSet.has(d)) {
+          return json(
+            { ok: false, conflict: true, error: "Частина цих дат закрита власником." },
+            409,
+          );
+        }
+        const key = `${listingId}:${d}`;
+        if (!isTest && instantBookingMemory.lockedNights.has(key)) {
+          return json(
+            { ok: false, conflict: true, error: "Ці дати вже зайняті, оберіть інші дати." },
+            409,
+          );
+        }
+        nightKeys.push(key);
+      }
+
+      // Check overlapping active bookings (including unexpired legacy pending/awaiting_payment)
+      // Half-open [from, to) — checkout date remains bookable; cancelled/rejected/no_show/completed never block
+      for (const existing of instantBookingMemory.bookings.values()) {
+        if (existing.listingId !== listingId) continue;
+        if (Boolean(existing.isTest) !== isTest) continue;
+        if (!isMemoryBookingBlocking(existing, nowMs)) continue;
+        if (from < existing.to && to > existing.from) {
+          return json(
+            { ok: false, conflict: true, error: "Ці дати вже зайняті, оберіть інші дати." },
+            409,
+          );
+        }
+      }
+
+      if (!isTest && memListing.icalBlocks?.length) {
+        const icalHit = memListing.icalBlocks.some(
+          (blk) => from < blk.endDate && to > blk.startDate,
+        );
+        if (icalHit) {
+          return json(
+            {
+              ok: false,
+              conflict: true,
+              error: "Обрані дати зайняті в синхронізованому зовнішньому календарі.",
+            },
+            409,
+          );
+        }
+      }
+
+      // Atomically claim all nights in one synchronous step (prevents concurrent race double-bookings)
+      if (!isTest) {
+        for (const k of nightKeys) {
+          instantBookingMemory.lockedNights.add(k);
+        }
+      }
+
+      const checkOutTime = normalizeCheckOutTime(memListing.checkOutTime);
+      const timezone = normalizeTimezone(memListing.timezone);
+      const checkoutAt = computeCheckoutTimestampIso(to, checkOutTime, timezone);
+      const commissionPct = memListing.commissionPct ?? DEFAULT_COMMISSION_PCT;
+      const priced = calcPrice(
+        {
+          price: memListing.price,
+          seasonal: [],
+          includedGuests: memListing.includedGuests ?? 2,
+          extraGuestFee: memListing.extraGuestFee ?? 0,
+        },
+        from,
+        to,
+        guests,
+        commissionPct,
+        0,
+      );
+      const currency: Currency = memListing.currency ?? "UAH";
+      const createdAt = new Date().toISOString();
+
+      const record: InstantBookingMemoryRecord = {
+        id: safeBookingId,
+        listingId,
+        travelerId: caller.uid,
+        travelerUid: caller.uid,
+        hostId: memListing.hostId,
+        hostUid: memListing.hostUid ?? memListing.hostId,
+        from,
+        to,
+        checkOutTime,
+        timezone,
+        checkoutAt,
+        guests,
+        nights: priced.nights,
+        total: priced.total,
+        commission: priced.commission,
+        commissionPct: priced.commissionPct,
+        currency,
+        status: "confirmed",
+        hostStayConfirmation: "pending",
+        hostPaymentStatus: "awaiting_onsite",
+        createdAt,
+        ...(isTest ? { isTest: true } : {}),
+      };
+      instantBookingMemory.bookings.set(record.id, record);
+
+      pushMemoryNotificationOnce({
+        role: "traveler",
+        userId: caller.uid,
+        event: "booking_confirmed",
+        title: `Бронювання ${record.id} підтверджено`,
+        body: `Ваше бронювання «${memListing.title}» (${from} — ${to}, гостей: ${guests}) автоматично підтверджено. Оплата проживання — власнику на місці.`,
+        bookingId: record.id,
+        dedupeKey: `booking_created:traveler:${record.id}`,
+        createdAt,
+      });
+      pushMemoryNotificationOnce({
+        role: "host",
+        userId: memListing.hostId,
+        event: "booking_confirmed",
+        title: `Нове підтверджене бронювання ${record.id}`,
+        body: `Нове миттєве бронювання об'єкта «${memListing.title}» (${from} — ${to}, гостей: ${guests}). Дати автоматично закрито в календарі.`,
+        bookingId: record.id,
+        dedupeKey: `booking_created:host:${record.id}`,
+        createdAt,
+      });
+
+      return json({ ok: true, mode: "memory_atomic", booking: record }, 201);
+    }
+
+    return json(
+      {
+        ok: false,
+        fallbackAllowed: true,
+        error: "Серверне підключення до БД не налаштоване; використовується Supabase RPC.",
+      },
+      503,
+    );
+  }
+
   // Supports both GET (Vercel Cron with Authorization: Bearer $CRON_SECRET) and POST (manual admin / webhook)
   if (path === "/api/automation/run" && (method === "GET" || method === "POST")) {
     const authHeader = request.headers.get("authorization") ?? "";
@@ -3172,9 +4193,9 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           { "cache-control": "no-store" },
         );
       }
-      if (!caller.isAdmin) {
+      if (!caller.isAdmin || !caller.emailVerified) {
         return json(
-          { error: "Запуск автоматичної перевірки дозволено лише адміністратору" },
+          { error: "Запуск автоматичної перевірки дозволено лише підтвердженому адміністратору" },
           403,
           { "cache-control": "no-store" },
         );
@@ -3182,18 +4203,38 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     }
 
     let referenceDate: string | null = null;
+    let referenceNow: string | null = null;
     const queryRefDate = url.searchParams.get("referenceDate")?.trim() ?? "";
-    if (queryRefDate && /^\d{4}-\d{2}-\d{2}$/.test(queryRefDate)) {
+    if (queryRefDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(queryRefDate)) {
+        return json({ error: "Некоректний формат referenceDate (очікується YYYY-MM-DD)." }, 400);
+      }
       referenceDate = queryRefDate;
+    }
+    const queryRefNow = url.searchParams.get("referenceNow")?.trim() ?? "";
+    if (queryRefNow) {
+      if (!Number.isFinite(Date.parse(queryRefNow))) {
+        return json({ error: "Некоректний формат referenceNow (очікується ISO-8601)." }, 400);
+      }
+      referenceNow = new Date(Date.parse(queryRefNow)).toISOString();
     }
 
     if (method === "POST") {
       try {
         const text = await request.text();
         if (text.trim()) {
-          const parsed = JSON.parse(text) as { referenceDate?: string };
-          if (parsed.referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.referenceDate)) {
+          const parsed = JSON.parse(text) as { referenceDate?: string; referenceNow?: string };
+          if (parsed.referenceDate !== undefined) {
+            if (typeof parsed.referenceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.referenceDate)) {
+              return json({ error: "Некоректний формат referenceDate (очікується YYYY-MM-DD)." }, 400);
+            }
             referenceDate = parsed.referenceDate;
+          }
+          if (parsed.referenceNow !== undefined) {
+            if (typeof parsed.referenceNow !== "string" || !Number.isFinite(Date.parse(parsed.referenceNow))) {
+              return json({ error: "Некоректний формат referenceNow (очікується ISO-8601)." }, 400);
+            }
+            referenceNow = new Date(Date.parse(parsed.referenceNow)).toISOString();
           }
         }
       } catch {
@@ -3201,14 +4242,61 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       }
     }
 
-    const startedAtIso = new Date().toISOString();
+    const nowDate = new Date();
+    const startedAtIso = nowDate.toISOString();
+    const todayKyiv = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Kyiv",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(nowDate);
+    const isTestTimeTravelAllowed =
+      (process.env["NODE_ENV"] === "test" || Boolean(process.env["VITEST"])) &&
+      process.env["FORCE_PROD_AUTOMATION_TIME_GUARD"] !== "1";
 
+    // Anti-future-time spoofing: NEVER allow future timestamps in production runtime
+    if (!isTestTimeTravelAllowed) {
+      if (referenceNow && Date.parse(referenceNow) > nowDate.getTime() + 60_000) {
+        return json(
+          { error: "Заборонено передавати майбутній час (referenceNow) для запуску автоматизації." },
+          400,
+          { "cache-control": "no-store" },
+        );
+      }
+      if (referenceDate && referenceDate > todayKyiv) {
+        return json(
+          { error: "Заборонено передавати майбутню дату (referenceDate) для запуску автоматизації." },
+          400,
+          { "cache-control": "no-store" },
+        );
+      }
+    }
+
+    // Parallel invocation guard (prevents concurrent Cron runs from racing inside one Node instance;
+    // PostgreSQL side additionally uses pg_try_advisory_xact_lock)
+    if (automationRunInFlight) {
+      return json(
+        {
+          ok: true,
+          skippedConcurrent: true,
+          message: "Автоматична перевірка вже виконується в паралельному запиті.",
+        },
+        200,
+        { "cache-control": "no-store" },
+      );
+    }
+
+    const effectiveNowIso =
+      referenceNow ?? (referenceDate ? `${referenceDate}T23:59:59.999Z` : startedAtIso);
+
+    automationRunInFlight = true;
     try {
       if (isSupabaseServerConfigured()) {
         const sb = getSupabaseAdmin();
         if (sb) {
           const { data, error } = await sb.rpc("run_stay_and_commission_automation", {
             p_reference_date: referenceDate,
+            p_reference_now: referenceNow,
           });
           if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
           const [pushDispatch, icalSync] = await Promise.all([
@@ -3224,9 +4312,14 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
       }
       const sql = getPgAdmin();
       if (sql) {
-        const [row] = await sql<Array<{ result: Record<string, unknown> }>>`
-          select public.run_stay_and_commission_automation(${referenceDate}::date) as result
-        `;
+        const rows = await sql.begin(async (tx) => {
+          const txSql = tx as unknown as typeof sql;
+          await txSql`select set_config('request.jwt.claim.role', 'service_role', true)`;
+          return txSql<Array<{ result: Record<string, unknown> }>>`
+            select public.run_stay_and_commission_automation(${referenceDate}::date, ${referenceNow}::timestamptz) as result
+          `;
+        });
+        const row = rows[0];
         const [pushDispatch, icalSync] = await Promise.all([
           dispatchPendingAutomationPushNotifications(startedAtIso),
           runScheduledIcalFeedsSync(),
@@ -3237,6 +4330,16 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           { "cache-control": "no-store" },
         );
       }
+
+      if (instantBookingMemory.bookings.size > 0) {
+        const result = runMemoryAutomationCycle(effectiveNowIso);
+        return json(
+          { ok: true, mode: "memory_cron", result },
+          200,
+          { "cache-control": "no-store" },
+        );
+      }
+
       return json(
         {
           ok: true,
@@ -3252,6 +4355,8 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
         500,
         { "cache-control": "no-store" },
       );
+    } finally {
+      automationRunInFlight = false;
     }
   }
 

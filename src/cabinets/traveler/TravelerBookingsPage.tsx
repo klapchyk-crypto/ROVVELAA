@@ -16,6 +16,7 @@ import {
   cancelBookingWithPolicyRefund,
   currentUser,
   isTravelerOfRecord,
+  openBookingDispute,
   sendTravelerMessage,
   toggleFavorite,
   useApp,
@@ -351,6 +352,14 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           {...(myBookings.length > 1 ? { onBack: () => setSelectedId(null) } : {})}
           onMessage={handleMessageHost}
           onCancelBooking={(b) => setConfirmCancelBooking(b)}
+          onReportIssue={(b, reason) => {
+            try {
+              openBookingDispute(b.id, "stay", reason || "Гість повідомив про проблему по бронюванню");
+              toast.success("Звернення зафіксовано та передано адміністратору.");
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Не вдалося надіслати звернення");
+            }
+          }}
           onLeaveReview={(b) => {
             setReviewBooking(b);
             setReviewRating(5);

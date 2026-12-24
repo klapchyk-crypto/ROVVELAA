@@ -72,6 +72,8 @@ export interface ListingForm {
   cancellation: Cancellation;
   checkIn: string;
   checkOut: string;
+  /** IANA timezone for check-in/check-out schedule (defaults to Europe/Kyiv). */
+  timezone?: string;
   blockedDates: string[];
   /** Optional owner-provided reasons for closed dates keyed by ISO YYYY-MM-DD. */
   blockedReasons?: Record<string, string>;
@@ -303,6 +305,22 @@ export interface Booking {
   netPlatformRevenue?: number;
   status: BookingStatus;
   createdAt: string;
+  /** Listing check-out local time (HH:MM, e.g. "12:00") captured at booking creation. */
+  checkOutTime?: string;
+  /** IANA timezone used to evaluate check-out completion (default "Europe/Kyiv"). */
+  timezone?: string;
+  /** Exact UTC ISO timestamp when stay check-out time is reached. */
+  checkoutAt?: string;
+  /** UTC ISO timestamp when booking completed (auto or resolved). */
+  completedAt?: string;
+  /** UTC ISO timestamp when server/system automatically completed the stay after check-out. */
+  autoCompletedAt?: string;
+  /** UTC ISO timestamp when actual stay was explicitly verified for commission accrual. */
+  stayVerifiedAt?: string;
+  /** Source of verified stay proof: host stay confirmation, host payment confirmation, mutual check-in, or admin dispute resolution. */
+  stayVerifiedBy?: "host" | "host_payment" | "mutual_checkin" | "admin";
+  /** Explicit commission eligibility flag (false = locked out of commission accrual, true = verified eligible). */
+  commissionEligible?: boolean | null;
   expiresAt?: string;
   rejectionReason?: string;
   paymentStatus?: BookingPaymentStatus;

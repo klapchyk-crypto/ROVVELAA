@@ -447,14 +447,13 @@ describe("ROVVELA Full End-to-End Platform Audit (SQL Schema, Host, Traveler, Ad
     ).toBe("");
     expect((getState().commissionEntries ?? []).some((c) => c.bookingId === b2Id)).toBe(false);
 
-    // Booking 3 (House, pending request) — Host will reject -> 0 commission
+    // Booking 3 (House, Instant Booking) — Host will reject/cancel -> 0 commission
     const b3From = addDays(today, 28);
     const b3To = addDays(today, 30);
     const b3Id = createBooking(houseId, b3From, b3To, 4, {
       paymentMethod: "cash",
-      initialStatus: "pending",
     });
-    expect(getState().bookings.find((b) => b.id === b3Id)?.status).toBe("pending");
+    expect(getState().bookings.find((b) => b.id === b3Id)?.status).toBe("confirmed");
 
     // Booking 4 (Glamping, 2 nights) — No-show -> 0 commission
     const b4From = addDays(today, 35);
