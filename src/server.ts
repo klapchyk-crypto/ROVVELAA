@@ -2,8 +2,18 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
-import { getCanonicalProductionRedirectUrl, normalizeSpaInitialPath } from "./lib/site-config";
+import {
+  getCanonicalOrigin,
+  getCanonicalProductionRedirectUrl,
+  hasAuthCallbackParams,
+  normalizeSpaInitialPath,
+} from "./lib/site-config";
 import { handleCommercialApi } from "./server/commercial-api";
+import {
+  applySeoToHtmlResponse,
+  buildRobotsTxt,
+  generateDynamicSitemapXml,
+} from "./server/seo";
 import { getPublicSupabaseRuntimeConfig } from "./server/supabase-admin";
 
 type ServerEntry = {
@@ -123,7 +133,16 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname;
       if (pathname.startsWith("/api/")) {
-        return withSecurityHeaders(await handleCommercialApi(request));
+        const apiRes = await handleCommercialApi(request);
+        const headers = new Headers(apiRes.headers);
+        headers.set("X-Robots-Tag", "noindex, nofollow");
+        return withSecurityHeaders(
+          new Response(apiRes.body, {
+            status: apiRes.status,
+            statusText: apiRes.statusText,
+            headers,
+          }),
+        );
       }
       if (request.method === "GET" || request.method === "HEAD") {
         const isProdRuntime =
@@ -131,6 +150,34 @@ export default {
           process.env["VERCEL"] === "1" ||
           process.env["VERCEL"] === "true";
         const effectiveOrigin = resolveRequestOrigin(request, url);
+        const canonicalOrigin = getCanonicalOrigin();
+
+        if (pathname === "/robots.txt") {
+          const body = buildRobotsTxt(canonicalOrigin);
+          return withSecurityHeaders(
+            new Response(request.method === "HEAD" ? null : body, {
+              status: 200,
+              headers: {
+                "content-type": "text/plain; charset=utf-8",
+                "cache-control": "public, max-age=3600, stale-while-revalidate=86400",
+              },
+            }),
+          );
+        }
+
+        if (pathname === "/sitemap.xml") {
+          const xml = await generateDynamicSitemapXml(canonicalOrigin);
+          return withSecurityHeaders(
+            new Response(request.method === "HEAD" ? null : xml, {
+              status: 200,
+              headers: {
+                "content-type": "application/xml; charset=utf-8",
+                "cache-control": "public, max-age=900, stale-while-revalidate=3600",
+              },
+            }),
+          );
+        }
+
         const canonicalRedirect = getCanonicalProductionRedirectUrl(
           {
             origin: effectiveOrigin,
@@ -141,18 +188,22 @@ export default {
           { isProd: isProdRuntime },
         );
         if (canonicalRedirect) {
-          return Response.redirect(canonicalRedirect, 302);
+          const status = hasAuthCallbackParams(url.search, "") ? 302 : 301;
+          return Response.redirect(canonicalRedirect, status);
         }
 
         const normalizedPath = normalizeSpaInitialPath(pathname, url.search, "", "/");
         if (normalizedPath) {
-          return Response.redirect(new URL(normalizedPath, effectiveOrigin), 302);
+          const status = hasAuthCallbackParams(url.search, "") ? 302 : 301;
+          return Response.redirect(new URL(normalizedPath, effectiveOrigin), status);
         }
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       const normalized = await normalizeCatastrophicSsrResponse(response);
-      return withSecurityHeaders(await injectPublicRuntimeConfig(normalized));
+      const withConfig = await injectPublicRuntimeConfig(normalized);
+      const withSeo = await applySeoToHtmlResponse(withConfig, pathname, getCanonicalOrigin());
+      return withSecurityHeaders(withSeo);
     } catch (error) {
       console.error(error);
       return withSecurityHeaders(

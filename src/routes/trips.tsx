@@ -20,7 +20,7 @@ function LegacyTripsRedirect() {
 
 export const Route = createFileRoute("/trips")({
   head: () => ({
-    meta: [{ title: "Мої поїздки — ROVVELA" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Мої поїздки — ROVVELA" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: LegacyTripsRedirect,
 });

@@ -88,6 +88,7 @@ function Gallery({ photos, title }: { photos: string[]; title: string }) {
               alt={`${title} — фото ${i + 1}`}
               width={1400}
               height={933}
+              decoding="async"
               {...(i === 0 ? { fetchPriority: "high" as const } : { loading: "lazy" as const })}
               className="size-full object-cover"
             />
@@ -108,7 +109,8 @@ function Gallery({ photos, title }: { photos: string[]; title: string }) {
               alt={`${title} — фото ${i + 1}`}
               width={1400}
               height={933}
-              {...(i === 0 ? { fetchPriority: "high" as const } : {})}
+              decoding="async"
+              {...(i === 0 ? { fetchPriority: "high" as const } : { loading: "lazy" as const })}
               className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             />
           </button>
@@ -516,6 +518,19 @@ export function ListingPage() {
   const [reportText, setReportText] = useState("");
   const listing = app.listings.find((l) => l.id === id);
 
+  useEffect(() => {
+    if (typeof document === "undefined" || !listing) return;
+    const categoryLabel = CATEGORY_MAP[listing.category]?.label ?? "Житло";
+    document.title = `${listing.title} — ${categoryLabel} у ${listing.city} | ROVVELA`;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc && listing.description) {
+      metaDesc.setAttribute(
+        "content",
+        `${categoryLabel} «${listing.title}» у ${listing.city}, до ${listing.guests} гостей. ${listing.description.slice(0, 120)}`,
+      );
+    }
+  }, [listing]);
+
   const monthPrices = useMemo(() => {
     const map: Record<string, number> = {};
     if (!listing) return map;
@@ -622,6 +637,23 @@ export function ListingPage() {
 
   return (
     <TravelShell wide>
+      <nav aria-label="Хлібні крихти" className="mb-3 text-xs text-muted-foreground">
+        <ol className="flex flex-wrap items-center gap-1.5">
+          <li>
+            <Link to="/" search={{}} className="hover:text-foreground">
+              Головна
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li>
+            <Link to="/" search={{ cat: listing.category }} className="hover:text-foreground">
+              {def.label}
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li className="truncate font-medium text-foreground">{listing.title}</li>
+        </ol>
+      </nav>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" asChild>
           <Link to="/" search={backSearch}>

@@ -20,7 +20,7 @@ function LegacyFavoritesRedirect() {
 
 export const Route = createFileRoute("/favorites")({
   head: () => ({
-    meta: [{ title: "Обране — ROVVELA" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Обране — ROVVELA" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: LegacyFavoritesRedirect,
 });

@@ -19,8 +19,7 @@ export const Route = createFileRoute("/listing/$id")({
         },
         { property: "og:type", content: "website" },
         { property: "og:url", content: canonical },
-        { name: "twitter:card", content: "summary" },
-        { name: "robots", content: "noindex" },
+        { name: "twitter:card", content: "summary_large_image" },
       ],
       links: [{ rel: "canonical", href: canonical }],
     };

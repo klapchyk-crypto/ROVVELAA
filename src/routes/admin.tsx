@@ -104,7 +104,7 @@ export const Route = createFileRoute("/admin")({
     meta: [
       { title: "ROVVELA — Адміністративна панель" },
       { name: "description", content: "Захищена адміністративна панель платформи ROVVELA." },
-      { name: "robots", content: "noindex" },
+      { name: "robots", content: "noindex, nofollow" },
     ],
   }),
   component: AdminEntryPage,

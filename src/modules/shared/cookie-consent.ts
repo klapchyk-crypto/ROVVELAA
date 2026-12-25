@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
+import { syncAnalyticsConsent } from "@/lib/analytics";
 import { CURRENT_LEGAL_VERSION } from "./legal-defaults";
 
 export interface CookiePreferences {
   necessary: true;
   functional: boolean;
+  /** Optional aggregated analytics (GA4 / GTM). Strictly OFF by default until explicit user consent. */
+  analytics: boolean;
   /** Explicitly false: ROVVELA currently does not use third-party advertising trackers. */
   marketing: false;
   decided: boolean;
@@ -16,6 +19,7 @@ const STORAGE_KEY = "rovvela_cookie_consent_v1";
 const DEFAULT_PREFERENCES: CookiePreferences = {
   necessary: true,
   functional: false,
+  analytics: false,
   marketing: false,
   decided: false,
   updatedAt: null,
@@ -41,6 +45,7 @@ function readStoredPreferences(): CookiePreferences {
     return {
       necessary: true,
       functional: Boolean(parsed.functional),
+      analytics: Boolean(parsed.analytics),
       marketing: false,
       decided: Boolean(parsed.decided),
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
@@ -64,6 +69,7 @@ function writeStoredPreferences(next: CookiePreferences) {
     } catch {
       // ignore storage quota errors
     }
+    syncAnalyticsConsent(next.analytics);
   }
   emit();
 }
@@ -72,10 +78,14 @@ export function getCookiePreferences(): CookiePreferences {
   return currentPreferences;
 }
 
-export function saveCookiePreferences(options: { functional: boolean }): CookiePreferences {
+export function saveCookiePreferences(options: {
+  functional: boolean;
+  analytics?: boolean;
+}): CookiePreferences {
   const next: CookiePreferences = {
     necessary: true,
     functional: Boolean(options.functional),
+    analytics: Boolean(options.analytics),
     marketing: false,
     decided: true,
     updatedAt: new Date().toISOString(),
@@ -88,7 +98,7 @@ export function saveCookiePreferences(options: { functional: boolean }): CookieP
 }
 
 export function withdrawOptionalCookieConsent(): CookiePreferences {
-  return saveCookiePreferences({ functional: false });
+  return saveCookiePreferences({ functional: false, analytics: false });
 }
 
 export function openCookiePreferencesModal() {

@@ -652,6 +652,19 @@ function reportAsyncError(err: unknown, fallbackMessage: string) {
   toast.error(friendly);
 }
 
+let realtimeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleRealtimeRefresh() {
+  if (typeof window === "undefined") return;
+  if (realtimeRefreshTimer !== null) {
+    clearTimeout(realtimeRefreshTimer);
+  }
+  realtimeRefreshTimer = setTimeout(() => {
+    realtimeRefreshTimer = null;
+    void refreshFromSupabase();
+  }, 300);
+}
+
 export async function refreshFromSupabase() {
   if (typeof window === "undefined") return;
   if (!isSupabaseConfigured()) {
@@ -809,11 +822,11 @@ export async function refreshFromSupabase() {
         activeLiveChannelKey = desiredChannelKey;
         if (loadedData.dbSeeded && userSnapshot.emailVerified) {
           liveUnsub = subscribeLiveUpdates(userSnapshot.uid, loadedData.isAdmin, () => {
-            void refreshFromSupabase();
+            scheduleRealtimeRefresh();
           });
         } else if (loadedData.dbSeeded) {
           liveUnsub = subscribePublicCatalogUpdates(() => {
-            void refreshFromSupabase();
+            scheduleRealtimeRefresh();
           });
         }
       }
@@ -866,7 +879,7 @@ export async function refreshFromSupabase() {
           liveUnsub?.();
           activeLiveChannelKey = "public";
           liveUnsub = subscribePublicCatalogUpdates(() => {
-            void refreshFromSupabase();
+            scheduleRealtimeRefresh();
           });
         }
       } else {
@@ -961,6 +974,10 @@ export function initSupabaseSync(): () => void {
 
   return () => {
     unsubAuth();
+    if (realtimeRefreshTimer !== null) {
+      clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer = null;
+    }
     liveUnsub?.();
     liveUnsub = null;
     activeLiveChannelKey = "";

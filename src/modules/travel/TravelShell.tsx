@@ -167,10 +167,12 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
               </PopoverContent>
             </Popover>
           )}
-          <PWAInstallButton compact className="hidden lg:inline-flex" />
           <RoleMenu compact />
         </div>
       </header>
+      <div className="mx-auto flex w-full max-w-6xl justify-end px-3 pt-2.5 empty:hidden md:hidden">
+        <PWAInstallButton compact className="h-9 rounded-full px-2.5 shadow-xs" />
+      </div>
       <main
         className={`mx-auto w-full animate-fade px-3 py-6 sm:px-6 ${wide ? "max-w-7xl" : "max-w-6xl"}`}
       >
@@ -190,6 +192,12 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
           aria-label="Юридичні документи"
           className="flex flex-wrap items-center gap-x-4 gap-y-2"
         >
+          <Link to="/about" className="hover:text-foreground">
+            Про нас
+          </Link>
+          <Link to="/contacts" className="hover:text-foreground">
+            Контакти
+          </Link>
           <Link to="/legal/$slug" params={{ slug: "terms" }} className="hover:text-foreground">
             Умови використання
           </Link>

@@ -23,7 +23,9 @@ import {
 } from "@/lib/site-config";
 import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n";
+import { syncAnalyticsConsent, trackPageView } from "@/lib/analytics";
 import { initPwaRuntime } from "@/lib/pwa";
+import { useCookieConsent } from "@/modules/shared/cookie-consent";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 import { PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
 import { CookieConsentManager } from "@/modules/shared/ui/cookie-banner";
@@ -304,6 +306,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      ...(import.meta.env["VITE_GOOGLE_SITE_VERIFICATION"]
+        ? [
+            {
+              name: "google-site-verification",
+              content: String(import.meta.env["VITE_GOOGLE_SITE_VERIFICATION"]).trim(),
+            },
+          ]
+        : []),
     ],
     links: [
       {
@@ -351,6 +361,8 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+  const { preferences } = useCookieConsent();
+
   useEffect(() => {
     onSaveError(() =>
       toast.error("Не вдалося зберегти зміни в браузері", {
@@ -364,6 +376,18 @@ function RootComponent() {
       stopPwa();
     };
   }, []);
+
+  useEffect(() => {
+    syncAnalyticsConsent(preferences.analytics);
+    if (!preferences.analytics) return;
+    trackPageView(router.state.location.pathname, true);
+    const unsubscribe = router.subscribe("onResolved", () => {
+      trackPageView(router.state.location.pathname, true);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [preferences.analytics, router]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

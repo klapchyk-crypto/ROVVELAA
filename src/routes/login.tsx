@@ -20,7 +20,7 @@ export const Route = createFileRoute("/login")({
         { property: "og:type", content: "website" },
         { property: "og:url", content: canonical },
         { name: "twitter:card", content: "summary" },
-        { name: "robots", content: "noindex" },
+        { name: "robots", content: "noindex, nofollow" },
       ],
       links: [{ rel: "canonical", href: canonical }],
     };

@@ -8,7 +8,7 @@ const TravelerLayout = lazyRoute(
 
 export const Route = createFileRoute("/account")({
   head: () => ({
-    meta: [{ title: "Мій акаунт — ROVVELA" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Мій акаунт — ROVVELA" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: TravelerLayout,
 });

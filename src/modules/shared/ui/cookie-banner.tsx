@@ -13,10 +13,12 @@ import { useCookieConsent } from "../cookie-consent";
 export function CookiePreferencesCard() {
   const { preferences, savePreferences, withdrawOptional } = useCookieConsent();
   const [functional, setFunctional] = useState(preferences.functional);
+  const [analytics, setAnalytics] = useState(preferences.analytics);
 
   useEffect(() => {
     setFunctional(preferences.functional);
-  }, [preferences.functional]);
+    setAnalytics(preferences.analytics);
+  }, [preferences.functional, preferences.analytics]);
 
   return (
     <section
@@ -71,6 +73,24 @@ export function CookiePreferencesCard() {
           />
         </label>
 
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white p-3">
+          <div className="min-w-0">
+            <p className="font-semibold text-neutral-900">Аналітика відвідуваності (опціонально)</p>
+            <p className="mt-0.5 leading-relaxed text-neutral-600">
+              Узагальнена статистика відвідуваності (Google Analytics 4 / Tag Manager у режимі
+              Consent Mode v2) — активується лише за вашої згоди та за наявності підключеного
+              лічильника.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={analytics}
+            onChange={(e) => setAnalytics(e.target.checked)}
+            className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
+            aria-label="Дозволити аналітичні Cookie"
+          />
+        </label>
+
         <div className="flex items-start justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white/70 p-3">
           <div className="min-w-0">
             <p className="font-semibold text-neutral-900">Рекламні та маркетингові трекери</p>
@@ -90,7 +110,7 @@ export function CookiePreferencesCard() {
           size="sm"
           className="min-h-[40px] bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
           onClick={() => {
-            savePreferences({ functional });
+            savePreferences({ functional, analytics });
             toast.success("Налаштування Cookie збережено");
           }}
         >
@@ -103,6 +123,7 @@ export function CookiePreferencesCard() {
           className="min-h-[40px]"
           onClick={() => {
             setFunctional(false);
+            setAnalytics(false);
             withdrawOptional();
             toast.success("Залишено лише обов'язкові технічні Cookie");
           }}
@@ -122,6 +143,7 @@ export function CookieConsentManager() {
     useCookieConsent();
   const [hydrated, setHydrated] = useState(false);
   const [functionalDraft, setFunctionalDraft] = useState(preferences.functional);
+  const [analyticsDraft, setAnalyticsDraft] = useState(preferences.analytics);
 
   useEffect(() => {
     setHydrated(true);
@@ -129,7 +151,8 @@ export function CookieConsentManager() {
 
   useEffect(() => {
     setFunctionalDraft(preferences.functional);
-  }, [preferences.functional, isModalOpen]);
+    setAnalyticsDraft(preferences.analytics);
+  }, [preferences.functional, preferences.analytics, isModalOpen]);
 
   const showBanner =
     hydrated && !preferences.decided && !isModalOpen && import.meta.env.MODE !== "test";
@@ -149,7 +172,8 @@ export function CookieConsentManager() {
               </p>
               <p className="text-xs leading-relaxed text-neutral-600">
                 ROVVELA використовує обов&apos;язкові технічні Cookie для входу та безпеки, а також
-                опціональні функціональні налаштування (без сторонніх рекламних трекерів).{" "}
+                опціональні функціональні та аналітичні налаштування лише за вашою згодою (без
+                рекламних трекерів).{" "}
                 <Link
                   to="/legal/$slug"
                   params={{ slug: "cookies" }}
@@ -173,7 +197,7 @@ export function CookieConsentManager() {
               type="button"
               size="sm"
               className="min-h-[40px] bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
-              onClick={() => savePreferences({ functional: true })}
+              onClick={() => savePreferences({ functional: true, analytics: true })}
             >
               Прийняти всі
             </Button>
@@ -251,6 +275,22 @@ export function CookieConsentManager() {
               />
             </label>
 
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-foreground">Аналітика відвідуваності</p>
+                <p className="mt-0.5 leading-relaxed text-muted-foreground">
+                  Знеособлена статистика (GA4 / GTM у режимі Consent Mode v2) — за замовчуванням
+                  вимкнена.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={analyticsDraft}
+                onChange={(e) => setAnalyticsDraft(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-[#0F4C45]"
+              />
+            </label>
+
             <div className="flex items-start justify-between gap-3 rounded-xl border bg-muted/20 p-3">
               <div className="min-w-0">
                 <p className="font-semibold text-foreground">Рекламні та маркетингові трекери</p>
@@ -282,7 +322,7 @@ export function CookieConsentManager() {
               size="sm"
               className="min-h-[40px] bg-[#0F4C45] text-white hover:bg-[#0B3B35]"
               onClick={() => {
-                savePreferences({ functional: functionalDraft });
+                savePreferences({ functional: functionalDraft, analytics: analyticsDraft });
                 toast.success("Налаштування Cookie збережено");
               }}
             >

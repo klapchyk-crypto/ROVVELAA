@@ -15,7 +15,7 @@ export const Route = createFileRoute("/control")({
       { property: "og:description", content: "Управління туристичною платформою ROVVELA." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "robots", content: "noindex" },
+      { name: "robots", content: "noindex, nofollow" },
     ],
   }),
   component: AdminLayout,

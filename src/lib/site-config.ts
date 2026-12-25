@@ -117,6 +117,24 @@ export function isVercelPreviewOrigin(
   }
 }
 
+/**
+ * Returns true when browserOrigin is the www/apex counterpart of targetOrigin
+ * (e.g. https://www.example.ua vs https://example.ua, or vice versa) so switching
+ * to a custom domain automatically consolidates duplicate hosts to one canonical URL.
+ */
+export function isAlternateWwwOrigin(browserOrigin: string, targetOrigin: string): boolean {
+  try {
+    const parsed = new URL(browserOrigin);
+    const target = new URL(targetOrigin);
+    const bHost = parsed.hostname.toLowerCase();
+    const tHost = target.hostname.toLowerCase();
+    if (!bHost || !tHost || bHost === tHost) return false;
+    return `www.${tHost}` === bHost || `www.${bHost}` === tHost;
+  } catch {
+    return false;
+  }
+}
+
 function readConfiguredOrigin(explicit?: string): string {
   if (explicit !== undefined) {
     return normalizeOrigin(explicit);
@@ -223,8 +241,15 @@ export function getCanonicalProductionRedirectUrl(
     return null;
   }
 
+  const isSupersededDefaultVercel =
+    targetOrigin.toLowerCase() !== SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase() &&
+    browserOrigin.toLowerCase() === SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase();
+
   const shouldConsolidate =
-    isVercelPreviewOrigin(browserOrigin, targetOrigin) || isDeprecatedOrigin(browserOrigin);
+    isVercelPreviewOrigin(browserOrigin, targetOrigin) ||
+    isDeprecatedOrigin(browserOrigin) ||
+    isAlternateWwwOrigin(browserOrigin, targetOrigin) ||
+    isSupersededDefaultVercel;
   if (!shouldConsolidate) {
     return null;
   }
@@ -302,9 +327,14 @@ export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
     if (isLocalOrigin(browserOrigin)) {
       return isProd ? targetProdOrigin : browserOrigin;
     }
+    const isSupersededDefaultVercel =
+      targetProdOrigin.toLowerCase() !== SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase() &&
+      browserOrigin.toLowerCase() === SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase();
     if (
       isVercelPreviewOrigin(browserOrigin, targetProdOrigin) ||
-      isDeprecatedOrigin(browserOrigin)
+      isDeprecatedOrigin(browserOrigin) ||
+      isAlternateWwwOrigin(browserOrigin, targetProdOrigin) ||
+      isSupersededDefaultVercel
     ) {
       return targetProdOrigin;
     }

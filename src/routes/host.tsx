@@ -8,7 +8,7 @@ const HostLayout = lazyRoute(
 
 export const Route = createFileRoute("/host")({
   head: () => ({
-    meta: [{ title: "Кабінет власника — ROVVELA HOST" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Кабінет власника — ROVVELA HOST" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: HostLayout,
 });

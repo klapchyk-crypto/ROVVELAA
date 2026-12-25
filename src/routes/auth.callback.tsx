@@ -27,7 +27,7 @@ export const Route = createFileRoute("/auth/callback")({
           name: "description",
           content: "Завершення авторизації та підтвердження облікового запису ROVVELA.",
         },
-        { name: "robots", content: "noindex" },
+        { name: "robots", content: "noindex, nofollow" },
       ],
       links: [{ rel: "canonical", href: canonical }],
     };

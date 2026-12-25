@@ -324,7 +324,7 @@ export function TravelerProfilePage() {
           </h1>
           <p className="mt-1 text-sm text-neutral-600">{t("traveler.profile.subtitle")}</p>
         </div>
-        <PWAInstallButton />
+        <PWAInstallButton compact />
       </div>
 
       <PushNotificationsCard allowTestNotification={session.isAdmin} />

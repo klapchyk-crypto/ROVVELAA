@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-interface BeforeInstallPromptEvent extends Event {
+export interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-interface PwaSnapshot {
+export interface PwaSnapshot {
   installPrompt: BeforeInstallPromptEvent | null;
   isInstalled: boolean;
   isIOS: boolean;
@@ -26,7 +26,10 @@ function detectStandalone(): boolean {
 
 function detectIOS(): boolean {
   if (typeof navigator === "undefined") return false;
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+  return (
+    /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
 let pwaState: PwaSnapshot = {
@@ -47,10 +50,26 @@ function updatePwaState(patch: Partial<PwaSnapshot>) {
   emit();
 }
 
+function handleBeforeInstallPrompt(e: Event) {
+  e.preventDefault();
+  updatePwaState({ installPrompt: e as BeforeInstallPromptEvent });
+}
+
+function handleAppInstalled() {
+  updatePwaState({ installPrompt: null, isInstalled: true });
+}
+
+let earlyListenersAttached = false;
+if (typeof window !== "undefined" && import.meta.env.MODE !== "test") {
+  earlyListenersAttached = true;
+  window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+  window.addEventListener("appinstalled", handleAppInstalled);
+}
+
 let initialized = false;
 
 /**
- * Registers `/sw.js`, captures `beforeinstallprompt` for Android/Desktop install,
+ * Registers `/sw.js`, captures `beforeinstallprompt` for Android install,
  * tracks standalone mode, and watches for waiting Service Worker updates.
  */
 export function initPwaRuntime(): () => void {
@@ -58,17 +77,26 @@ export function initPwaRuntime(): () => void {
   if (import.meta.env.MODE === "test") return () => {};
   initialized = true;
 
-  const onBeforeInstall = (e: Event) => {
-    e.preventDefault();
-    updatePwaState({ installPrompt: e as BeforeInstallPromptEvent });
-  };
+  if (!earlyListenersAttached) {
+    earlyListenersAttached = true;
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+  }
 
-  const onAppInstalled = () => {
+  const standaloneMedia = window.matchMedia?.("(display-mode: standalone)");
+  const onStandaloneChange = (ev: MediaQueryListEvent) => {
+    if (ev.matches) {
+      updatePwaState({ installPrompt: null, isInstalled: true });
+    } else {
+      updatePwaState({ isInstalled: detectStandalone() });
+    }
+  };
+  standaloneMedia?.addEventListener?.("change", onStandaloneChange);
+
+  // Sync standalone status in case browser state changed before hydration
+  if (detectStandalone() && !pwaState.isInstalled) {
     updatePwaState({ installPrompt: null, isInstalled: true });
-  };
-
-  window.addEventListener("beforeinstallprompt", onBeforeInstall);
-  window.addEventListener("appinstalled", onAppInstalled);
+  }
 
   if ("serviceWorker" in navigator) {
     let refreshing = false;
@@ -101,8 +129,7 @@ export function initPwaRuntime(): () => void {
   }
 
   return () => {
-    window.removeEventListener("beforeinstallprompt", onBeforeInstall);
-    window.removeEventListener("appinstalled", onAppInstalled);
+    standaloneMedia?.removeEventListener?.("change", onStandaloneChange);
   };
 }
 
@@ -132,6 +159,24 @@ export async function triggerPwaInstall(): Promise<"accepted" | "dismissed" | "i
   }
   if (pwaState.isIOS) return "ios";
   return "manual";
+}
+
+/** @internal Used in unit tests to simulate Android / iOS / installed PWA states. */
+export function __setPwaStateForTest(patch: Partial<PwaSnapshot>): void {
+  updatePwaState(patch);
+}
+
+/** @internal Resets PWA snapshot in unit tests. */
+export function __resetPwaStateForTest(): void {
+  pwaState = {
+    installPrompt: null,
+    isInstalled: detectStandalone(),
+    isIOS: detectIOS(),
+    updateReady: false,
+    waitingWorker: null,
+    registration: null,
+  };
+  emit();
 }
 
 export function applyPwaUpdate(): void {

@@ -20,7 +20,7 @@ function LegacyProfileRedirect() {
 
 export const Route = createFileRoute("/profile")({
   head: () => ({
-    meta: [{ title: "Мій профіль — ROVVELA" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Мій профіль — ROVVELA" }, { name: "robots", content: "noindex, nofollow" }],
   }),
   component: LegacyProfileRedirect,
 });

@@ -54,6 +54,7 @@ export function ListingCard({ listing, eager = false }: { listing: Listing; eage
           height={933}
           referrerPolicy="no-referrer"
           loading={eager ? "eager" : "lazy"}
+          decoding="async"
           className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
         />
         <span className="glass-soft absolute left-2.5 top-2.5 rounded-full px-2.5 py-1 text-xs font-medium text-neutral-900">

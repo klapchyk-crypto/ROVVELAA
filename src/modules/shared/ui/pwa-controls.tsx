@@ -2,13 +2,13 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
-  Download,
+  PlusSquare,
   RefreshCw,
   Share,
-  Smartphone,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
@@ -21,6 +21,7 @@ import {
   triggerPwaInstall,
   usePwaState,
 } from "@/lib/pwa";
+import { resolvePublicAssetUrl } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 
 export function PWAInstallButton({
@@ -34,7 +35,18 @@ export function PWAInstallButton({
   const pwa = usePwaState();
   const [guideMode, setGuideMode] = useState<"ios" | "manual" | null>(null);
 
+  useEffect(() => {
+    if (!guideMode) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setGuideMode(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [guideMode]);
+
   if (pwa.isInstalled) return null;
+
+  const appIconSrc = resolvePublicAssetUrl("pwa-192x192.png");
 
   const handleClick = async () => {
     const res = await triggerPwaInstall();
@@ -47,6 +59,91 @@ export function PWAInstallButton({
     }
   };
 
+  const guideModal =
+    guideMode && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pwa-guide-title"
+            data-testid="pwa-install-guide-modal"
+            className="fixed inset-0 z-[120] flex items-end justify-center bg-neutral-950/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setGuideMode(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-t-3xl border border-white/80 bg-white px-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] pt-3 shadow-2xl sm:rounded-3xl sm:p-6"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-200 sm:hidden" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={appIconSrc}
+                    alt="ROVVELA"
+                    width={40}
+                    height={40}
+                    className="size-10 shrink-0 rounded-2xl shadow-xs"
+                  />
+                  <h2
+                    id="pwa-guide-title"
+                    className="font-display text-base font-bold leading-snug text-neutral-950"
+                  >
+                    {guideMode === "ios" ? t("pwa.iosTitle") : t("pwa.install")}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGuideMode(null)}
+                  aria-label={t("common.close")}
+                  className="grid size-8 shrink-0 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              {guideMode === "ios" ? (
+                <ol className="mt-4 space-y-2.5 text-sm text-neutral-800">
+                  <li className="flex items-center gap-3 rounded-2xl bg-neutral-50 px-3.5 py-3">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-[#0F4C45]/10 text-[#0F4C45]">
+                      <Share className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="leading-snug">{t("pwa.iosStep1")}</span>
+                  </li>
+                  <li className="flex items-center gap-3 rounded-2xl bg-neutral-50 px-3.5 py-3">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-[#0F4C45]/10 text-[#0F4C45]">
+                      <PlusSquare className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="leading-snug">{t("pwa.iosStep2")}</span>
+                  </li>
+                  <li className="flex items-center gap-3 rounded-2xl bg-neutral-50 px-3.5 py-3">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-[#0F4C45]/10 text-[#0F4C45]">
+                      <CheckCircle2 className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="leading-snug">{t("pwa.iosStep3")}</span>
+                  </li>
+                </ol>
+              ) : (
+                <p className="mt-4 rounded-2xl bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
+                  {t("pwa.manualHint")}
+                </p>
+              )}
+
+              <div className="mt-5">
+                <Button
+                  type="button"
+                  onClick={() => setGuideMode(null)}
+                  className="h-11 w-full rounded-2xl bg-[#0F4C45] text-sm font-semibold text-white hover:bg-[#0B3B35]"
+                >
+                  {t("common.close")}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <>
       <button
@@ -55,81 +152,23 @@ export function PWAInstallButton({
         onClick={() => void handleClick()}
         aria-label={t("pwa.install")}
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-700/20 bg-emerald-50/90 font-semibold text-[#0F4C45] transition-colors hover:bg-emerald-100/90",
-          compact ? "h-10 px-2.5 text-xs" : "h-10 px-3.5 text-xs",
+          "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-700/20 bg-emerald-50/95 font-semibold text-[#0F4C45] transition-colors hover:bg-emerald-100/90 active:scale-[0.98] md:hidden",
+          compact ? "h-9 px-2.5 text-xs" : "h-10 px-3 text-xs",
           className,
         )}
       >
-        <Download className="size-3.5 shrink-0" />
-        <span className={compact ? "hidden sm:inline" : ""}>
-          {compact ? t("pwa.installShort") : t("pwa.install")}
-        </span>
+        <img
+          src={appIconSrc}
+          alt=""
+          width={18}
+          height={18}
+          aria-hidden="true"
+          className="size-4 shrink-0 rounded-[4px] object-cover"
+        />
+        <span>{compact ? t("pwa.installShort") : t("pwa.install")}</span>
       </button>
 
-      {guideMode && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          data-testid="pwa-install-guide-modal"
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-neutral-950/50 p-4 backdrop-blur-xs"
-          onClick={() => setGuideMode(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-3xl border border-white/80 bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="grid size-10 place-items-center rounded-2xl bg-[#0F4C45] text-white">
-                  <Smartphone className="size-5" />
-                </div>
-                <h2 className="font-display text-base font-bold text-neutral-950">
-                  {guideMode === "ios" ? t("pwa.iosTitle") : t("pwa.install")}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setGuideMode(null)}
-                aria-label={t("common.close")}
-                className="grid size-8 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {guideMode === "ios" ? (
-              <ol className="mt-4 space-y-3 text-sm text-neutral-700">
-                <li className="flex items-start gap-2.5 rounded-xl bg-neutral-50 p-3">
-                  <Share className="mt-0.5 size-4 shrink-0 text-[#0F4C45]" />
-                  <span>{t("pwa.iosStep1")}</span>
-                </li>
-                <li className="flex items-start gap-2.5 rounded-xl bg-neutral-50 p-3">
-                  <Download className="mt-0.5 size-4 shrink-0 text-[#0F4C45]" />
-                  <span>{t("pwa.iosStep2")}</span>
-                </li>
-                <li className="flex items-start gap-2.5 rounded-xl bg-neutral-50 p-3">
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#0F4C45]" />
-                  <span>{t("pwa.iosStep3")}</span>
-                </li>
-              </ol>
-            ) : (
-              <p className="mt-4 rounded-xl bg-neutral-50 p-4 text-sm leading-relaxed text-neutral-700">
-                {t("pwa.manualHint")}
-              </p>
-            )}
-
-            <div className="mt-5 flex justify-end">
-              <Button
-                type="button"
-                onClick={() => setGuideMode(null)}
-                className="h-10 rounded-xl bg-[#0F4C45] px-5 text-white hover:bg-[#0B3B35]"
-              >
-                {t("common.close")}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {guideModal}
     </>
   );
 }

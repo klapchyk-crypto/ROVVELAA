@@ -235,6 +235,23 @@ export function LegalDocPage() {
   return (
     <TravelShell>
       <div className="space-y-4">
+        <nav aria-label="Хлібні крихти" className="text-xs text-muted-foreground">
+          <ol className="flex flex-wrap items-center gap-1.5">
+            <li>
+              <Link to="/" search={{}} className="hover:text-foreground">
+                Головна
+              </Link>
+            </li>
+            <li aria-hidden="true">/</li>
+            <li>
+              <Link to="/legal" className="hover:text-foreground">
+                Юридичні документи
+              </Link>
+            </li>
+            <li aria-hidden="true">/</li>
+            <li className="font-medium text-foreground">{doc.shortTitle ?? doc.title}</li>
+          </ol>
+        </nav>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to="/legal"

@@ -14,7 +14,7 @@ export const Route = createFileRoute("/pay/$orderId")({
         name: "description",
         content: "Захищена оплата бронювання на платформі ROVVELA з серверною перевіркою статусу.",
       },
-      { name: "robots", content: "noindex" },
+      { name: "robots", content: "noindex, nofollow" },
     ],
   }),
   component: PaymentCheckoutPage,

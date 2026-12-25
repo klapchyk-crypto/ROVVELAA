@@ -766,6 +766,9 @@ export function HomePage() {
 
   return (
     <div className={cn("relative bg-background", isList ? "min-h-dvh" : "h-dvh overflow-hidden")}>
+      <h1 className="sr-only">
+        ROVVELA — квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на карті України
+      </h1>
       {!isList && (
         <ExploreMap
           listings={displayedListings}
@@ -813,7 +816,6 @@ export function HomePage() {
             <span className="hidden items-center gap-0.5 lg:flex">
               <TravelNavLinks />
             </span>
-            <PWAInstallButton compact className="hidden h-9 rounded-full border-0 bg-transparent px-2.5 hover:bg-white/60 xl:inline-flex" />
             <RoleMenu compact className="h-9 border-0 bg-transparent shadow-none" />
           </div>
         </div>
@@ -857,6 +859,10 @@ export function HomePage() {
               );
             })}
           </div>
+          <PWAInstallButton
+            compact
+            className="glass h-10 rounded-full border-emerald-700/20 bg-white/90 px-2.5 text-[#0F4C45] shadow-xs hover:bg-white md:hidden"
+          />
           <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
             <PopoverTrigger asChild>
               <button

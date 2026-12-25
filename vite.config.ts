@@ -49,10 +49,32 @@ export default defineConfig({
           {
             src: "/(.*)",
             headers: {
+              "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
               "X-Content-Type-Options": "nosniff",
               "Referrer-Policy": "strict-origin-when-cross-origin",
               "X-Frame-Options": "SAMEORIGIN",
               "Permissions-Policy": "camera=(), microphone=(), geolocation=*",
+            },
+            continue: true,
+          },
+          {
+            src: "/assets/(.*)",
+            headers: {
+              "Cache-Control": "public, max-age=31536000, immutable",
+            },
+            continue: true,
+          },
+          {
+            src: "/data/(.*)",
+            headers: {
+              "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+            },
+            continue: true,
+          },
+          {
+            src: "/(favicon\\.svg|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png)",
+            headers: {
+              "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
             },
             continue: true,
           },
