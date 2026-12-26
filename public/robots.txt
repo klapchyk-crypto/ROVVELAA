@@ -16,4 +16,4 @@ Disallow: /trips
 Disallow: /profile
 Disallow: /api/
 
-Sitemap: https://rovvelaa.vercel.app/sitemap.xml
+Sitemap: https://rovvela.com/sitemap.xml

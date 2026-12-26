@@ -26,6 +26,7 @@ import {
 } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import {
+  completePasswordReset,
   currentUser,
   getCurrentHostAgreementVersion,
   loginWithEmailAccount,
@@ -33,6 +34,7 @@ import {
   logoutAccount,
   registerWithEmailAccount,
   sendResetPasswordEmail,
+  setPasswordRecoveryMode,
   setRole,
   useApp,
   useAuthSession,
@@ -114,6 +116,8 @@ export function LoginPage() {
   const [oauthBusy, setOauthBusy] = useState<"google" | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryConfirm, setRecoveryConfirm] = useState("");
   const [providers, setProviders] = useState<AuthProviderAvailability | null>(null);
   const [checkingProviders, setCheckingProviders] = useState(false);
 
@@ -134,7 +138,7 @@ export function LoginPage() {
 
   // Automatic strict redirect by verified role so travelers and hosts never land in the wrong cabinet
   useEffect(() => {
-    if (!session.uid || !session.emailVerified || session.syncing) return;
+    if (!session.uid || !session.emailVerified || session.syncing || session.passwordRecovery) return;
 
     if (session.isAdmin) {
       setRole("admin");
@@ -152,7 +156,41 @@ export function LoginPage() {
       setRole("traveler");
       void navigate({ to: "/account", replace: true });
     }
-  }, [session.uid, session.emailVerified, session.syncing, session.isAdmin, session.accountRole, navigate]);
+  }, [
+    session.uid,
+    session.emailVerified,
+    session.syncing,
+    session.passwordRecovery,
+    session.isAdmin,
+    session.accountRole,
+    navigate,
+  ]);
+
+  const handleCompleteRecovery = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (recoveryPassword.length < 8) {
+      setFormError("Новий пароль має містити щонайменше 8 символів.");
+      return;
+    }
+    if (recoveryPassword !== recoveryConfirm) {
+      setFormError("Паролі не збігаються. Перевірте введені дані.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await completePasswordReset(recoveryPassword);
+      setRecoveryPassword("");
+      setRecoveryConfirm("");
+      toast.success("Пароль успішно оновлено");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Не вдалося оновити пароль";
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     setFormError(null);
@@ -346,8 +384,100 @@ export function LoginPage() {
           {/* Right translucent Glassmorphism auth card */}
           <div className="lg:col-span-6">
             <div className="glass-sheet mx-auto w-full max-w-[460px] rounded-3xl p-6 sm:p-8">
-              {/* Authenticated but unverified email state */}
-              {session.uid && !session.emailVerified ? (
+              {/* Password recovery completion state */}
+              {session.passwordRecovery ? (
+                <form onSubmit={(e) => void handleCompleteRecovery(e)} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <h2 className="font-display text-xl font-semibold text-neutral-950">
+                      Встановіть новий пароль
+                    </h2>
+                    <p className="text-sm text-neutral-600">
+                      Введіть новий пароль для вашого облікового запису ROVVELA (мінімум 8 символів).
+                    </p>
+                  </div>
+
+                  {formError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/90 p-3 text-xs text-red-800"
+                    >
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                      <span>{formError}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recovery-new-password"
+                      className="block text-xs font-medium text-neutral-700"
+                    >
+                      Новий пароль
+                    </label>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-neutral-500" />
+                      <input
+                        id="recovery-new-password"
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={recoveryPassword}
+                        onChange={(e) => setRecoveryPassword(e.target.value)}
+                        placeholder="Мінімум 8 символів"
+                        className={cn(fieldInputClass, "pr-11 pl-10")}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? "Сховати пароль" : "Показати пароль"}
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute top-1/2 right-1.5 grid size-9 -translate-y-1/2 place-items-center rounded-lg text-neutral-500 hover:text-neutral-900"
+                      >
+                        {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recovery-confirm-password"
+                      className="block text-xs font-medium text-neutral-700"
+                    >
+                      Підтвердіть новий пароль
+                    </label>
+                    <input
+                      id="recovery-confirm-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={recoveryConfirm}
+                      onChange={(e) => setRecoveryConfirm(e.target.value)}
+                      placeholder="Повторіть новий пароль"
+                      className={fieldInputClass}
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    disabled={busy}
+                    className="h-12 w-full rounded-xl bg-[#0F4C45] text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#0B3B35]"
+                  >
+                    {busy ? "Збереження…" : "Зберегти новий пароль"}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-10 w-full rounded-xl text-neutral-600"
+                    onClick={() => {
+                      setPasswordRecoveryMode(false);
+                      setFormError(null);
+                    }}
+                  >
+                    Скасувати
+                  </Button>
+                </form>
+              ) : session.uid && !session.emailVerified ? (
                 <div className="space-y-4">
                   <EmailVerificationCard />
                   <Button

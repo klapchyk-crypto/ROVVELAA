@@ -350,23 +350,29 @@ describe("ROVVELA — Legal Documents, Google Auth, Redirects & Three Roles", ()
     expect(prodOrigin).toBe(SITE_PRODUCTION_AUTH_ORIGIN);
     expect(prodOrigin).not.toContain("localhost");
 
-    const vercelProdOrigin = resolveAuthOrigin({
+    const canonicalProdOrigin = resolveAuthOrigin({
+      browserOrigin: "https://rovvela.com",
+      isProd: true,
+    });
+    expect(canonicalProdOrigin).toBe("https://rovvela.com");
+
+    const legacyVercelOrigin = resolveAuthOrigin({
       browserOrigin: "https://rovvelaa.vercel.app",
       isProd: true,
     });
-    expect(vercelProdOrigin).toBe("https://rovvelaa.vercel.app");
+    expect(legacyVercelOrigin).toBe("https://rovvela.com");
 
     const previewFallbackOrigin = resolveAuthOrigin({
       browserOrigin: "https://rovvelaa-3fhihttrx-rovvela.vercel.app",
       isProd: true,
     });
-    expect(previewFallbackOrigin).toBe("https://rovvelaa.vercel.app");
+    expect(previewFallbackOrigin).toBe("https://rovvela.com");
 
     const legacyNetlifyFallback = resolveAuthOrigin({
       browserOrigin: "https://rovvela-aistudio.netlify.app",
       isProd: true,
     });
-    expect(legacyNetlifyFallback).toBe("https://rovvelaa.vercel.app");
+    expect(legacyNetlifyFallback).toBe("https://rovvela.com");
 
     const callbackUrl = getAuthRedirectUrl("/auth/callback");
     expect(callbackUrl.endsWith("/auth/callback")).toBe(true);

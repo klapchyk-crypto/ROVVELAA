@@ -74,7 +74,7 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
   });
 
   it("generates dynamic robots.txt blocking private routes and pointing to active canonical sitemap", () => {
-    const robots = buildRobotsTxt("https://rovvelaa.vercel.app");
+    const robots = buildRobotsTxt("https://rovvela.com");
     expect(robots).toContain("Allow: /");
     expect(robots).toContain("Disallow: /account/");
     expect(robots).toContain("Disallow: /host/");
@@ -84,7 +84,7 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
     expect(robots).toContain("Disallow: /auth/");
     expect(robots).toContain("Disallow: /pay/");
     expect(robots).toContain("Disallow: /api/");
-    expect(robots).toContain("Sitemap: https://rovvelaa.vercel.app/sitemap.xml");
+    expect(robots).toContain("Sitemap: https://rovvela.com/sitemap.xml");
 
     const customRobots = buildRobotsTxt("https://myrovvela.ua");
     expect(customRobots).toContain("Sitemap: https://myrovvela.ua/sitemap.xml");
@@ -116,19 +116,19 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
   });
 
   it("builds valid XML sitemap with public routes and published listings only", () => {
-    const xml = buildSitemapXmlFromEntries("https://rovvelaa.vercel.app", [
+    const xml = buildSitemapXmlFromEntries("https://rovvela.com", [
       { id: "cottage-1", updated_at: "2026-12-20T10:00:00Z" },
       { id: "glamping-2", created_at: "2026-12-21T12:00:00Z" },
     ]);
 
     expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/</loc>");
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/about</loc>");
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/contacts</loc>");
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/legal/terms</loc>");
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/listing/cottage-1</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/about</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/contacts</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/legal/terms</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/listing/cottage-1</loc>");
     expect(xml).toContain("<lastmod>2026-12-20</lastmod>");
-    expect(xml).toContain("<loc>https://rovvelaa.vercel.app/listing/glamping-2</loc>");
+    expect(xml).toContain("<loc>https://rovvela.com/listing/glamping-2</loc>");
     expect(xml).not.toContain("/account");
     expect(xml).not.toContain("/control");
     expect(xml).not.toContain("/login");
@@ -151,10 +151,10 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
         photos: ["https://cdn.example.com/photo1.jpg"],
         status: "published",
       },
-      "https://rovvelaa.vercel.app",
+      "https://rovvela.com",
     );
 
-    expect(seo.canonical).toBe("https://rovvelaa.vercel.app/listing/lst-1");
+    expect(seo.canonical).toBe("https://rovvela.com/listing/lst-1");
     expect(seo.title).toContain("Яремче");
     expect(seo.primaryImage).toBe("https://cdn.example.com/photo1.jpg");
     expect(seo.jsonLd).toHaveLength(2);
@@ -174,7 +174,7 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
         headers: { "content-type": "text/html; charset=utf-8" },
       }),
       "/control/settings",
-      "https://rovvelaa.vercel.app",
+      "https://rovvela.com",
     );
     expect(privateRes.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const privateHtml = await privateRes.text();
@@ -186,7 +186,7 @@ describe("ROVVELA Launch Readiness: Custom Domain, SEO, Sitemap, Robots & Consen
         headers: { "content-type": "text/html; charset=utf-8" },
       }),
       "/",
-      "https://rovvelaa.vercel.app",
+      "https://rovvela.com",
     );
     expect(homeRes.headers.get("X-Robots-Tag")).toBeNull();
     const homeHtml = await homeRes.text();

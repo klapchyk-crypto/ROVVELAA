@@ -1,5 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { SITE_EMAILS } from "../lib/site-config";
+import {
+  getCanonicalOrigin,
+  getProductionOrigin,
+  isDeprecatedOrigin,
+  isVercelPreviewOrigin,
+  SITE_EMAILS,
+} from "../lib/site-config";
 import {
   calcPrice,
   calcRefundQuote,
@@ -820,7 +826,11 @@ function getEnvConfig(origin = "") {
     paymentMode = requestedMode;
   }
 
-  const baseOrigin = process.env["APP_URL"]?.trim() || origin;
+  const configuredAppUrl = process.env["APP_URL"]?.trim();
+  const safeConfiguredOrigin = configuredAppUrl ? getProductionOrigin(configuredAppUrl) : "";
+  const safeRequestOrigin =
+    origin && !isDeprecatedOrigin(origin) && !isVercelPreviewOrigin(origin) ? origin : "";
+  const baseOrigin = safeConfiguredOrigin || safeRequestOrigin || getCanonicalOrigin();
   const webhookBase = baseOrigin ? baseOrigin.replace(/\/+$/, "") : "";
 
   return {

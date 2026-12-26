@@ -12,11 +12,11 @@ max_rows = 1000
 
 [auth]
 enabled = true
-site_url = "https://rovvelaa.vercel.app"
+site_url = "https://rovvela.com"
 additional_redirect_urls = [
-  "https://rovvelaa.vercel.app/**",
-  "https://rovvelaa.vercel.app/auth/callback",
-  "https://rovvelaa.vercel.app/login",
+  "https://rovvela.com/**",
+  "https://rovvela.com/auth/callback",
+  "https://rovvela.com/login",
   "http://localhost:3000/**",
   "http://localhost:3000/auth/callback",
 ]

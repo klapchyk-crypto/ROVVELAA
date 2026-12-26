@@ -46,6 +46,8 @@ export function resolvePublicSupportEmail(
 }
 
 const DEPRECATED_OR_INVALID_HOSTS = new Set([
+  "rovvelaa.vercel.app",
+  "www.rovvelaa.vercel.app",
   "rovella.vercel.app",
   "www.rovella.vercel.app",
   "rovvela-aistudio.netlify.app",
@@ -241,15 +243,10 @@ export function getCanonicalProductionRedirectUrl(
     return null;
   }
 
-  const isSupersededDefaultVercel =
-    targetOrigin.toLowerCase() !== SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase() &&
-    browserOrigin.toLowerCase() === SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase();
-
   const shouldConsolidate =
     isVercelPreviewOrigin(browserOrigin, targetOrigin) ||
     isDeprecatedOrigin(browserOrigin) ||
-    isAlternateWwwOrigin(browserOrigin, targetOrigin) ||
-    isSupersededDefaultVercel;
+    isAlternateWwwOrigin(browserOrigin, targetOrigin);
   if (!shouldConsolidate) {
     return null;
   }
@@ -327,14 +324,10 @@ export function resolveAuthOrigin(options?: ResolveAuthOriginOptions): string {
     if (isLocalOrigin(browserOrigin)) {
       return isProd ? targetProdOrigin : browserOrigin;
     }
-    const isSupersededDefaultVercel =
-      targetProdOrigin.toLowerCase() !== SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase() &&
-      browserOrigin.toLowerCase() === SITE_PRODUCTION_AUTH_ORIGIN.toLowerCase();
     if (
       isVercelPreviewOrigin(browserOrigin, targetProdOrigin) ||
       isDeprecatedOrigin(browserOrigin) ||
-      isAlternateWwwOrigin(browserOrigin, targetProdOrigin) ||
-      isSupersededDefaultVercel
+      isAlternateWwwOrigin(browserOrigin, targetProdOrigin)
     ) {
       return targetProdOrigin;
     }
