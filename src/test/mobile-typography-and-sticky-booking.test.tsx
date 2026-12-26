@@ -16,7 +16,7 @@ import { inputClass } from "@/modules/shared/ui/primitives";
 import { ListingCard } from "@/modules/travel/ListingCard";
 import { routeTree } from "@/routeTree.gen";
 
-function seedListingAndUsers(options?: { hostRestricted?: boolean }) {
+function seedListingAndUsers(options?: { hostRestricted?: boolean; blockedDates?: string[] }) {
   const hostId = "host-mobile-1";
   const hostUid = "uid-host-mobile-1";
   const travelerId = "traveler-mobile-1";
@@ -103,7 +103,7 @@ function seedListingAndUsers(options?: { hostRestricted?: boolean }) {
         reviewsCount: 12,
         views: 42,
         status: "published",
-        blockedDates: [],
+        blockedDates: options?.blockedDates ?? [],
         seasonal: [],
         history: [],
         createdAt: new Date().toISOString(),
@@ -158,7 +158,7 @@ async function renderAtPath(initialUrl: string, onReady?: () => void) {
   return { router, ...utils };
 }
 
-describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => {
+describe("Mobile typography, Sticky Booking Bar & Mobile Booking Parameters Sheet", () => {
   beforeEach(() => {
     resetDemo();
     setLocale("uk");
@@ -170,7 +170,7 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     vi.restoreAllMocks();
   });
 
-  it("renders sticky mobile booking bar for travelers with price per night, lg:hidden, and readable mobile typography", async () => {
+  it("renders persistent sticky mobile booking bar with price, summary trigger, lg:hidden, safe-area padding, and mobile typography", async () => {
     const { travelerId, listingId } = seedListingAndUsers();
 
     const { container } = await renderAtPath(`/listing/${listingId}`, () =>
@@ -182,11 +182,13 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     expect(stickyBar.className).toContain("fixed");
     expect(stickyBar.className).toContain("bottom-0");
     expect(stickyBar.className).toContain("lg:hidden");
+    expect(stickyBar.className).toContain("safe-area-inset-bottom");
 
     expect(stickyBar.textContent).toContain("3");
     expect(stickyBar.textContent).toContain("200");
     expect(stickyBar.textContent).toContain("₴");
-    expect(stickyBar.textContent).toContain("ніч");
+    expect(stickyBar.textContent).toContain("Оберіть дати");
+    expect(stickyBar.textContent).toContain("2 гості");
 
     const stickyButton = screen.getByTestId("mobile-sticky-book-button");
     expect(stickyButton.textContent?.trim()).toBe("Забронювати");
@@ -197,7 +199,7 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     expect(footer?.className).toContain("pb-28");
     expect(footer?.className).toContain("lg:pb-8");
 
-    // Verify upgraded mobile typography scale on ListingPage
+    // Upgraded mobile typography scale
     const h1 = screen.getByRole("heading", { level: 1, name: /Панорамний будинок над Прутом/ });
     expect(h1.className).toContain("text-[26px]");
     const sectionHeading = screen.getByRole("heading", { level: 2, name: "Опис" });
@@ -205,54 +207,116 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     expect(inputClass).toContain("text-base");
   });
 
-  it("scrolls to the booking card when clicking sticky CTA before dates are chosen", async () => {
-    const { travelerId, listingId } = seedListingAndUsers();
+  it("opens full booking parameters sheet from sticky bar, navigates calendar months, respects owner blocks, manages adults/children/ages & capacity, and completes real booking", async () => {
+    const now = new Date();
+    const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const blockedIso = toISODate(new Date(nextMonthStart.getFullYear(), nextMonthStart.getMonth(), 5));
+    const checkInIso = toISODate(new Date(nextMonthStart.getFullYear(), nextMonthStart.getMonth(), 10));
+    const checkOutIso = addDays(checkInIso, 2);
 
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
-
-    await renderAtPath(`/listing/${listingId}`, () => actAsUser("traveler", travelerId));
-
-    const stickyButton = screen.getByTestId("mobile-sticky-book-button");
-    fireEvent.click(stickyButton);
-
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(getState().bookings.length).toBe(0);
-  });
-
-  it("shows live total after selecting dates and executes existing instant booking flow from sticky CTA", async () => {
-    const { travelerId, listingId } = seedListingAndUsers();
+    const { travelerId, listingId } = seedListingAndUsers({ blockedDates: [blockedIso] });
 
     const { router } = await renderAtPath(`/listing/${listingId}`, () =>
       actAsUser("traveler", travelerId),
     );
 
-    const from = addDays(toISODate(new Date()), 10);
-    const to = addDays(from, 2);
+    // Open booking sheet by tapping the sticky bar summary trigger
+    fireEvent.click(screen.getByTestId("mobile-sticky-summary-trigger"));
 
-    const checkinInput = screen.getByLabelText("Дата заїзду") as HTMLInputElement;
-    const checkoutInput = screen.getByLabelText("Дата виїзду") as HTMLInputElement;
+    const sheet = screen.getByTestId("mobile-booking-sheet");
+    expect(sheet).toBeTruthy();
 
-    fireEvent.change(checkinInput, { target: { value: from } });
-    fireEvent.change(checkoutInput, { target: { value: to } });
+    // Navigate forward 1 month inside the sheet's calendar
+    const nextMonthBtn = within(sheet).getByRole("button", { name: "Наступний місяць" });
+    fireEvent.click(nextMonthBtn);
 
-    const stickyBar = screen.getByTestId("mobile-sticky-booking-bar");
+    // Verify owner-blocked date is disabled in sheet calendar
+    const blockedBtn = sheet.querySelector(`button[data-date="${blockedIso}"]`) as HTMLButtonElement | null;
+    expect(blockedBtn).toBeTruthy();
+    expect(blockedBtn?.disabled).toBe(true);
+    expect(blockedBtn?.dataset.state).toBe("blocked");
+
+    // Pick check-in and check-out dates (2 nights)
+    const checkInBtn = sheet.querySelector(`button[data-date="${checkInIso}"]`) as HTMLButtonElement | null;
+    const checkOutBtn = sheet.querySelector(`button[data-date="${checkOutIso}"]`) as HTMLButtonElement | null;
+    expect(checkInBtn).toBeTruthy();
+    expect(checkOutBtn).toBeTruthy();
+
+    fireEvent.click(checkInBtn!);
+    fireEvent.click(checkOutBtn!);
+
+    // Verify dates & base price (2 nights * 3200 = 6400 UAH for 2 adults)
     await waitFor(() => {
-      expect(stickyBar.textContent).toContain("разом");
-      expect(stickyBar.textContent).toContain("6");
-      expect(stickyBar.textContent).toContain("400");
+      const totalEl = within(sheet).getByTestId("mobile-sheet-total");
+      expect(totalEl.textContent).toContain("6");
+      expect(totalEl.textContent).toContain("400");
     });
 
-    const stickyButton = within(stickyBar).getByTestId("mobile-sticky-book-button");
-    fireEvent.click(stickyButton);
+    // Adjust guests: start is 2 adults, 0 children; add 2 children -> hits max capacity (4 guests)
+    const addChildBtn = within(sheet).getByRole("button", { name: "Збільшити кількість дітей" });
+    const addAdultBtn = within(sheet).getByRole("button", { name: "Збільшити кількість дорослих" });
+
+    fireEvent.click(addChildBtn);
+    fireEvent.click(addChildBtn);
+
+    expect(within(sheet).getByTestId("sheet-adults-count").textContent).toBe("2");
+    expect(within(sheet).getByTestId("sheet-children-count").textContent).toBe("2");
+
+    // Capacity cap enforced (listing.guests = 4): both "+" buttons are disabled
+    expect((addChildBtn as HTMLButtonElement).disabled).toBe(true);
+    expect((addAdultBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(within(sheet).getByTestId("sheet-capacity-note")).toBeTruthy();
+
+    // Child age selectors appear for both children and can be changed
+    const child1AgeSelect = within(sheet).getByLabelText("Вік дитини 1") as HTMLSelectElement;
+    const child2AgeSelect = within(sheet).getByLabelText("Вік дитини 2") as HTMLSelectElement;
+    fireEvent.change(child1AgeSelect, { target: { value: "4" } });
+    fireEvent.change(child2AgeSelect, { target: { value: "11" } });
+    expect(child1AgeSelect.value).toBe("4");
+    expect(child2AgeSelect.value).toBe("11");
+
+    // Live total updates with extra guest fees: 2 nights * (3200 + 2 extra guests * 300) = 7600 UAH
+    await waitFor(() => {
+      const totalEl = within(sheet).getByTestId("mobile-sheet-total");
+      expect(totalEl.textContent).toContain("7");
+      expect(totalEl.textContent).toContain("600");
+    });
+
+    // Click "Продовжити бронювання" to execute ROVVELA's real booking flow
+    const continueBtn = within(sheet).getByTestId("mobile-sheet-continue-button");
+    expect(continueBtn.textContent?.trim()).toBe("Продовжити бронювання");
+    fireEvent.click(continueBtn);
 
     await waitFor(() => {
       expect(getState().bookings.length).toBe(1);
-      expect(getState().bookings[0]?.listingId).toBe(listingId);
-      expect(getState().bookings[0]?.from).toBe(from);
-      expect(getState().bookings[0]?.to).toBe(to);
+      const booking = getState().bookings[0];
+      expect(booking?.listingId).toBe(listingId);
+      expect(booking?.from).toBe(checkInIso);
+      expect(booking?.to).toBe(checkOutIso);
+      expect(booking?.guests).toBe(4);
+      expect(booking?.total).toBe(7600);
       expect(router.state.location.pathname).toBe("/account/bookings");
     });
+  });
+
+  it("supports switching calendar months backward and forward cleanly inside the sheet", async () => {
+    const { travelerId, listingId } = seedListingAndUsers();
+
+    await renderAtPath(`/listing/${listingId}`, () => actAsUser("traveler", travelerId));
+
+    fireEvent.click(screen.getByTestId("mobile-sticky-book-button"));
+    const sheet = screen.getByTestId("mobile-booking-sheet");
+
+    const initialHeader = sheet.querySelector("h3 + div h3, section h3")?.textContent;
+    expect(initialHeader).toBeTruthy();
+
+    const nextBtn = within(sheet).getByRole("button", { name: "Наступний місяць" });
+    const prevBtn = within(sheet).getByRole("button", { name: "Попередній місяць" });
+
+    fireEvent.click(nextBtn);
+    expect(within(sheet).getByRole("button", { name: "Сьогодні" })).toBeTruthy();
+    fireEvent.click(prevBtn);
+    expect(within(sheet).queryByRole("button", { name: "Сьогодні" })).toBeNull();
   });
 
   it("hides sticky mobile booking bar when viewing own listing as the owner", async () => {
@@ -285,6 +349,37 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     expect(launcher.parentElement?.className).toContain("lg:bottom-5");
   });
 
+  it("renders sticky booking bar and open booking sheet cleanly across 360, 390, 414, and 430 px mobile viewports", async () => {
+    const { travelerId, listingId } = seedListingAndUsers();
+    const widths = [360, 390, 414, 430];
+
+    for (const width of widths) {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: width,
+      });
+      window.dispatchEvent(new Event("resize"));
+
+      await renderAtPath(`/listing/${listingId}`, () => actAsUser("traveler", travelerId));
+
+      const stickyBar = screen.getByTestId("mobile-sticky-booking-bar");
+      expect(stickyBar.className).toContain("fixed");
+      expect(stickyBar.className).toContain("inset-x-0");
+      expect(stickyBar.className).toContain("bottom-0");
+
+      fireEvent.click(screen.getByTestId("mobile-sticky-book-button"));
+      const sheet = screen.getByTestId("mobile-booking-sheet");
+      expect(sheet.className).toContain("max-h-[92dvh]");
+      expect(sheet.className).toContain("w-full");
+      expect(within(sheet).getByTestId("mobile-sheet-continue-button")).toBeTruthy();
+
+      fireEvent.click(within(sheet).getByRole("button", { name: "Закрити вікно бронювання" }));
+      expect(screen.queryByTestId("mobile-booking-sheet")).toBeNull();
+      cleanup();
+    }
+  });
+
   it("applies upgraded mobile typography classes on ListingCard", async () => {
     const { listingId } = seedListingAndUsers();
     const listing = getState().listings.find((l) => l.id === listingId)!;
@@ -298,7 +393,6 @@ describe("Mobile typography & Sticky Mobile Booking Bar on /listing/:id", () => 
     });
     await router.load();
 
-    // Render ListingCard inside router context via HomePage or standalone check
     const { container } = render(
       <RouterProvider
         router={router}

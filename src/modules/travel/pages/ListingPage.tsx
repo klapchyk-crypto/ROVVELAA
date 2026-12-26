@@ -17,7 +17,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -29,7 +29,11 @@ import {
   DIRECT_PAYMENT_METHOD_LABELS,
 } from "@/modules/shared/catalog";
 import { addDays, fmtDate, money, nightsLabel, toISODate } from "@/modules/shared/format";
-import { bookingIssue, getMonthDates } from "@/modules/shared/booking-rules";
+import {
+  bookingIssue,
+  getMonthDates,
+  isBookingBlockingDates,
+} from "@/modules/shared/booking-rules";
 import { getCookiePreferences } from "@/modules/shared/cookie-consent";
 import { readActiveSearchContext } from "@/modules/shared/geolocation";
 import { isVisibleToTravelers } from "@/modules/shared/rules";
@@ -64,6 +68,7 @@ import {
 } from "@/modules/shared/ui/primitives";
 import { FavButton } from "../ListingCard";
 import { LocationMap } from "../maps";
+import { MobileBookingBarAndSheet } from "../MobileBookingSheet";
 import { TravelShell } from "../TravelShell";
 
 const route = getRouteApi("/listing/$id");
@@ -454,126 +459,67 @@ function BookingCard({
   );
 }
 
-function MobileStickyBookingBar({
-  listing,
-  displayRating,
-  displayReviewsCount,
-  from,
-  to,
-  price,
-  error,
-  effectiveIsTest,
-  demoBlockedForVisitor,
-  hostRestricted,
-  visible,
-  busy,
-  onPrimaryClick,
-}: {
-  listing: Listing;
-  displayRating: number;
-  displayReviewsCount: number;
-  from: string;
-  to: string;
-  price: ReturnType<typeof calcPrice>;
-  error: string;
-  effectiveIsTest: boolean;
-  demoBlockedForVisitor: boolean;
-  hostRestricted: boolean;
-  visible: boolean;
-  busy: boolean;
-  onPrimaryClick: () => void;
-}) {
-  const { t } = useI18n();
-  const def = CATEGORY_MAP[listing.category];
-  const hasValidRange = Boolean(from && to && !error);
-  const disabled = demoBlockedForVisitor || hostRestricted || busy || !visible;
-
-  const ctaLabel = demoBlockedForVisitor
-    ? t("listing.unavailableBtn")
-    : hostRestricted
-      ? t("listing.hostRestrictedBtn")
-      : effectiveIsTest
-        ? t("listing.reserveTestBtn")
-        : t("listing.reserveBtn");
-
-  return (
-    <div
-      data-testid="mobile-sticky-booking-bar"
-      role="region"
-      aria-label="Швидке бронювання"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-foreground/10 bg-card/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] shadow-[0_-10px_30px_-14px_rgba(15,23,42,0.22)] backdrop-blur-xl lg:hidden"
-    >
-      <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          {hasValidRange ? (
-            <>
-              <p className="flex items-baseline gap-1.5 leading-tight">
-                <span className="tabular font-display text-xl font-bold text-foreground">
-                  {money(price.total, listing.currency)}
-                </span>
-                <span className="text-[13px] text-muted-foreground">разом</span>
-              </p>
-              <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-                {fmtDate(from, false)} – {fmtDate(to, false)} · {nightsLabel(price.nights)}
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="flex items-baseline gap-1 leading-tight">
-                <span className="tabular font-display text-xl font-bold text-foreground">
-                  {money(listing.price, listing.currency)}
-                </span>
-                <span className="text-[13.5px] font-normal text-muted-foreground">{def.unit}</span>
-              </p>
-              <p className="mt-0.5 flex items-center gap-1 truncate text-[13px] text-muted-foreground">
-                {displayRating > 0 ? (
-                  <>
-                    <Star className="size-3.5 shrink-0 fill-ember text-ember" />
-                    <span className="tabular font-medium text-foreground">
-                      {displayRating.toFixed(1)}
-                    </span>
-                    <span className="truncate">· {displayReviewsCount} відгуків</span>
-                  </>
-                ) : (
-                  <span className="truncate">мін. {nightsLabel(listing.minNights)}</span>
-                )}
-              </p>
-            </>
-          )}
-        </div>
-        <Button
-          type="button"
-          data-testid="mobile-sticky-book-button"
-          className="h-12 min-w-[148px] shrink-0 rounded-xl px-5 text-base font-semibold shadow-sm"
-          disabled={disabled}
-          onClick={onPrimaryClick}
-        >
-          {ctaLabel}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function ListingDetailContent({ listing }: { listing: Listing }) {
   const app = useApp();
   const session = useAuthSession();
   const navigate = useNavigate();
   useBookingLocks();
   const nowRef = useMemo(() => new Date(), []);
-  const bookingCardRef = useRef<HTMLDivElement | null>(null);
 
   const [calYear, setCalYear] = useState(nowRef.getFullYear());
   const [calMonth, setCalMonth] = useState(nowRef.getMonth());
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [guests, setGuests] = useState(Math.min(2, listing.guests));
+  const maxGuests = Math.max(1, listing.guests);
+  const [adults, setAdults] = useState(Math.min(2, maxGuests));
+  const [childrenCount, setChildrenCount] = useState(0);
+  const [childAges, setChildAges] = useState<number[]>([]);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msgOpen, setMsgOpen] = useState(false);
   const [msgText, setMsgText] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportText, setReportText] = useState("");
+
+  const guests = adults + childrenCount;
+
+  const handleAdultsChange = (nextAdults: number) => {
+    const clamped = Math.max(1, Math.min(Math.max(1, maxGuests - childrenCount), nextAdults));
+    setAdults(clamped);
+  };
+
+  const handleChildrenCountChange = (nextChildren: number) => {
+    const clamped = Math.max(0, Math.min(Math.max(0, maxGuests - adults), nextChildren));
+    setChildrenCount(clamped);
+    setChildAges((prev) => {
+      if (clamped <= prev.length) return prev.slice(0, clamped);
+      return [...prev, ...Array.from({ length: clamped - prev.length }, () => 5)];
+    });
+  };
+
+  const handleChildAgeChange = (index: number, age: number) => {
+    const safeAge = Math.max(0, Math.min(17, Math.floor(age)));
+    setChildAges((prev) => {
+      const next = [...prev];
+      while (next.length <= index) next.push(5);
+      next[index] = safeAge;
+      return next;
+    });
+  };
+
+  const handleTotalGuestsChange = (nextTotal: number) => {
+    const clamped = Math.max(1, Math.min(maxGuests, nextTotal));
+    if (childrenCount === 0) {
+      setAdults(clamped);
+      return;
+    }
+    const nextAdults = Math.max(1, Math.min(clamped, clamped - childrenCount));
+    const nextChildren = Math.max(0, clamped - nextAdults);
+    setAdults(nextAdults);
+    setChildrenCount(nextChildren);
+    setChildAges((prev) => prev.slice(0, nextChildren));
+  };
 
   const availableMethods: DirectPaymentMethod[] =
     listing.acceptedPaymentMethods && listing.acceptedPaymentMethods.length > 0
@@ -642,16 +588,21 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
       : 0;
   const displayRating =
     listing.rating > 0 && reviews.length <= listing.reviewsCount ? listing.rating : computedRating;
-  const occupiedDates = getLockedBookingsForAvailability(listing.id, app.bookings)
-    .filter(
-      (b) =>
-        b.listingId === listing.id &&
-        (b.status === "confirmed" || b.status === "checked_in"),
-    )
+  const bookingOccupiedDates = getLockedBookingsForAvailability(listing.id, app.bookings)
+    .filter((b) => b.listingId === listing.id && isBookingBlockingDates(b))
     .flatMap((b) => {
       const nights = Math.max(1, Math.round((Date.parse(b.to) - Date.parse(b.from)) / 86_400_000));
       return Array.from({ length: nights }, (_, i) => addDays(b.from, i));
     });
+  const icalOccupiedDates = (listing.icalBlocks ?? []).flatMap((blk) => {
+    const nights = Math.max(
+      0,
+      Math.round((Date.parse(blk.endDate) - Date.parse(blk.startDate)) / 86_400_000),
+    );
+    return Array.from({ length: nights }, (_, i) => addDays(blk.startDate, i));
+  });
+  const occupiedDates = Array.from(new Set([...bookingOccupiedDates, ...icalOccupiedDates]));
+
   const facts = [
     { icon: Users, text: `до ${listing.guests} гостей` },
     ...(def.fields.includes("bedrooms")
@@ -706,26 +657,6 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleStickyBookClick = () => {
-    if (demoBlockedForVisitor || hostRestricted || busy || !visible) return;
-    if (!from || !to || Boolean(bookingError)) {
-      bookingCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (typeof window !== "undefined") {
-        window.setTimeout(() => {
-          const checkinEl = document.getElementById("booking-checkin-input");
-          checkinEl?.focus({ preventScroll: true });
-        }, 220);
-      }
-      if (bookingError) {
-        toast.error(bookingError);
-      } else {
-        toast.info("Оберіть дати заїзду та виїзду для бронювання");
-      }
-      return;
-    }
-    void book();
   };
 
   const handleRangeChange = (nextFrom: string, nextTo: string) => {
@@ -1054,7 +985,7 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
             )}
           </section>
         </div>
-        <div id="booking-card-section" ref={bookingCardRef} className="min-w-0 scroll-mt-24">
+        <div id="booking-card-section" className="min-w-0 scroll-mt-24">
           <BookingCard
             listing={listing}
             rating={displayRating}
@@ -1063,7 +994,7 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
             onFromChange={setFrom}
             onToChange={setTo}
             guests={guests}
-            onGuestsChange={setGuests}
+            onGuestsChange={handleTotalGuestsChange}
             availableMethods={availableMethods}
             selectedMethod={selectedMethod}
             onPaymentMethodChange={setPaymentMethod}
@@ -1085,20 +1016,46 @@ function ListingDetailContent({ listing }: { listing: Listing }) {
       </div>
 
       {showMobileStickyBar && (
-        <MobileStickyBookingBar
+        <MobileBookingBarAndSheet
           listing={listing}
-          displayRating={displayRating}
-          displayReviewsCount={displayReviewsCount}
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
           from={from}
           to={to}
+          onRangeChange={handleRangeChange}
+          onClearDates={() => {
+            setFrom("");
+            setTo("");
+          }}
+          calYear={calYear}
+          calMonth={calMonth}
+          onMonthChange={(y, m) => {
+            setCalYear(y);
+            setCalMonth(m);
+          }}
+          occupiedDates={occupiedDates}
+          monthPrices={monthPrices}
+          adults={adults}
+          childrenCount={childrenCount}
+          childAges={childAges}
+          onAdultsChange={handleAdultsChange}
+          onChildrenCountChange={handleChildrenCountChange}
+          onChildAgeChange={handleChildAgeChange}
+          availableMethods={availableMethods}
+          selectedMethod={selectedMethod}
+          onPaymentMethodChange={setPaymentMethod}
           price={price}
-          error={bookingError}
+          bookingError={bookingError}
+          isDemo={isDemo}
+          canTest={canTest}
+          useTestBooking={useTestBooking}
+          onUseTestBookingChange={setUseTestBooking}
           effectiveIsTest={effectiveIsTest}
           demoBlockedForVisitor={demoBlockedForVisitor}
           hostRestricted={hostRestricted}
           visible={visible}
           busy={busy}
-          onPrimaryClick={handleStickyBookClick}
+          onContinueBooking={book}
         />
       )}
 
