@@ -206,7 +206,7 @@ export function buildRobotsTxt(origin = getCanonicalOrigin()): string {
   ].join("\n");
 }
 
-interface SitemapListingRow {
+export interface SitemapListingRow {
   id: string;
   updated_at?: string | null;
   created_at?: string | null;
@@ -214,24 +214,93 @@ interface SitemapListingRow {
   is_demo?: boolean | null;
   is_test?: boolean | null;
   deleted_at?: string | null;
+  category?: string | null;
+  region?: string | null;
 }
 
-async function fetchPublishedListingsForSitemap(): Promise<SitemapListingRow[]> {
+export interface DynamicSitemapResult {
+  xml: string;
+  fetchedListingsOk: boolean;
+  listingsCount: number;
+}
+
+/**
+ * Single source of truth determining whether a listing row is publicly indexable
+ * (included in /sitemap.xml and served with index, follow on /listing/:id).
+ * Excludes drafts, moderation, paused, rejected, blocked, archived, deleted, demo, and test listings.
+ * Treats NULL is_demo / is_test safely as false so real published rows are never dropped.
+ */
+export function isPublicIndexableListingRow(
+  row: Partial<SitemapListingRow> | null | undefined,
+  options?: { disabledCategories?: ReadonlyArray<string>; disabledRegions?: ReadonlyArray<string> },
+): row is SitemapListingRow {
+  if (!row || typeof row.id !== "string") return false;
+  const id = row.id.trim();
+  if (!id || id.length > 128 || /[<>\\\s]/.test(id)) return false;
+  if (/^demo[-_]/i.test(id)) return false;
+  if (String(row.status ?? "").trim().toLowerCase() !== "published") return false;
+  if (row.deleted_at) return false;
+  if (row.is_demo === true) return false;
+  if (row.is_test === true) return false;
+  if (
+    row.category &&
+    options?.disabledCategories &&
+    options.disabledCategories.includes(row.category)
+  ) {
+    return false;
+  }
+  if (row.region && options?.disabledRegions && options.disabledRegions.includes(row.region)) {
+    return false;
+  }
+  return true;
+}
+
+function tryGetSupabaseAdmin() {
+  if (typeof window !== "undefined") return null;
+  try {
+    return getSupabaseAdmin();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicVisibilityFilters(): Promise<{
+  disabledCategories: string[];
+  disabledRegions: string[];
+}> {
+  const admin = tryGetSupabaseAdmin();
+  if (admin) {
+    try {
+      const { data, error } = await admin
+        .from("platform_settings")
+        .select("disabled_categories,disabled_regions")
+        .limit(1)
+        .maybeSingle();
+      if (!error && data) {
+        return {
+          disabledCategories: Array.isArray(data.disabled_categories)
+            ? data.disabled_categories.filter((v): v is string => typeof v === "string")
+            : [],
+          disabledRegions: Array.isArray(data.disabled_regions)
+            ? data.disabled_regions.filter((v): v is string => typeof v === "string")
+            : [],
+        };
+      }
+    } catch {
+      // Non-fatal: fall through to public REST or empty defaults
+    }
+  }
+
   const pub = getPublicSupabaseRuntimeConfig();
   if (!pub.supabaseUrl || !pub.supabasePublishableKey) {
-    return [];
+    return { disabledCategories: [], disabledRegions: [] };
   }
-  try {
-    const queryUrl = new URL(`${pub.supabaseUrl}/rest/v1/listings`);
-    queryUrl.searchParams.set("select", "id,updated_at,created_at,status,is_demo,is_test,deleted_at");
-    queryUrl.searchParams.set("status", "eq.published");
-    queryUrl.searchParams.set("is_demo", "eq.false");
-    queryUrl.searchParams.set("is_test", "eq.false");
-    queryUrl.searchParams.set("deleted_at", "is.null");
-    queryUrl.searchParams.set("order", "updated_at.desc");
-    queryUrl.searchParams.set("limit", "5000");
 
-    const res = await fetch(queryUrl.toString(), {
+  try {
+    const settingsUrl = new URL(`${pub.supabaseUrl}/rest/v1/platform_settings`);
+    settingsUrl.searchParams.set("select", "disabled_categories,disabled_regions");
+    settingsUrl.searchParams.set("limit", "1");
+    const res = await fetch(settingsUrl.toString(), {
       headers: {
         apikey: pub.supabasePublishableKey,
         Authorization: `Bearer ${pub.supabasePublishableKey}`,
@@ -239,26 +308,117 @@ async function fetchPublishedListingsForSitemap(): Promise<SitemapListingRow[]> 
       },
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { disabledCategories: [], disabledRegions: [] };
     const rows = (await res.json()) as unknown;
-    if (!Array.isArray(rows)) return [];
-    return (rows as SitemapListingRow[]).filter(
-      (row) =>
-        Boolean(row && typeof row.id === "string" && row.id.trim()) &&
-        row.status === "published" &&
-        !row.is_demo &&
-        !row.is_test &&
-        !row.deleted_at &&
-        !/^demo[-_]/i.test(row.id),
-    );
+    const row = Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+    return {
+      disabledCategories: Array.isArray(row?.disabled_categories)
+        ? row.disabled_categories.filter((v): v is string => typeof v === "string")
+        : [],
+      disabledRegions: Array.isArray(row?.disabled_regions)
+        ? row.disabled_regions.filter((v): v is string => typeof v === "string")
+        : [],
+    };
   } catch {
-    return [];
+    return { disabledCategories: [], disabledRegions: [] };
   }
+}
+
+async function fetchPublishedListingsRestOnce(
+  supabaseUrl: string,
+  publishableKey: string,
+): Promise<{ ok: boolean; rows: SitemapListingRow[] }> {
+  const queryUrl = new URL(`${supabaseUrl}/rest/v1/listings`);
+  queryUrl.searchParams.set(
+    "select",
+    "id,updated_at,created_at,status,is_demo,is_test,deleted_at,category,region",
+  );
+  queryUrl.searchParams.set("status", "eq.published");
+  queryUrl.searchParams.set("is_demo", "not.is.true");
+  queryUrl.searchParams.set("is_test", "not.is.true");
+  queryUrl.searchParams.set("deleted_at", "is.null");
+  queryUrl.searchParams.set("order", "updated_at.desc");
+  queryUrl.searchParams.set("limit", "5000");
+
+  const res = await fetch(queryUrl.toString(), {
+    headers: {
+      apikey: publishableKey,
+      Authorization: `Bearer ${publishableKey}`,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(6500),
+  });
+  if (!res.ok) return { ok: false, rows: [] };
+  const rows = (await res.json()) as unknown;
+  if (!Array.isArray(rows)) return { ok: false, rows: [] };
+  return { ok: true, rows: rows as SitemapListingRow[] };
+}
+
+export async function fetchPublishedListingsForSitemapResult(): Promise<{
+  ok: boolean;
+  listings: SitemapListingRow[];
+}> {
+  const visibility = await fetchPublicVisibilityFilters();
+
+  const filterRows = (rawRows: ReadonlyArray<SitemapListingRow>): SitemapListingRow[] => {
+    const seen = new Set<string>();
+    const out: SitemapListingRow[] = [];
+    for (const row of rawRows) {
+      if (!isPublicIndexableListingRow(row, visibility)) continue;
+      const id = row.id.trim();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ ...row, id });
+    }
+    return out;
+  };
+
+  // Prefer server admin client when configured (avoids any anon RLS mismatches while strictly filtering public rows)
+  const admin = tryGetSupabaseAdmin();
+  if (admin) {
+    try {
+      const { data, error } = await admin
+        .from("listings")
+        .select("id,updated_at,created_at,status,is_demo,is_test,deleted_at,category,region")
+        .eq("status", "published")
+        .not("is_demo", "is", true)
+        .not("is_test", "is", true)
+        .is("deleted_at", null)
+        .order("updated_at", { ascending: false })
+        .limit(5000);
+      if (!error && Array.isArray(data)) {
+        return { ok: true, listings: filterRows(data as SitemapListingRow[]) };
+      }
+    } catch {
+      // Fall through to public REST query
+    }
+  }
+
+  const pub = getPublicSupabaseRuntimeConfig();
+  if (!pub.supabaseUrl || !pub.supabasePublishableKey) {
+    return { ok: false, listings: [] };
+  }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const result = await fetchPublishedListingsRestOnce(
+        pub.supabaseUrl,
+        pub.supabasePublishableKey,
+      );
+      if (result.ok) {
+        return { ok: true, listings: filterRows(result.rows) };
+      }
+    } catch {
+      // Retry once on transient network/cold-start timeout
+    }
+  }
+
+  return { ok: false, listings: [] };
 }
 
 export function buildSitemapXmlFromEntries(
   origin: string,
-  listings: ReadonlyArray<{ id: string; updated_at?: string | null; created_at?: string | null }>,
+  listings: ReadonlyArray<Partial<SitemapListingRow> & { id: string }>,
 ): string {
   const base = origin.replace(/\/+$/, "");
   const today = new Date().toISOString().slice(0, 10);
@@ -278,8 +438,21 @@ export function buildSitemapXmlFromEntries(
     );
   }
 
+  const seenIds = new Set<string>();
   for (const item of listings) {
-    const loc = `${base}/listing/${encodeURIComponent(item.id)}`;
+    if (!item || typeof item.id !== "string") continue;
+    const cleanId = item.id.trim();
+    if (!cleanId || /^demo[-_]/i.test(cleanId) || seenIds.has(cleanId)) continue;
+    // Defensive guard if caller passed rows with status/flags populated
+    if (item.status !== undefined && String(item.status ?? "").trim().toLowerCase() !== "published") {
+      continue;
+    }
+    if (item.is_demo === true || item.is_test === true || Boolean(item.deleted_at)) {
+      continue;
+    }
+    seenIds.add(cleanId);
+
+    const loc = `${base}/listing/${encodeURIComponent(cleanId)}`;
     const lastmod = formatIsoDate(item.updated_at) ?? formatIsoDate(item.created_at) ?? today;
     urlNodes.push(
       [
@@ -302,9 +475,26 @@ export function buildSitemapXmlFromEntries(
   ].join("\n");
 }
 
+export async function generateDynamicSitemapResult(
+  origin = getCanonicalOrigin(),
+): Promise<DynamicSitemapResult> {
+  const { ok, listings } = await fetchPublishedListingsForSitemapResult();
+  return {
+    xml: buildSitemapXmlFromEntries(origin, listings),
+    fetchedListingsOk: ok,
+    listingsCount: listings.length,
+  };
+}
+
 export async function generateDynamicSitemapXml(origin = getCanonicalOrigin()): Promise<string> {
-  const listings = await fetchPublishedListingsForSitemap();
-  return buildSitemapXmlFromEntries(origin, listings);
+  const { xml } = await generateDynamicSitemapResult(origin);
+  return xml;
+}
+
+interface RawListingPhotoRow {
+  url?: unknown;
+  sort_order?: unknown;
+  is_cover?: unknown;
 }
 
 function normalizePhotos(raw: unknown): string[] {
@@ -314,6 +504,21 @@ function normalizePhotos(raw: unknown): string[] {
       typeof u === "string" &&
       (u.startsWith("https://") || u.startsWith("http://") || u.startsWith("/")),
   );
+}
+
+function extractPhotosFromListingRow(row: Record<string, unknown>): string[] {
+  if (Array.isArray(row["listing_photos"])) {
+    const sorted = [...(row["listing_photos"] as RawListingPhotoRow[])].sort((a, b) => {
+      const aCover = a?.is_cover === true ? 0 : 1;
+      const bCover = b?.is_cover === true ? 0 : 1;
+      if (aCover !== bCover) return aCover - bCover;
+      const aOrder = Number.isFinite(Number(a?.sort_order)) ? Number(a?.sort_order) : 9999;
+      const bOrder = Number.isFinite(Number(b?.sort_order)) ? Number(b?.sort_order) : 9999;
+      return aOrder - bOrder;
+    });
+    return normalizePhotos(sorted.map((p) => p?.url));
+  }
+  return normalizePhotos(row["photos"]);
 }
 
 /**
@@ -326,37 +531,52 @@ export async function resolvePublicListingSeo(listingId: string): Promise<Listin
     return { state: "not_found" };
   }
 
-  const selectCols =
-    "id,title,description,category,city,region,price,currency,guests,rating,reviews_count,photos,status,is_demo,is_test,deleted_at,updated_at,created_at";
+  const baseCols =
+    "id,title,description,category,city,region,price,currency,guests,rating,reviews_count,status,is_demo,is_test,deleted_at,updated_at,created_at";
+  const selectColsWithPhotos = `${baseCols},listing_photos(url,sort_order,is_cover)`;
 
-  const admin = getSupabaseAdmin();
+  const classifyRow = (raw: Record<string, unknown>): ListingSeoLookupResult => {
+    const row = raw as unknown as PublicListingSeoRecord;
+    if (String(row.status ?? "").trim().toLowerCase() === "deleted" || row.deleted_at) {
+      return { state: "deleted" };
+    }
+    if (!isPublicIndexableListingRow(row)) {
+      return { state: "not_found" };
+    }
+    return {
+      state: "published",
+      listing: {
+        ...row,
+        rating: Number(row.rating ?? 0) || 0,
+        reviews_count: Number(row.reviews_count ?? 0) || 0,
+        price: Number(row.price ?? 0) || 0,
+        guests: Number(row.guests ?? 1) || 1,
+        photos: extractPhotosFromListingRow(raw),
+      },
+    };
+  };
+
+  const admin = tryGetSupabaseAdmin();
   if (admin) {
     try {
-      const { data, error } = await admin
+      let queryRes = await admin
         .from("listings")
-        .select(selectCols)
+        .select(selectColsWithPhotos)
         .eq("id", cleanId)
         .maybeSingle();
-      if (error) return { state: "unavailable" };
-      if (!data) return { state: "not_found" };
-      const row = data as unknown as PublicListingSeoRecord;
-      if (row.status === "deleted" || row.deleted_at) {
-        return { state: "deleted" };
+      if (queryRes.error) {
+        queryRes = await admin
+          .from("listings")
+          .select(baseCols)
+          .eq("id", cleanId)
+          .maybeSingle();
       }
-      if (
-        row.status !== "published" ||
-        row.is_demo ||
-        row.is_test ||
-        /^demo[-_]/i.test(row.id)
-      ) {
-        return { state: "not_found" };
+      if (!queryRes.error) {
+        if (!queryRes.data) return { state: "not_found" };
+        return classifyRow(queryRes.data as unknown as Record<string, unknown>);
       }
-      return {
-        state: "published",
-        listing: { ...row, photos: normalizePhotos(row.photos) },
-      };
     } catch {
-      return { state: "unavailable" };
+      // Fall through to public REST query
     }
   }
 
@@ -365,36 +585,32 @@ export async function resolvePublicListingSeo(listingId: string): Promise<Listin
     return { state: "unavailable" };
   }
 
-  try {
+  const fetchPublicRow = async (selectExpr: string): Promise<Response> => {
     const queryUrl = new URL(`${pub.supabaseUrl}/rest/v1/listings`);
-    queryUrl.searchParams.set("select", selectCols);
+    queryUrl.searchParams.set("select", selectExpr);
     queryUrl.searchParams.set("id", `eq.${cleanId}`);
     queryUrl.searchParams.set("limit", "1");
-
-    const res = await fetch(queryUrl.toString(), {
+    return fetch(queryUrl.toString(), {
       headers: {
         apikey: pub.supabasePublishableKey,
         Authorization: `Bearer ${pub.supabasePublishableKey}`,
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(4500),
     });
+  };
+
+  try {
+    let res = await fetchPublicRow(selectColsWithPhotos);
+    if (!res.ok) {
+      res = await fetchPublicRow(baseCols);
+    }
     if (!res.ok) return { state: "unavailable" };
     const rows = (await res.json()) as unknown;
     if (!Array.isArray(rows) || rows.length === 0) {
       return { state: "not_found" };
     }
-    const row = rows[0] as PublicListingSeoRecord;
-    if (row.status === "deleted" || row.deleted_at) {
-      return { state: "deleted" };
-    }
-    if (row.status !== "published" || row.is_demo || row.is_test || /^demo[-_]/i.test(row.id)) {
-      return { state: "not_found" };
-    }
-    return {
-      state: "published",
-      listing: { ...row, photos: normalizePhotos(row.photos) },
-    };
+    return classifyRow(rows[0] as Record<string, unknown>);
   } catch {
     return { state: "unavailable" };
   }
@@ -685,6 +901,11 @@ export async function applySeoToHtmlResponse(
       headers.set("X-Robots-Tag", "noindex, nofollow");
       html = replaceTitleTag(html, `Оголошення не знайдено — ${SITE_BRAND}`);
       html = upsertMetaTag(html, "name", "robots", "noindex, nofollow");
+    } else {
+      const base = origin.replace(/\/+$/, "");
+      const fallbackCanonical = `${base}/listing/${encodeURIComponent(decodedId)}`;
+      html = upsertMetaTag(html, "name", "robots", "index, follow");
+      html = upsertCanonicalLink(html, fallbackCanonical);
     }
     headers.delete("content-length");
     return new Response(html, { status, headers });

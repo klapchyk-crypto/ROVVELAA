@@ -12,6 +12,7 @@ export const Route = createFileRoute("/listing/$id")({
           name: "description",
           content: "Фото, опис, зручності, умови проживання та бронювання об'єкта на ROVVELA.",
         },
+        { name: "robots", content: "index, follow" },
         { property: "og:title", content: "Об'єкт розміщення — ROVVELA" },
         {
           property: "og:description",

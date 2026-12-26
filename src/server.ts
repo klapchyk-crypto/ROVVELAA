@@ -12,7 +12,7 @@ import { handleCommercialApi } from "./server/commercial-api";
 import {
   applySeoToHtmlResponse,
   buildRobotsTxt,
-  generateDynamicSitemapXml,
+  generateDynamicSitemapResult,
 } from "./server/seo";
 import { getPublicSupabaseRuntimeConfig } from "./server/supabase-admin";
 
@@ -166,13 +166,15 @@ export default {
         }
 
         if (pathname === "/sitemap.xml") {
-          const xml = await generateDynamicSitemapXml(canonicalOrigin);
+          const { xml, fetchedListingsOk } = await generateDynamicSitemapResult(canonicalOrigin);
           return withSecurityHeaders(
             new Response(request.method === "HEAD" ? null : xml, {
               status: 200,
               headers: {
                 "content-type": "application/xml; charset=utf-8",
-                "cache-control": "public, max-age=900, stale-while-revalidate=3600",
+                "cache-control": fetchedListingsOk
+                  ? "public, max-age=300, s-maxage=300, stale-while-revalidate=600"
+                  : "no-store, max-age=0",
               },
             }),
           );
