@@ -20,6 +20,7 @@ export const COVER: Record<CategoryId, string> = {
   house,
   cottage,
   guesthouse,
+  hostel: bedroom,
   glamping,
   camping,
   tent,
@@ -37,6 +38,7 @@ const DEMO_ASSET_MAP: Record<string, string> = {
   firepit,
   glamping,
   guesthouse,
+  hostel: bedroom,
   house,
   kitchen,
   motorhome,
@@ -47,7 +49,14 @@ const DEMO_ASSET_MAP: Record<string, string> = {
 
 const INDOOR = [bedroom, kitchen, terrace, firepit];
 const OUTDOOR = [firepit, terrace, camping, tent];
-const INDOOR_CATS: CategoryId[] = ["apartment", "house", "cottage", "guesthouse", "glamping"];
+const INDOOR_CATS: CategoryId[] = [
+  "apartment",
+  "house",
+  "cottage",
+  "guesthouse",
+  "hostel",
+  "glamping",
+];
 
 export function galleryFor(category: CategoryId, index: number): string[] {
   const pool = INDOOR_CATS.includes(category)

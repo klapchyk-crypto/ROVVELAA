@@ -1,4 +1,4 @@
-import { BedDouble, Building2, Bus, Caravan, FlameKindling, House, SquareParking, Tent, TentTree, TreePine, type LucideIcon } from "lucide-react";
+import { BedDouble, Building2, Bus, Caravan, FlameKindling, Hotel, House, SquareParking, Tent, TentTree, TreePine, type LucideIcon } from "lucide-react";
 import type { CategoryId } from "../types";
 
 export const CATEGORY_ICON: Record<CategoryId, LucideIcon> = {
@@ -6,6 +6,7 @@ export const CATEGORY_ICON: Record<CategoryId, LucideIcon> = {
   house: House,
   cottage: TreePine,
   guesthouse: BedDouble,
+  hostel: Hotel,
   glamping: TentTree,
   camping: FlameKindling,
   tent: Tent,

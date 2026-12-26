@@ -31,6 +31,8 @@ import missionFirepitImg from "@/assets/images/photo_firepit_1797012159798.jpg";
 import { Button } from "@/components/ui/button";
 import { SITE_EMAILS } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
+import { useApp } from "@/modules/shared/store";
+import type { CategoryId } from "@/modules/shared/types";
 import { Logo } from "@/modules/shared/ui/primitives";
 import { RoleMenu } from "@/modules/shared/ui/role-menu";
 
@@ -164,6 +166,7 @@ function Reveal({
 }
 
 export function AboutPage() {
+  const app = useApp();
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* Top Navigation Header */}
@@ -357,7 +360,9 @@ export function AboutPage() {
             </Reveal>
 
             <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {ABOUT_CATEGORIES.map((category, idx) => (
+              {ABOUT_CATEGORIES.filter(
+                (category) => !app.disabledCategories.includes(category.catParam as CategoryId),
+              ).map((category, idx) => (
                 <Reveal key={category.id} delayMs={Math.min(idx * 50, 250)}>
                   <Link
                     to="/"

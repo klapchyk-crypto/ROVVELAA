@@ -30,6 +30,10 @@ const VEHICLE_AMENITIES = [
   "kitchen", "heating", "ac", "shower", "toilet", "fridge", "solar", "bikerack", "awning",
   "pets", "insurance", "wifi",
 ];
+const HOSTEL_AMENITIES = [
+  "wifi", "kitchen", "heating", "ac", "washer", "shower", "toilet", "workspace",
+  "lockers", "reception24", "parking", "tv", "meals", "security", "elevator", "balcony", "accessible", "kids", "pets",
+];
 const RV_AMENITIES = [
   "electricity", "water", "greywater", "chemtoilet", "shower", "toilet", "wifi", "security",
   "shop", "bbq", "pets", "accessible",
@@ -40,6 +44,7 @@ export const CATEGORIES: CategoryDef[] = [
   { id: "house", label: "Будинок", plural: "Будинки", hint: "Будинок цілком, із подвір'ям або садом", unit: "за ніч", fields: ["sleeps", "bedrooms", "beds", "bathrooms"], sleepsLabel: "Спальних місць", amenities: HOME_AMENITIES, features: ["Власний сад", "Біля води", "Автентичний інтер'єр", "Закрита територія", "Підходить для компаній"] },
   { id: "cottage", label: "Котедж", plural: "Котеджі", hint: "Котедж або шале для відпочинку", unit: "за ніч", fields: ["sleeps", "bedrooms", "beds", "bathrooms"], sleepsLabel: "Спальних місць", amenities: HOME_AMENITIES.concat("hottub"), features: ["Вид на гори", "Поруч підйомник", "Панорамні вікна", "Чан на території", "Закрита територія"] },
   { id: "guesthouse", label: "Гостьовий будинок", plural: "Гостьові будинки", hint: "Кімнати в садибі з господарями поруч", unit: "за ніч", fields: ["sleeps", "bedrooms", "beds", "bathrooms"], sleepsLabel: "Спальних місць", amenities: HOME_AMENITIES, features: ["Домашня кухня", "Господарі поруч", "Екскурсії від господарів", "Спільна вітальня", "Власна ферма"] },
+  { id: "hostel", label: "Хостел", plural: "Хостели", hint: "Ліжко-місце або окрема кімната у хостелі", unit: "за ніч", fields: ["sleeps", "beds", "bathrooms"], sleepsLabel: "Кількість місць", amenities: HOSTEL_AMENITIES, features: ["Історичний центр", "Поруч вокзал / транспорт", "Спільна зона відпочинку", "Окремі кімнати", "Капсульні ліжка", "Цілодобове заселення"] },
   { id: "glamping", label: "Глемпінг", plural: "Глемпінги", hint: "Купол, сафарі-намет або будиночок на природі", unit: "за ніч", fields: ["sleeps", "beds", "bathrooms"], sleepsLabel: "Спальних місць", amenities: NATURE_AMENITIES.concat("hottub", "ac"), features: ["Прозорий купол", "Вид на гори", "Біля води", "Усамітнення", "Зоряне небо"] },
   { id: "camping", label: "Кемпінг", plural: "Кемпінги", hint: "Облаштована територія з кількома місцями", unit: "за місце / ніч", fields: ["sleeps"], sleepsLabel: "Кількість місць на території", amenities: CAMP_AMENITIES, features: ["Берег озера", "Сосновий ліс", "Прокат спорядження", "Місця для автодомів", "Дитячий майданчик"] },
   { id: "tent", label: "Місце для намету", plural: "Місця для наметів", hint: "Окрема ділянка для власного намету", unit: "за місце / ніч", fields: ["sleeps"], sleepsLabel: "Скільки наметів уміщується", amenities: CAMP_AMENITIES.filter((a) => !["shop", "security"].includes(a)), features: ["Вид на гори", "Берег річки", "Дика природа", "Під'їзд авто", "Рівна ділянка"] },
@@ -63,6 +68,7 @@ export const AMENITY_LABELS: Record<string, string> = {
   lake: "Вихід до води", shop: "Магазин поруч", security: "Охорона", fridge: "Холодильник",
   solar: "Сонячні панелі", bikerack: "Кріплення для велосипедів", awning: "Маркіза",
   insurance: "Страхування включено", greywater: "Злив сірої води", chemtoilet: "Злив біотуалета",
+  lockers: "Індивідуальні шафки", reception24: "Рецепція 24/7",
 };
 
 export const STATUS_LABELS: Record<ListingStatus, string> = {

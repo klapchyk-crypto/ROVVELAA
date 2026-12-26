@@ -767,7 +767,7 @@ export function HomePage() {
   return (
     <div className={cn("relative bg-background", isList ? "min-h-dvh" : "h-dvh overflow-hidden")}>
       <h1 className="sr-only">
-        ROVVELA — квартири, котеджі, глемпінги, кемпінги та стоянки для автодомів на карті України
+        ROVVELA — квартири, будинки, котеджі, хостели, глемпінги, кемпінги та стоянки для автодомів на карті України
       </h1>
       {!isList && (
         <ExploreMap
@@ -889,6 +889,48 @@ export function HomePage() {
               sideOffset={10}
               className="glass-sheet max-h-[75dvh] w-80 overflow-y-auto rounded-2xl border-white/75"
             >
+              <div className="mb-4 border-b pb-3" data-testid="filters-category-group">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Категорія житла
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={!search.cat}
+                    onClick={() => setSearch({ cat: "" })}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                      !search.cat
+                        ? "border-forest-deep bg-forest-deep text-ink-foreground"
+                        : "bg-background hover:bg-accent",
+                    )}
+                  >
+                    {t("common.all")}
+                  </button>
+                  {enabledCategories.map((c) => {
+                    const on = search.cat === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={on}
+                        data-testid={`filter-cat-${c.id}`}
+                        onClick={() => setSearch({ cat: on ? "" : c.id })}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                          on
+                            ? "border-forest-deep bg-forest-deep text-ink-foreground"
+                            : "bg-background hover:bg-accent",
+                        )}
+                      >
+                        <CategoryIcon id={c.id} className="size-3 shrink-0" />
+                        {c.plural}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <p className="text-sm font-medium">Ціна за ніч</p>
               <p className="tabular mt-1 text-2xl font-display font-semibold">
                 {maxPrice >= PRICE_CAP ? "Будь-яка" : `до ${money(maxPrice)}`}

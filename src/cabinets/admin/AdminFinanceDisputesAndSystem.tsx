@@ -62,6 +62,7 @@ import {
   useAuthSession,
 } from "@/modules/shared/store";
 import type { CategoryId, CommissionPaymentMethod, LegalDocSlug } from "@/modules/shared/types";
+import { CategoryIcon } from "@/modules/shared/ui/category-icon";
 
 type SystemTab = "commissions" | "history" | "settings" | "legal" | "audit";
 type EntryFilter = "all" | "open" | "overdue" | "paid" | "waived";
@@ -2166,27 +2167,92 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 </Button>
               </form>
 
-              <div className="space-y-6 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+              <div
+                className="space-y-6 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs"
+                data-testid="admin-categories-panel"
+              >
                 <div>
-                  <h2 className="font-display text-base font-semibold text-slate-950">
-                    Категорії житла
-                  </h2>
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-semibold text-slate-950">
+                      Категорії житла
+                    </h2>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 tabular-nums">
+                      Активні: {CATEGORIES.length - app.disabledCategories.length} з{" "}
+                      {CATEGORIES.length}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    Вимкнення категорії приховує її на головній сторінці, у фільтрах пошуку та при
+                    створенні нових оголошень. Існуючі оголошення, користувачі та історія бронювань
+                    зберігаються.
+                  </p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
                     {CATEGORIES.map((c) => {
                       const disabled = app.disabledCategories.includes(c.id);
+                      const listingCount = app.listings.filter(
+                        (l) => l.category === c.id && !isListingDeleted(l),
+                      ).length;
                       return (
                         <button
                           key={c.id}
                           type="button"
-                          onClick={() => toggleCategory(c.id, c.label)}
+                          role="switch"
+                          aria-checked={!disabled}
+                          data-testid={`toggle-category-${c.id}`}
+                          onClick={() => {
+                            toggleCategory(c.id, c.label);
+                            toast.success(
+                              disabled
+                                ? `Категорію «${c.label}» увімкнено`
+                                : `Категорію «${c.label}» приховано з каталогу`,
+                            );
+                          }}
                           className={cn(
-                            "min-h-[36px] rounded-xl border px-3 text-xs font-medium transition-colors",
+                            "flex min-h-[44px] items-center justify-between gap-2.5 rounded-2xl border px-3 py-2 text-left transition-colors",
                             disabled
-                              ? "border-slate-200 bg-slate-100 text-slate-400 line-through"
-                              : "border-emerald-200 bg-emerald-50/70 text-emerald-900",
+                              ? "border-slate-200 bg-slate-50/90 text-slate-500 hover:border-slate-300"
+                              : "border-emerald-200/90 bg-emerald-50/60 text-slate-900 hover:bg-emerald-50",
                           )}
                         >
-                          {c.label}
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                "grid size-7 shrink-0 place-items-center rounded-xl",
+                                disabled
+                                  ? "bg-slate-200/80 text-slate-400"
+                                  : "bg-emerald-700/10 text-[#0F4C45]",
+                              )}
+                            >
+                              <CategoryIcon id={c.id} className="size-3.5" />
+                            </span>
+                            <span className="min-w-0">
+                              <span
+                                className={cn(
+                                  "block truncate text-xs font-semibold",
+                                  disabled && "line-through opacity-75",
+                                )}
+                              >
+                                {c.label}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 tabular-nums">
+                                {listingCount} оголошень · {disabled ? "Вимкнено" : "Активна"}
+                              </span>
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+                              disabled ? "bg-slate-300" : "bg-[#0F4C45]",
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform",
+                                disabled ? "translate-x-1" : "translate-x-[18px]",
+                              )}
+                            />
+                          </span>
                         </button>
                       );
                     })}

@@ -42,10 +42,14 @@ const CATEGORY_LABELS: Record<string, string> = {
   house: "Будинок",
   cottage: "Котедж",
   guesthouse: "Гостьовий будинок",
+  hostel: "Хостел",
   glamping: "Глемпінг",
   camping: "Кемпінг",
+  motorhome: "Автодім",
+  caravan: "Караван",
   rv: "Стоянка для автодомів",
-  tent: "Наметове містечко",
+  rvpark: "Стоянка для автодомів",
+  tent: "Місце для намету",
 };
 
 const REGION_LABELS: Record<string, string> = {

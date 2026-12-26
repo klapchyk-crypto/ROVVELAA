@@ -357,12 +357,16 @@ export function ListingWizard({
               <div className="space-y-5">
                 <Field label="Категорія об'єкта">
                   <div className="grid gap-2.5 sm:grid-cols-2">
-                    {CATEGORIES.filter((c) => !app.disabledCategories.includes(c.id)).map((c) => {
+                    {CATEGORIES.filter(
+                      (c) => !app.disabledCategories.includes(c.id) || form.category === c.id,
+                    ).map((c) => {
                       const selected = form.category === c.id;
+                      const isDisabledCat = app.disabledCategories.includes(c.id);
                       return (
                         <button
                           key={c.id}
                           type="button"
+                          data-testid={`wizard-cat-${c.id}`}
                           onClick={() => patchForm({ category: c.id as CategoryId })}
                           className={cn(
                             "rounded-lg border p-3.5 text-left transition-colors",
@@ -371,7 +375,14 @@ export function ListingWizard({
                               : "border-neutral-200 hover:border-neutral-300",
                           )}
                         >
-                          <p className="text-sm font-semibold text-neutral-950">{c.label}</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-neutral-950">{c.label}</p>
+                            {isDisabledCat && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                Приховано в каталозі
+                              </span>
+                            )}
+                          </div>
                           <p className="mt-0.5 text-xs text-neutral-500">{c.hint}</p>
                         </button>
                       );
@@ -393,7 +404,7 @@ export function ListingWizard({
                     <NumericInput
                       aria-label="Макс. гостей"
                       min={1}
-                      max={50}
+                      max={200}
                       value={form.guests}
                       onChange={(guests) => patchForm({ guests })}
                       className={fieldInputClass}
@@ -403,7 +414,7 @@ export function ListingWizard({
                     <NumericInput
                       aria-label={catDef?.sleepsLabel ?? "Спальних місць"}
                       min={1}
-                      max={50}
+                      max={200}
                       value={form.sleeps}
                       onChange={(sleeps) => patchForm({ sleeps, beds: Math.max(1, sleeps) })}
                       className={fieldInputClass}

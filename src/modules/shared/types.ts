@@ -5,6 +5,7 @@ export type CategoryId =
   | "house"
   | "cottage"
   | "guesthouse"
+  | "hostel"
   | "glamping"
   | "camping"
   | "tent"
