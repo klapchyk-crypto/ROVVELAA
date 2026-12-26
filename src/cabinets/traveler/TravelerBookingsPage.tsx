@@ -168,10 +168,10 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
               {t("traveler.bookings.greeting", { name: firstName })}
             </p>
           )}
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+          <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-slate-950 sm:text-3xl">
             {t("traveler.bookings.title")}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 tabular-nums">
+          <p className="mt-1 text-[15px] text-slate-600 tabular-nums sm:text-sm">
             {t("traveler.bookings.summary", { total: myBookings.length, active: activeList.length })}
           </p>
         </div>
@@ -213,14 +213,14 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
                 setSelectedId(null);
               }}
               className={cn(
-                "inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-4 text-sm font-medium transition-all whitespace-nowrap",
+                "inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-4 text-[15px] font-medium transition-all whitespace-nowrap sm:min-h-[38px] sm:text-sm",
                 tab === item.id
                   ? "bg-slate-950 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-950",
               )}
             >
               <span>{item.label}</span>
-              <span className="tabular-nums text-xs opacity-75">{item.count}</span>
+              <span className="tabular-nums text-[13px] opacity-75 sm:text-xs">{item.count}</span>
             </button>
           ))}
         </div>
@@ -320,14 +320,14 @@ export function TravelerBookingsPage({ showGreeting = false }: { showGreeting?: 
           <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-[#EFF6FF] text-[#1A6EF5]">
             <CalendarCheck className="size-6" />
           </div>
-          <h2 className="mt-4 font-display text-lg font-semibold text-slate-950">
+          <h2 className="mt-4 font-display text-[22px] leading-snug font-semibold text-slate-950 sm:text-lg">
             {tab === "all" || tab === "active"
               ? t("traveler.bookings.emptyActive")
               : tab === "completed"
                 ? t("traveler.bookings.emptyCompleted")
                 : t("traveler.bookings.emptyCancelled")}
           </h2>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-600">
+          <p className="mx-auto mt-1.5 max-w-md text-[15px] leading-relaxed text-slate-600 sm:text-sm">
             {t("traveler.bookings.emptyHint")}
           </p>
           <Button
@@ -411,10 +411,10 @@ export function TravelerFavoritesPage() {
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+          <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-slate-950 sm:text-3xl">
             Обране житло
           </h1>
-          <p className="mt-1 text-sm text-slate-600 tabular-nums">
+          <p className="mt-1 text-[15px] text-slate-600 tabular-nums sm:text-sm">
             Збережених об&apos;єктів: {savedListings.length}
           </p>
         </div>
@@ -477,14 +477,14 @@ export function TravelerFavoritesPage() {
                 </button>
               </div>
               <Link to="/listing/$id" params={{ id: l.id }} className="block space-y-1.5 p-4">
-                <p className="flex items-center gap-1 text-xs text-slate-500">
-                  <MapPin className="size-3.5 shrink-0" />
+                <p className="flex items-center gap-1 text-sm text-slate-500 sm:text-xs">
+                  <MapPin className="size-4 shrink-0 sm:size-3.5" />
                   <span className="truncate">{l.city}</span>
                 </p>
-                <h3 className="truncate font-display text-base font-semibold text-slate-950">
+                <h3 className="line-clamp-2 font-display text-[19px] leading-snug font-semibold text-slate-950 sm:truncate sm:text-base">
                   {l.title}
                 </h3>
-                <p className="text-sm font-semibold text-slate-950 tabular-nums">
+                <p className="text-base font-semibold text-slate-950 tabular-nums sm:text-sm">
                   {money(l.price)} <span className="font-normal text-slate-500">/ ніч</span>
                 </p>
               </Link>

@@ -80,7 +80,7 @@ export function Pill({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium leading-4",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-0.5 text-[13px] font-medium leading-4 md:px-2 md:text-[11px]",
         TONE[tone],
         className,
       )}
@@ -163,11 +163,11 @@ export function Panel({
       {(title || action) && (
         <header className="flex min-h-12 items-center justify-between gap-3 border-b px-4 py-3">
           <div className="min-w-0">
-            <h2 className="truncate font-sans text-sm font-semibold tracking-normal text-foreground">
+            <h2 className="truncate font-sans text-[17px] font-semibold tracking-normal text-foreground md:text-sm">
               {title}
             </h2>
             {description && (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">{description}</p>
+              <p className="mt-0.5 truncate text-sm text-muted-foreground md:text-xs">{description}</p>
             )}
           </div>
           {action && <div className="shrink-0">{action}</div>}
@@ -190,11 +190,11 @@ export function PageHeader({
   return (
     <div className="mb-5 flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+        <h1 className="font-display text-[26px] leading-tight font-semibold tracking-tight text-foreground sm:text-2xl">
           {title}
         </h1>
         {description && (
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+          <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-muted-foreground md:text-sm">
             {description}
           </p>
         )}
@@ -231,7 +231,7 @@ export function StatCard({
       <div className="flex items-center justify-between gap-2">
         <span
           className={cn(
-            "truncate text-xs font-medium",
+            "truncate text-[13.5px] font-medium md:text-xs",
             tone === "dark" ? "text-ink-muted" : "text-muted-foreground",
           )}
         >
@@ -252,7 +252,7 @@ export function StatCard({
       {hint && (
         <div
           className={cn(
-            "mt-1 text-xs",
+            "mt-1 text-[13.5px] md:text-xs",
             tone === "dark" ? "text-ink-muted" : "text-muted-foreground",
           )}
         >
@@ -278,19 +278,19 @@ export function Field({
 }) {
   return (
     <label className={cn("block", className)}>
-      <span className="mb-1.5 block text-xs font-medium text-foreground">{label}</span>
+      <span className="mb-1.5 block text-sm font-medium text-foreground md:text-xs">{label}</span>
       {children}
       {error ? (
-        <span className="mt-1 block text-xs text-destructive">{error}</span>
+        <span className="mt-1 block text-[13px] text-destructive md:text-xs">{error}</span>
       ) : hint ? (
-        <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>
+        <span className="mt-1 block text-[13px] text-muted-foreground md:text-xs">{hint}</span>
       ) : null}
     </label>
   );
 }
 
 export const inputClass =
-  "h-10 w-full rounded-md border border-input bg-card px-3 text-sm outline-hidden transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20";
+  "h-11 w-full rounded-md border border-input bg-card px-3 text-base outline-hidden transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20 md:h-10 md:text-sm";
 
 export function Stepper({
   label,
@@ -307,26 +307,26 @@ export function Stepper({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2.5">
-      <span className="min-w-0 text-sm font-medium">{label}</span>
+      <span className="min-w-0 text-[15px] font-medium md:text-sm">{label}</span>
       <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           aria-label={`Зменшити: ${label}`}
           disabled={value <= min}
           onClick={() => onChange(Math.max(min, value - 1))}
-          className="grid size-8 place-items-center rounded-md border transition-colors hover:bg-accent disabled:opacity-40"
+          className="grid size-9 place-items-center rounded-md border transition-colors hover:bg-accent disabled:opacity-40 md:size-8"
         >
-          <Minus className="size-3.5" />
+          <Minus className="size-4 md:size-3.5" />
         </button>
-        <span className="tabular w-7 text-center text-sm font-semibold">{value}</span>
+        <span className="tabular w-7 text-center text-[15px] font-semibold md:text-sm">{value}</span>
         <button
           type="button"
           aria-label={`Збільшити: ${label}`}
           disabled={value >= max}
           onClick={() => onChange(Math.min(max, value + 1))}
-          className="grid size-8 place-items-center rounded-md border transition-colors hover:bg-accent disabled:opacity-40"
+          className="grid size-9 place-items-center rounded-md border transition-colors hover:bg-accent disabled:opacity-40 md:size-8"
         >
-          <Plus className="size-3.5" />
+          <Plus className="size-4 md:size-3.5" />
         </button>
       </div>
     </div>
@@ -344,8 +344,8 @@ export function Empty({
 }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-lg border border-dashed bg-card/50 px-6 py-12 text-center">
-      <p className="text-sm font-semibold text-foreground">{title}</p>
-      {text && <p className="mt-1 max-w-sm text-sm text-muted-foreground">{text}</p>}
+      <p className="text-base font-semibold text-foreground md:text-sm">{title}</p>
+      {text && <p className="mt-1.5 max-w-sm text-[15px] leading-relaxed text-muted-foreground md:text-sm">{text}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -373,7 +373,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
 
 export function KV({ k, children }: { k: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 border-b py-2.5 text-sm last:border-0">
+    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 border-b py-2.5 text-[15px] md:text-sm last:border-0">
       <span className="text-muted-foreground">{k}</span>
       <span className="min-w-0 break-words font-medium text-foreground">{children}</span>
     </div>

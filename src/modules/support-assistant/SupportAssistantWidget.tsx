@@ -167,7 +167,8 @@ export function SupportAssistantWidget() {
     app.settings.operatorAddress,
   ]);
 
-  // Lift floating button above mobile bottom navigation on cabinet routes and map view
+  // Lift floating button above mobile bottom navigation on cabinet routes, map view, and sticky listing booking bar
+  const isListingPage = pathname.startsWith("/listing/");
   const hasMobileBottomNav =
     pathname === "/" ||
     pathname.startsWith("/account") ||
@@ -226,7 +227,11 @@ export function SupportAssistantWidget() {
         <div
           className={cn(
             "fixed right-3 z-30 transition-all sm:right-5",
-            hasMobileBottomNav ? "bottom-[4.85rem] md:bottom-5" : "bottom-4 md:bottom-5",
+            isListingPage
+              ? "bottom-[5.5rem] lg:bottom-5"
+              : hasMobileBottomNav
+                ? "bottom-[4.85rem] md:bottom-5"
+                : "bottom-4 md:bottom-5",
           )}
         >
           <button
@@ -260,10 +265,10 @@ export function SupportAssistantWidget() {
                 <HelpCircle className="size-4.5" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h2 className="truncate font-display text-sm font-semibold leading-tight">
+                <h2 className="truncate font-display text-base font-semibold leading-tight sm:text-sm">
                   {copy.title}
                 </h2>
-                <p className="truncate text-[11px] text-white/80">{copy.subtitle}</p>
+                <p className="truncate text-[13px] text-white/80 sm:text-[11px]">{copy.subtitle}</p>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -296,12 +301,12 @@ export function SupportAssistantWidget() {
             className="flex-1 space-y-3.5 overflow-y-auto bg-neutral-50/70 px-3.5 py-3.5 text-sm"
           >
             {/* Welcome Card */}
-            <div className="rounded-2xl border border-neutral-200/80 bg-white p-3.5 text-[13px] leading-relaxed text-neutral-700 shadow-2xs">
+            <div className="rounded-2xl border border-neutral-200/80 bg-white p-3.5 text-[14.5px] leading-relaxed text-neutral-700 shadow-2xs sm:text-[13px]">
               <p>{copy.welcome}</p>
 
               {/* Popular Questions */}
               <div className="mt-3 border-t border-neutral-100 pt-2.5">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500 sm:text-[11px]">
                   {copy.popularTitle}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -310,7 +315,7 @@ export function SupportAssistantWidget() {
                       key={q.id}
                       type="button"
                       onClick={() => askQuestion(q.query[locale] ?? q.query.uk)}
-                      className="rounded-xl border border-[#0F4C45]/20 bg-[#0F4C45]/[0.05] px-2.5 py-1.5 text-left text-xs font-medium text-[#0F4C45] transition-colors hover:bg-[#0F4C45]/[0.12] active:scale-[0.99]"
+                      className="rounded-xl border border-[#0F4C45]/20 bg-[#0F4C45]/[0.05] px-3 py-2 text-left text-[13.5px] font-medium text-[#0F4C45] transition-colors hover:bg-[#0F4C45]/[0.12] active:scale-[0.99] sm:px-2.5 sm:py-1.5 sm:text-xs"
                     >
                       {q.label[locale] ?? q.label.uk}
                     </button>
@@ -324,7 +329,7 @@ export function SupportAssistantWidget() {
               if (msg.role === "user") {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#0F4C45] px-3.5 py-2.5 text-[13px] leading-relaxed text-white shadow-xs">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[#0F4C45] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-white shadow-xs sm:text-[13px]">
                       {msg.text}
                     </div>
                   </div>
@@ -336,10 +341,10 @@ export function SupportAssistantWidget() {
 
               return (
                 <div key={msg.id} className="flex justify-start">
-                  <div className="max-w-[94%] space-y-2.5 rounded-2xl rounded-bl-md border border-neutral-200/90 bg-white p-3.5 text-[13px] text-neutral-800 shadow-2xs">
+                  <div className="max-w-[94%] space-y-2.5 rounded-2xl rounded-bl-md border border-neutral-200/90 bg-white p-3.5 text-[14.5px] text-neutral-800 shadow-2xs sm:text-[13px]">
                     {reply?.notice && (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-xs leading-relaxed text-amber-950">
-                        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-amber-700" />
+                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-[13.5px] leading-relaxed text-amber-950 sm:text-xs">
+                        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-amber-700 sm:size-3.5" />
                         <span>{reply.notice}</span>
                       </div>
                     )}
@@ -436,7 +441,7 @@ export function SupportAssistantWidget() {
                 aria-label={copy.placeholder}
                 data-testid="support-assistant-input"
                 maxLength={300}
-                className="h-10 min-w-0 flex-1 rounded-xl border border-neutral-300 bg-neutral-50/70 px-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0F4C45] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C45]/15"
+                className="h-11 min-w-0 flex-1 rounded-xl border border-neutral-300 bg-neutral-50/70 px-3 text-base text-neutral-900 placeholder:text-neutral-400 focus:border-[#0F4C45] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C45]/15 sm:h-10 sm:text-sm"
               />
               <Button
                 type="submit"
@@ -444,12 +449,12 @@ export function SupportAssistantWidget() {
                 disabled={!input.trim()}
                 aria-label={copy.sendAria}
                 data-testid="support-assistant-send"
-                className="size-10 shrink-0 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35] disabled:opacity-45"
+                className="size-11 shrink-0 rounded-xl bg-[#0F4C45] text-white hover:bg-[#0B3B35] disabled:opacity-45 sm:size-10"
               >
                 <Send className="size-4" aria-hidden="true" />
               </Button>
             </form>
-            <p className="mt-1.5 text-center text-[10px] text-neutral-400">
+            <p className="mt-1.5 text-center text-xs text-neutral-400 sm:text-[10px]">
               {copy.consultationNote}
             </p>
           </div>

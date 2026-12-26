@@ -6,9 +6,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEMO_ACCOUNT } from "@/modules/shared/catalog";
 import { CURRENT_HOST_LEGAL_VERSION } from "@/modules/shared/legal-defaults";
+import { toast } from "sonner";
 import {
   detectUserLocationAndSettlement,
-  readActiveSearchContext,
+  GEOLOCATION_MESSAGES,
+  GPS_GEOLOCATION_OPTIONS,
   readStoredUserLocation,
   saveStoredUserLocation,
 } from "@/modules/shared/geolocation";
@@ -17,7 +19,6 @@ import {
   getState,
   resetDemo,
   setAuthSessionForTests,
-  setBookingStatus,
   setState,
   submitStayConfirmation,
 } from "@/modules/shared/store";
@@ -104,6 +105,7 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     cleanup();
     window.sessionStorage.clear();
     saveStoredUserLocation(null);
@@ -129,7 +131,7 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     expect(nearKosmach?.distanceKm).toBeLessThan(5);
   });
 
-  it("retries automatically with network geolocation when high-accuracy GPS times out (iOS/indoor fallback)", async () => {
+  it("requests high-accuracy GPS with exact options (timeout: 15000, maximumAge: 0) and retries network geolocation on timeout", async () => {
     let attempts = 0;
     const getCurrentPosition = vi.fn(
       (
@@ -139,7 +141,10 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
       ) => {
         attempts += 1;
         if (attempts === 1) {
+          expect(options).toEqual(GPS_GEOLOCATION_OPTIONS);
           expect(options?.enableHighAccuracy).toBe(true);
+          expect(options?.timeout).toBe(15_000);
+          expect(options?.maximumAge).toBe(0);
           error?.({
             code: 3,
             message: "Timeout expired",
@@ -150,6 +155,7 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
           return;
         }
         expect(options?.enableHighAccuracy).toBe(false);
+        expect(options?.maximumAge).toBe(0);
         success(makePosition(49.8397, 24.0297, 180));
       },
     );
@@ -162,11 +168,17 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     const res = await detectUserLocationAndSettlement();
     expect(res.ok).toBe(true);
     if (res.ok) {
+      expect(res.source).toBe("gps");
+      expect(res.approximate).toBe(false);
+      expect(res.message).toBe(GEOLOCATION_MESSAGES.detected);
+      expect(res.location.lat).toBeCloseTo(49.8397, 4);
+      expect(res.location.lng).toBeCloseTo(24.0297, 4);
       expect(res.location.settlementName).toBe("Львів");
       expect(res.location.accuracyMeters).toBe(180);
     }
     expect(getCurrentPosition).toHaveBeenCalledTimes(2);
-    expect(readStoredUserLocation()?.settlementName).toBe("Львів");
+    expect(readStoredUserLocation()?.source).toBe("gps");
+    expect(readStoredUserLocation()?.approximate).toBe(false);
   });
 
   it("returns permission_denied without retrying when user denies geolocation access", async () => {
@@ -189,52 +201,68 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.reason).toBe("permission_denied");
-      expect(res.message).toContain("Доступ до геолокації заборонено");
+      expect(res.message).toContain("Надайте дозвіл браузеру на доступ до геолокації");
     }
     expect(getCurrentPosition).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves original homepage header without duplicate button, uses existing map geolocation button, and preserves location across listing back navigation", async () => {
-    const getCurrentPosition = vi.fn((success: PositionCallback) => {
-      success(makePosition(49.8397, 24.0297, 45));
-    });
+  it("uses GPS first on HomePage without changing the selected city, renders exact marker, and shows loading/success statuses", async () => {
+    const loadingSpy = vi.spyOn(toast, "loading");
+    const successSpy = vi.spyOn(toast, "success");
+
+    const getCurrentPosition = vi.fn(
+      (success: PositionCallback, _error?: PositionErrorCallback, options?: PositionOptions) => {
+        expect(options).toEqual({
+          enableHighAccuracy: true,
+          timeout: 15_000,
+          maximumAge: 0,
+        });
+        success(makePosition(49.8397, 24.0297, 35));
+      },
+    );
 
     Object.defineProperty(navigator, "geolocation", {
       value: { getCurrentPosition },
       configurable: true,
     });
 
-    const { router, unmount } = await renderAt("/");
+    // User already selected "Київ" in the search bar
+    const { router, unmount } = await renderAt("/?q=%D0%9A%D0%B8%D1%97%D0%B2");
 
     // Must NOT have a duplicate geolocation button in the header
     expect(screen.queryByTestId("search-geolocate-button")).toBeNull();
 
-    // Must use the existing map "Моє положення" button
+    // Must use the existing map "Моє місцезнаходження" button
     const mapGeoBtn = await screen.findByTestId("map-geolocate-button");
-    expect(mapGeoBtn.getAttribute("aria-label")).toBe("Моє положення");
+    expect(mapGeoBtn.getAttribute("aria-label")).toBe("Моє місцезнаходження");
 
     fireEvent.click(mapGeoBtn);
 
     await waitFor(() => {
       expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+      expect(successSpy).toHaveBeenCalledWith(
+        GEOLOCATION_MESSAGES.detected,
+        expect.objectContaining({ id: expect.anything() }),
+      );
     });
 
-    await waitFor(() => {
-      expect(router.state.location.searchStr).toContain("q=");
-      expect(router.state.location.searchStr).toContain("geo=UA");
-      expect(screen.getByTestId("search-trigger-destination").textContent).toContain("Львів");
-    });
+    expect(loadingSpy).toHaveBeenCalledWith(GEOLOCATION_MESSAGES.detecting);
 
-    expect(readActiveSearchContext()?.q).toBe("Львів");
+    // Must preserve the user's selected city ("Київ") and NOT overwrite search filters with "Львів"
+    expect(screen.getByTestId("search-trigger-destination").textContent).toContain("Київ");
+    expect(router.state.location.searchStr).not.toContain("geo=UA46");
+
+    // Exact GPS coordinates saved for the map's separate user marker
+    const stored = readStoredUserLocation();
+    expect(stored?.lat).toBeCloseTo(49.8397, 4);
+    expect(stored?.lng).toBeCloseTo(24.0297, 4);
+    expect(stored?.source).toBe("gps");
+    expect(stored?.approximate).toBe(false);
+    expect(stored?.label).toBe("Ви тут");
     unmount();
-
-    // Navigate to listing page and verify back link preserves the detected city
-    await renderAt("/listing/l-2");
-    const backLink = await screen.findByText(/До пошуку \(Львів\)/i);
-    expect(backLink).toBeTruthy();
   });
 
-  it("resolves approximate location via /api/geo/ip-locate and falls back gracefully on HomePage when browser geolocation is denied", async () => {
+  it("falls back to approximate IP geolocation via /api/geo/ip-locate when browser GPS is denied, without presenting it as exact or overwriting selected city", async () => {
     // 1. Server endpoint reads Vercel Edge IP geolocation headers cleanly
     const vercelRes = await handleCommercialApi(
       new Request("http://localhost:3000/api/geo/ip-locate", {
@@ -258,11 +286,12 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     expect(vercelJson.lng).toBeCloseTo(24.0297, 3);
     expect(vercelJson.source).toBe("vercel_ip");
 
-    // 2. When browser GPS is denied (e.g. iframe Permissions Policy or denied permission), HomePage uses IP fallback
+    // 2. When browser GPS is denied by the user, HomePage falls back to IP and notifies honestly
+    const infoSpy = vi.spyOn(toast, "info");
     const getCurrentPosition = vi.fn((_success: PositionCallback, error?: PositionErrorCallback) => {
       error?.({
         code: 1,
-        message: "Geolocation has been disabled in this document by permissions policy.",
+        message: "User denied Geolocation",
         PERMISSION_DENIED: 1,
         POSITION_UNAVAILABLE: 2,
         TIMEOUT: 3,
@@ -305,12 +334,21 @@ describe("Geolocation, Apple UI Removal, Unified RoleMenu & End-to-End Business 
     fireEvent.click(mapGeoBtn);
 
     await waitFor(() => {
-      expect(router.state.location.searchStr).toContain("geo=UA");
-      expect(screen.getByTestId("search-trigger-destination").textContent).toContain("Львів");
+      expect(infoSpy).toHaveBeenCalledWith(
+        GEOLOCATION_MESSAGES.ipFallback,
+        expect.objectContaining({
+          description: GEOLOCATION_MESSAGES.permissionDenied,
+        }),
+      );
     });
 
+    // Must NOT automatically overwrite search filters on IP fallback either
+    expect(router.state.location.searchStr).toBe("");
+
     const stored = readStoredUserLocation();
-    expect(stored?.label).toBe("Ви тут (приблизно)");
+    expect(stored?.source).toBe("ip");
+    expect(stored?.approximate).toBe(true);
+    expect(stored?.label).toBe("Приблизно за IP");
     expect(stored?.settlementName).toBe("Львів");
   });
 

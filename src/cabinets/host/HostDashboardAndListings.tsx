@@ -97,10 +97,10 @@ export function HostHomePage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-[#0F4C45]">{t("nav.hostCabinet")}</p>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
+          <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-neutral-950 sm:text-3xl">
             {t("host.home.welcome", { name: firstName })}
           </h1>
-          <p className="mt-1 text-sm text-neutral-600 tabular-nums">
+          <p className="mt-1 text-[15px] text-neutral-600 tabular-nums sm:text-sm">
             {t("host.home.summary", {
               rate: hostBaseRate,
               kind:
@@ -189,11 +189,11 @@ export function HostHomePage() {
             key={k.label}
             className="rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xs backdrop-blur-sm"
           >
-            <p className="text-xs font-medium text-neutral-500">{k.label}</p>
+            <p className="text-[13.5px] font-medium text-neutral-500 sm:text-xs">{k.label}</p>
             <p className={cn("mt-2 font-display text-2xl font-bold tabular-nums", k.tone)}>
               {k.value}
             </p>
-            <p className="mt-1 text-xs text-neutral-500 tabular-nums">{k.sub}</p>
+            <p className="mt-1 text-[13px] text-neutral-500 tabular-nums sm:text-xs">{k.sub}</p>
           </div>
         ))}
       </div>
@@ -202,10 +202,10 @@ export function HostHomePage() {
       {upcomingCheckIns.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold text-neutral-950">
+            <h2 className="font-display text-[22px] leading-snug font-semibold text-neutral-950 sm:text-lg">
               Найближчі заїзди
             </h2>
-            <Link to="/host/bookings" className="text-sm font-medium text-[#0F4C45] hover:underline">
+            <Link to="/host/bookings" className="text-[15px] font-medium text-[#0F4C45] hover:underline sm:text-sm">
               Керувати бронюваннями
             </Link>
           </div>
@@ -221,14 +221,14 @@ export function HostHomePage() {
                   className="flex items-center justify-between gap-3 rounded-2xl border border-white/80 bg-white/85 p-4 shadow-xs"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-semibold text-neutral-950">
+                    <p className="truncate text-base font-semibold text-neutral-950 sm:text-sm">
                       {listing?.title ?? "Об'єкт"}
                     </p>
-                    <p className="text-xs text-neutral-600 tabular-nums">
+                    <p className="text-[13.5px] text-neutral-600 tabular-nums sm:text-xs">
                       {guest?.name ?? "Гість"} · {fmtRange(b.from, b.to)} · {b.guests} гост.
                     </p>
                   </div>
-                  <p className="shrink-0 font-display text-sm font-bold text-neutral-950 tabular-nums">
+                  <p className="shrink-0 font-display text-base font-bold text-neutral-950 tabular-nums sm:text-sm">
                     {money(b.total)}
                   </p>
                 </div>
@@ -241,7 +241,7 @@ export function HostHomePage() {
       {/* My Properties Preview */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold text-neutral-950">Мої об&apos;єкти</h2>
+          <h2 className="font-display text-[22px] leading-snug font-semibold text-neutral-950 sm:text-lg">Мої об&apos;єкти</h2>
           {myListings.length > 0 && (
             <Link to="/host/listings" className="text-sm font-medium text-[#0F4C45] hover:underline">
               Усі об&apos;єкти ({myListings.length})
@@ -290,13 +290,13 @@ export function HostHomePage() {
                   </div>
                   <div className="space-y-3 p-4">
                     <div>
-                      <p className="text-xs text-neutral-500">
+                      <p className="text-[13.5px] text-neutral-500 sm:text-xs">
                         <ListingStatusLabel status={l.status} /> · {l.city} · Комісія {effPct}%
                       </p>
-                      <h3 className="mt-0.5 truncate font-display text-base font-semibold text-neutral-950">
+                      <h3 className="mt-1 truncate font-display text-[18px] leading-snug font-semibold text-neutral-950 sm:mt-0.5 sm:text-base">
                         {l.title}
                       </h3>
-                      <p className="mt-1 text-sm font-semibold text-neutral-950 tabular-nums">
+                      <p className="mt-1 text-[15px] font-semibold text-neutral-950 tabular-nums sm:text-sm">
                         {money(l.price)} <span className="font-normal text-neutral-500">/ ніч</span>
                       </p>
                     </div>
@@ -393,10 +393,10 @@ export function HostListingsPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl">
+          <h1 className="font-display text-[26px] leading-tight font-bold tracking-tight text-neutral-950 sm:text-3xl">
             Мої об&apos;єкти
           </h1>
-          <p className="mt-1 text-sm text-neutral-600 tabular-nums">Усього: {myListings.length}</p>
+          <p className="mt-1 text-[15px] text-neutral-600 tabular-nums sm:text-sm">Усього: {myListings.length}</p>
         </div>
         <Button
           type="button"
@@ -483,19 +483,19 @@ export function HostListingsPage() {
                     )}
                   </div>
                   <div className="min-w-0 space-y-1">
-                    <p className="text-xs text-neutral-500">
+                    <p className="text-[13.5px] text-neutral-500 sm:text-xs">
                       <ListingStatusLabel status={l.status} /> · {l.city} · до {l.guests} гост. ·
                       Комісія {effPct}%
                     </p>
-                    <h3 className="truncate font-display text-base font-semibold text-neutral-950">
+                    <h3 className="truncate font-display text-[18px] leading-snug font-semibold text-neutral-950 sm:text-base">
                       {l.title}
                     </h3>
-                    <p className="text-sm font-semibold text-neutral-950 tabular-nums">
+                    <p className="text-[15px] font-semibold text-neutral-950 tabular-nums sm:text-sm">
                       {money(l.price)} <span className="font-normal text-neutral-500">/ ніч</span> ·
                       мін. {l.minNights} ноч.
                     </p>
                     {l.moderationNote && (
-                      <p className="text-xs text-amber-800">Модерація: {l.moderationNote}</p>
+                      <p className="text-[13.5px] text-amber-800 sm:text-xs">Модерація: {l.moderationNote}</p>
                     )}
                   </div>
                 </div>

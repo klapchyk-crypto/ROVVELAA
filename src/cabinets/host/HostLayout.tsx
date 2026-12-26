@@ -172,7 +172,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
               to={item.to}
               onClick={() => setDrawerOpen(false)}
               className={cn(
-                "flex min-h-[44px] items-center justify-between gap-2.5 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
+                "flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl px-3.5 py-2 text-[15px] font-medium transition-colors lg:min-h-[44px] lg:text-sm",
                 active ? "bg-white/14 text-white" : "text-white/75 hover:bg-white/8 hover:text-white",
               )}
             >
@@ -181,7 +181,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 <span className="truncate">{item.label}</span>
               </span>
               {item.badge !== undefined && item.badge > 0 && (
-                <span className="tabular-nums text-xs font-semibold text-emerald-300">
+                <span className="tabular-nums text-[13px] font-semibold text-emerald-300 lg:text-xs">
                   {item.badge}
                 </span>
               )}
@@ -194,34 +194,34 @@ export function HostLayout({ children }: { children?: ReactNode }) {
         <div className="flex items-center gap-2.5 px-1 pb-1">
           <UserAvatar name={me?.name ?? session.displayName ?? "Власник"} avatarUrl={me?.avatarUrl} size="sm" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-white">
+            <p className="truncate text-sm font-semibold text-white lg:text-xs">
               {me?.name ?? session.displayName ?? "Власник"}
             </p>
-            <p className="truncate text-xs text-white/65">{me?.email ?? session.email}</p>
+            <p className="truncate text-[13px] text-white/65 lg:text-xs">{me?.email ?? session.email}</p>
           </div>
         </div>
-        <div className="grid gap-1 text-xs">
+        <div className="grid gap-1 text-sm lg:text-xs">
           <Link
             to="/"
             search={{}}
             onClick={() => setDrawerOpen(false)}
-            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white lg:min-h-[38px]"
           >
-            <ExternalLink className="size-3.5" /> {t("nav.toMap")}
+            <ExternalLink className="size-4 lg:size-3.5" /> {t("nav.toMap")}
           </Link>
           <Link
             to="/host/documents"
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <FileText className="size-3.5" /> Юридичні документи
+            <FileText className="size-4 lg:size-3.5" /> Юридичні документи
           </Link>
           <Link
             to="/account/profile"
             onClick={() => setDrawerOpen(false)}
             className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
           >
-            <UserRound className="size-3.5" /> {t("roleMenu.profile")}
+            <UserRound className="size-4 lg:size-3.5" /> {t("roleMenu.profile")}
           </Link>
           {session.isAdmin && (
             <Link
@@ -230,9 +230,9 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 setRole("admin");
                 setDrawerOpen(false);
               }}
-              className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+              className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white lg:min-h-[38px]"
             >
-              <Shield className="size-3.5" /> {t("nav.adminPanel")}
+              <Shield className="size-4 lg:size-3.5" /> {t("nav.adminPanel")}
             </Link>
           )}
           <button
@@ -240,9 +240,9 @@ export function HostLayout({ children }: { children?: ReactNode }) {
             onClick={() => {
               void logoutAccount().then(() => navigate({ to: "/", search: {} }));
             }}
-            className="flex min-h-[38px] items-center gap-2 rounded-xl px-3 py-1.5 text-left text-white/70 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-left text-white/70 hover:bg-white/10 hover:text-white lg:min-h-[38px]"
           >
-            <LogOut className="size-3.5" /> {t("nav.logout")}
+            <LogOut className="size-4 lg:size-3.5" /> {t("nav.logout")}
           </button>
         </div>
       </div>
@@ -278,7 +278,7 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 >
                   <Menu className="size-4" />
                 </button>
-                <p className="truncate font-display text-base font-semibold text-neutral-950">
+                <p className="truncate font-display text-[18px] font-semibold text-neutral-950 sm:text-base">
                   {activeItem?.label ?? t("host.nav.overview")}
                 </p>
               </div>
@@ -315,19 +315,19 @@ export function HostLayout({ children }: { children?: ReactNode }) {
                 key={tab.to}
                 to={tab.to}
                 className={cn(
-                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-1 px-0.5 text-[12px] leading-tight font-medium transition-colors",
                   active ? "font-semibold text-[#0F4C45]" : "text-neutral-500",
                 )}
               >
                 <span className="relative">
                   <Icon className="size-5" />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[9px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#0F4C45] px-1 text-[10px] font-bold text-white tabular-nums">
                       {tab.badge > 9 ? "9+" : tab.badge}
                     </span>
                   )}
                 </span>
-                <span className="truncate">{tab.shortLabel}</span>
+                <span className="max-w-full truncate">{tab.shortLabel}</span>
               </Link>
             );
           })}

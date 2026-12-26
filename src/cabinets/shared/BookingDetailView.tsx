@@ -304,10 +304,10 @@ export function BookingDetailView({
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h2 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-[28px]">
+            <h2 className="font-display text-[26px] leading-tight font-bold tracking-tight text-slate-950 sm:text-[28px]">
               {t("bookingUi.bookingNumber", { id: booking.id })}
             </h2>
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600">
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[15px] text-slate-600 sm:text-sm">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
                 <Home className="size-4 shrink-0 text-[#1A6EF5]" />
                 {listing
@@ -324,7 +324,7 @@ export function BookingDetailView({
           <span
             data-testid={`booking-status-badge-${booking.id}`}
             className={cn(
-              "inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3.5 py-1.5 text-xs font-semibold sm:text-sm",
+              "inline-flex shrink-0 items-center gap-2 self-start rounded-full border px-3.5 py-1.5 text-[13.5px] font-semibold sm:text-sm",
               pill.cls,
             )}
           >
@@ -384,7 +384,7 @@ export function BookingDetailView({
 
                   <p
                     className={cn(
-                      "mt-2.5 px-1 text-xs leading-snug",
+                      "mt-2.5 px-1 text-[13.5px] leading-snug sm:text-xs",
                       isCurrent || isDoneFinal
                         ? "font-semibold text-slate-950"
                         : isCompleted
@@ -395,7 +395,7 @@ export function BookingDetailView({
                     {step.label}
                   </p>
                   {step.sub && (
-                    <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">{step.sub}</p>
+                    <p className="mt-0.5 text-xs text-slate-400 tabular-nums sm:text-[11px]">{step.sub}</p>
                   )}
                 </div>
               );
@@ -441,18 +441,18 @@ export function BookingDetailView({
                   <Link
                     to="/listing/$id"
                     params={{ id: listing.id }}
-                    className="font-display text-lg font-bold tracking-tight text-slate-950 hover:text-[#1A6EF5]"
+                    className="font-display text-[19px] leading-snug font-bold tracking-tight text-slate-950 hover:text-[#1A6EF5] sm:text-lg"
                   >
                     {listing.title}
                   </Link>
                 ) : (
-                  <h3 className="font-display text-lg font-bold tracking-tight text-slate-950">
+                  <h3 className="font-display text-[19px] leading-snug font-bold tracking-tight text-slate-950 sm:text-lg">
                     {booking.listingId}
                   </h3>
                 )}
 
                 {listing && (
-                  <p className="flex items-center gap-1.5 text-sm text-slate-600">
+                  <p className="flex items-center gap-1.5 text-[15px] text-slate-600 sm:text-sm">
                     <MapPin className="size-4 shrink-0 text-slate-400" />
                     <span className="truncate">
                       {listing.city}
@@ -461,7 +461,7 @@ export function BookingDetailView({
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-sm text-slate-700">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[15px] text-slate-700 sm:text-sm">
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="size-4 text-slate-400" />
                     {guestsLabel}
@@ -475,7 +475,7 @@ export function BookingDetailView({
 
               <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-100 pt-3">
                 <div>
-                  <p className="text-xs font-medium text-slate-500">{t("bookingUi.totalPrice")}</p>
+                  <p className="text-[13.5px] font-medium text-slate-500 sm:text-xs">{t("bookingUi.totalPrice")}</p>
                   <p className="font-display text-xl font-bold text-slate-950 tabular-nums">
                     {money(booking.total)}
                   </p>
@@ -483,7 +483,7 @@ export function BookingDetailView({
 
                 {/* Counterpart quick details */}
                 {viewerRole === "host" && traveler && (
-                  <div className="text-right text-xs text-slate-600">
+                  <div className="text-right text-[13.5px] text-slate-600 sm:text-xs">
                     <p className="font-semibold text-slate-900">
                       {t("bookingUi.guestLabel")}: {traveler.name}
                     </p>
@@ -493,7 +493,7 @@ export function BookingDetailView({
                   </div>
                 )}
                 {viewerRole === "traveler" && host && (
-                  <div className="text-right text-xs text-slate-600">
+                  <div className="text-right text-[13.5px] text-slate-600 sm:text-xs">
                     <p className="font-semibold text-slate-900">
                       {t("bookingUi.hostLabel")}: {host.name}
                     </p>
@@ -512,11 +512,11 @@ export function BookingDetailView({
               <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#1A6EF5] text-white">
                 <Info className="size-3.5" />
               </span>
-              <h3 className="font-display text-base font-bold text-slate-950">
+              <h3 className="font-display text-[18px] font-bold text-slate-950 sm:text-base">
                 {t("bookingUi.importantInfoTitle")}
               </h3>
             </div>
-            <ul className="mt-3 space-y-2 pl-5 text-sm leading-relaxed text-slate-700 list-disc">
+            <ul className="mt-3 space-y-2 pl-5 text-[15px] leading-relaxed text-slate-700 list-disc sm:text-sm">
               <li>{t("bookingUi.importantBullet1")}</li>
               <li>{t("bookingUi.importantBullet2")}</li>
               <li>
@@ -598,7 +598,7 @@ export function BookingDetailView({
                 </span>
               </p>
 
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600 sm:text-xs">
                 {stage.isClosedWithoutStay || booking.commissionEligible === false
                   ? t("bookingUi.commissionZero")
                   : commissionEntry
@@ -628,9 +628,9 @@ export function BookingDetailView({
                         type="button"
                         data-testid={`btn-confirm-actual-stay-${booking.id}`}
                         onClick={() => onConfirmActualStay(booking)}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1A6EF5] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#155AD0]"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1A6EF5] px-3.5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#155AD0] sm:py-2 sm:text-xs"
                       >
-                        <CheckCircle2 className="size-3.5 shrink-0" />
+                        <CheckCircle2 className="size-4 shrink-0 sm:size-3.5" />
                         <span>Підтвердити фактичне проживання</span>
                       </button>
                     )}
@@ -639,9 +639,9 @@ export function BookingDetailView({
                         type="button"
                         data-testid={`btn-mark-no-show-${booking.id}`}
                         onClick={() => onMarkNoShow(booking)}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-50"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-50 sm:py-2 sm:text-xs"
                       >
-                        <XCircle className="size-3.5 shrink-0 text-rose-500" />
+                        <XCircle className="size-4 shrink-0 text-rose-500 sm:size-3.5" />
                         <span>Гість не заїхав (No-show)</span>
                       </button>
                     )}
@@ -652,10 +652,10 @@ export function BookingDetailView({
                 <Link
                   to={settlementsLink}
                   data-testid={`booking-settlements-link-${booking.id}`}
-                  className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1A6EF5] shadow-2xs ring-1 ring-[#BFDBFE] transition-colors hover:bg-[#DBEAFE]/40"
+                  className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2.5 text-sm font-semibold text-[#1A6EF5] shadow-2xs ring-1 ring-[#BFDBFE] transition-colors hover:bg-[#DBEAFE]/40 sm:text-xs"
                 >
                   <span>{t("bookingUi.openSettlements")}</span>
-                  <ArrowRight className="size-3.5" />
+                  <ArrowRight className="size-4 sm:size-3.5" />
                 </Link>
               )}
             </div>
@@ -665,15 +665,15 @@ export function BookingDetailView({
           <div className="rounded-2xl border border-slate-200/90 bg-white p-4">
             <div className="flex items-center gap-2 text-slate-950">
               <CreditCard className="size-4 shrink-0 text-[#1A6EF5]" />
-              <h3 className="font-display text-sm font-bold">{t("bookingUi.directPaymentTitle")}</h3>
+              <h3 className="font-display text-base font-bold sm:text-sm">{t("bookingUi.directPaymentTitle")}</h3>
             </div>
-            <p className="mt-2 text-xs font-medium text-slate-800">{paymentMethodLabel}</p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+            <p className="mt-2 text-sm font-medium text-slate-800 sm:text-xs">{paymentMethodLabel}</p>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-slate-500 sm:text-xs">
               {t("bookingUi.directPaymentHint")}
             </p>
 
             {booking.hostPaymentStatus === "owner_confirmed" && (
-              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[13px] font-semibold text-emerald-700 sm:text-xs">
                 <CheckCircle2 className="size-3.5 shrink-0" />
                 <span>{HOST_PAYMENT_STATUS_LABELS.owner_confirmed}</span>
               </div>
@@ -689,7 +689,7 @@ export function BookingDetailView({
                     onClick={() =>
                       onToggleOnsitePaid(booking, booking.hostPaymentStatus !== "owner_confirmed")
                     }
-                    className="text-xs font-medium text-[#1A6EF5] hover:underline"
+                    className="text-sm font-medium text-[#1A6EF5] hover:underline sm:text-xs"
                   >
                     {booking.hostPaymentStatus === "owner_confirmed"
                       ? "Зняти позначку про оплату на місці"
@@ -707,11 +707,11 @@ export function BookingDetailView({
             >
               <div className="flex items-center gap-2 text-slate-950">
                 <Sparkles className="size-4 shrink-0 text-[#1A6EF5]" />
-                <h3 className="font-display text-sm font-bold">
+                <h3 className="font-display text-base font-bold sm:text-sm">
                   Автоматичне завершення проживання
                 </h3>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 sm:text-xs">
                 Бронювання підтверджено миттєво. Після настання часу виїзду ({fmtDate(booking.to)},{" "}
                 {checkOutClock}) проживання завершиться автоматично та перенесеться в історію без
                 ручного підтвердження.
@@ -723,7 +723,7 @@ export function BookingDetailView({
                     type="button"
                     data-testid={`booking-report-issue-btn-${booking.id}`}
                     onClick={() => setShowIssueForm(true)}
-                    className="text-xs font-medium text-slate-500 transition-colors hover:text-amber-700"
+                    className="text-sm font-medium text-slate-500 transition-colors hover:text-amber-700 sm:text-xs"
                   >
                     Повідомити про проблему або спір
                   </button>
@@ -732,7 +732,7 @@ export function BookingDetailView({
 
               {canReportProblem && showIssueForm && (
                 <div className="mt-3 space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
-                  <label className="block text-xs font-medium text-slate-800">
+                  <label className="block text-sm font-medium text-slate-800 sm:text-xs">
                     Опишіть проблему (автоматичне нарахування комісії буде призупинено до вирішення)
                   </label>
                   <textarea
@@ -741,7 +741,7 @@ export function BookingDetailView({
                     value={issueReason}
                     onChange={(e) => setIssueReason(e.target.value)}
                     placeholder="Наприклад: гість не заїхав або виникла спірна ситуація"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1A6EF5] focus:outline-hidden"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-[#1A6EF5] focus:outline-hidden sm:text-xs"
                   />
                   <div className="flex gap-2">
                     <Button
@@ -840,15 +840,15 @@ export function BookingListCard({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-display text-base font-bold text-slate-950">
+            <span className="truncate font-display text-[18px] leading-snug font-bold text-slate-950 sm:text-base">
               {listing?.title ?? booking.listingId}
             </span>
-            <span className="shrink-0 font-mono text-xs text-slate-400">{booking.id}</span>
+            <span className="shrink-0 font-mono text-[13px] text-slate-400 sm:text-xs">{booking.id}</span>
           </div>
 
           <span
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold sm:text-[11px]",
               pill.cls,
             )}
           >
@@ -857,12 +857,12 @@ export function BookingListCard({
           </span>
         </div>
 
-        <p className="text-xs text-slate-600 tabular-nums">
+        <p className="text-[13.5px] text-slate-600 tabular-nums sm:text-xs">
           {fmtRange(booking.from, booking.to)} · {booking.nights} н. · {booking.guests} г.
           {listing?.city ? ` · ${listing.city}` : ""}
         </p>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[13.5px] sm:text-xs">
           <span className="text-slate-500">
             {counterpartName ? `${counterpartRoleLabel ?? ""}: ${counterpartName}` : ""}
             {viewerRole !== "traveler" && commissionEntry && (
@@ -871,7 +871,7 @@ export function BookingListCard({
               </span>
             )}
           </span>
-          <span className="inline-flex items-center gap-1 font-display text-sm font-bold text-slate-950 tabular-nums">
+          <span className="inline-flex items-center gap-1 font-display text-base font-bold text-slate-950 tabular-nums sm:text-sm">
             {money(booking.total)}
             <ArrowRight className="size-3.5 text-slate-400" />
           </span>

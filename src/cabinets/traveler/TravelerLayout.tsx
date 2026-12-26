@@ -262,19 +262,19 @@ export function TravelerLayout({ children }: { children?: ReactNode }) {
                 to={tab.to}
                 {...(tab.to === "/" ? { search: {} } : {})}
                 className={cn(
-                  "flex min-h-[44px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  "flex min-h-[44px] flex-col items-center justify-center gap-1 px-0.5 text-[12px] leading-tight font-medium transition-colors",
                   active ? "font-semibold text-[#1A6EF5]" : "text-slate-500",
                 )}
               >
                 <span className="relative">
                   <Icon className="size-5" />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#1A6EF5] px-1 text-[9px] font-bold text-white tabular-nums">
+                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 place-items-center rounded-full bg-[#1A6EF5] px-1 text-[10px] font-bold text-white tabular-nums">
                       {tab.badge > 9 ? "9+" : tab.badge}
                     </span>
                   )}
                 </span>
-                <span className="truncate">{tab.label}</span>
+                <span className="max-w-full truncate">{tab.label}</span>
               </Link>
             );
           })}

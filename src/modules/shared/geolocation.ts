@@ -2,15 +2,18 @@ import {
   defaultRadiusForSettlement,
   findNearestSettlement,
   loadUkraineGeoCatalog,
-  settlementShortType,
   type GeoSettlement,
   type UkraineGeoIndex,
 } from "./ukraine-geo";
+
+export type GeolocationSource = "gps" | "ip";
 
 export interface StoredUserLocation {
   lat: number;
   lng: number;
   accuracyMeters?: number;
+  source?: GeolocationSource;
+  approximate?: boolean;
   label: string;
   settlementName?: string;
   settlementCode?: string;
@@ -47,7 +50,8 @@ export type GeolocationResolution =
       ok: true;
       location: StoredUserLocation;
       inUkraine: boolean;
-      approximate?: boolean;
+      source: GeolocationSource;
+      approximate: boolean;
       message: string;
     }
   | {
@@ -56,6 +60,28 @@ export type GeolocationResolution =
       blockedByPolicy?: boolean;
       message: string;
     };
+
+export const GPS_GEOLOCATION_OPTIONS: PositionOptions = {
+  enableHighAccuracy: true,
+  timeout: 15_000,
+  maximumAge: 0,
+};
+
+export const GEOLOCATION_MESSAGES = {
+  detecting: "Визначаємо ваше місцезнаходження…",
+  detected: "Ваше місцезнаходження визначено.",
+  ipFallback: "Визначено приблизне місцезнаходження за IP-адресою",
+  permissionDenied:
+    "Надайте дозвіл браузеру на доступ до геолокації для точного визначення місцезнаходження.",
+  policyBlocked:
+    "Надайте дозвіл браузеру на доступ до геолокації або відкрийте сайт в окремій вкладці.",
+  unsupported: "Ваш браузер не підтримує визначення місцезнаходження.",
+  insecureContext: "Геолокація працює лише через захищене з'єднання HTTPS.",
+  timeout: "Час очікування геолокації вичерпано. Перевірте GPS і спробуйте ще раз.",
+  positionUnavailable:
+    "Не вдалося визначити координати пристрою. Перевірте геолокацію або інтернет.",
+  unknown: "Не вдалося визначити ваше місцезнаходження. Спробуйте ще раз.",
+} as const;
 
 const USER_LOCATION_KEY = "rovvela_user_location_v1";
 const SEARCH_CONTEXT_KEY = "rovvela_active_search_v1";
@@ -210,7 +236,7 @@ export async function detectUserLocationAndSettlement(opts: {
     return {
       ok: false,
       reason: "unsupported",
-      message: "Ваш браузер не підтримує визначення місцезнаходження.",
+      message: GEOLOCATION_MESSAGES.unsupported,
     };
   }
 
@@ -218,77 +244,87 @@ export async function detectUserLocationAndSettlement(opts: {
     return {
       ok: false,
       reason: "insecure_context",
-      message: "Геолокація працює лише через захищене з'єднання HTTPS.",
+      message: GEOLOCATION_MESSAGES.insecureContext,
     };
   }
 
   let position: GeolocationPosition;
   try {
-    // Stage 1: Accurate GPS / Wi-Fi fix (works well on iOS & Android outdoors/Wi-Fi)
-    position = await getCurrentPositionOnce({
-      enableHighAccuracy: true,
-      timeout: 9000,
-      maximumAge: 60_000,
-    });
+    // Stage 1 (primary): High-accuracy browser GPS / Geolocation API
+    position = await getCurrentPositionOnce(GPS_GEOLOCATION_OPTIONS);
   } catch (firstErr) {
     const code = (firstErr as GeolocationPositionError | undefined)?.code;
     if (code === 1) {
+      const blockedByPolicy = isPolicyBlockedGeolocationError(firstErr);
       return {
         ok: false,
         reason: "permission_denied",
-        blockedByPolicy: isPolicyBlockedGeolocationError(firstErr),
-        message:
-          "Доступ до геолокації заборонено. Дозвольте визначення місцезнаходження в налаштуваннях браузера.",
+        blockedByPolicy,
+        message: blockedByPolicy
+          ? GEOLOCATION_MESSAGES.policyBlocked
+          : GEOLOCATION_MESSAGES.permissionDenied,
       };
     }
 
-    // Stage 2: Automatic fallback for indoor iPhone Safari / desktop browsers without GPS
+    // Stage 2: Fresh network-assisted browser geolocation fallback when indoor GPS times out
     try {
       position = await getCurrentPositionOnce({
         enableHighAccuracy: false,
-        timeout: 10_000,
-        maximumAge: 300_000,
+        timeout: 8000,
+        maximumAge: 0,
       });
     } catch (secondErr) {
       const retryCode = (secondErr as GeolocationPositionError | undefined)?.code;
       if (retryCode === 1) {
+        const blockedByPolicy = isPolicyBlockedGeolocationError(secondErr);
         return {
           ok: false,
           reason: "permission_denied",
-          blockedByPolicy: isPolicyBlockedGeolocationError(secondErr),
-          message:
-            "Доступ до геолокації заборонено. Дозвольте визначення місцезнаходження в налаштуваннях браузера.",
+          blockedByPolicy,
+          message: blockedByPolicy
+            ? GEOLOCATION_MESSAGES.policyBlocked
+            : GEOLOCATION_MESSAGES.permissionDenied,
         };
       }
       if (retryCode === 3) {
         return {
           ok: false,
           reason: "timeout",
-          message: "Час очікування геолокації вичерпано. Перевірте GPS і спробуйте ще раз.",
+          message: GEOLOCATION_MESSAGES.timeout,
         };
       }
       if (retryCode === 2) {
         return {
           ok: false,
           reason: "position_unavailable",
-          message: "Не вдалося визначити координати. Перевірте геолокацію пристрою або інтернет.",
+          message: GEOLOCATION_MESSAGES.positionUnavailable,
         };
       }
       return {
         ok: false,
         reason: "unknown",
-        message: "Не вдалося визначити ваше місцезнаходження. Спробуйте ще раз.",
+        message: GEOLOCATION_MESSAGES.unknown,
       };
     }
   }
 
   const lat = position.coords.latitude;
   const lng = position.coords.longitude;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return {
+      ok: false,
+      reason: "position_unavailable",
+      message: GEOLOCATION_MESSAGES.positionUnavailable,
+    };
+  }
+
   const accuracyMeters = Number.isFinite(position.coords.accuracy)
     ? position.coords.accuracy
     : undefined;
 
-  return resolveSettlementFromCoordinates(lat, lng, accuracyMeters, opts);
+  return resolveSettlementFromCoordinates(lat, lng, accuracyMeters, opts, {
+    approximate: false,
+  });
 }
 
 async function resolveSettlementFromCoordinates(
@@ -305,7 +341,8 @@ async function resolveSettlementFromCoordinates(
   },
 ): Promise<GeolocationResolution> {
   const approximate = Boolean(extra?.approximate);
-  const label = approximate ? "Ви тут (приблизно)" : "Ви тут";
+  const source: GeolocationSource = approximate ? "ip" : "gps";
+  const label = approximate ? "Приблизно за IP" : "Ви тут";
   const activeIndex = opts.geoIndex ?? (await loadUkraineGeoCatalog().catch(() => null));
   const nearest = activeIndex
     ? findNearestSettlement(activeIndex, lat, lng, {
@@ -317,13 +354,12 @@ async function resolveSettlementFromCoordinates(
   if (nearest) {
     const s = nearest.settlement;
     const radiusKm = Math.max(25, defaultRadiusForSettlement(s.type));
-    const prefix = s.type ? `${settlementShortType(s.type)} ` : "";
-    const distText =
-      !approximate && nearest.distanceKm >= 0.5 ? ` (${nearest.distanceKm} км від вас)` : "";
     const location: StoredUserLocation = {
       lat,
       lng,
       ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
+      source,
+      approximate,
       label,
       settlementName: s.name,
       settlementCode: s.code,
@@ -337,10 +373,11 @@ async function resolveSettlementFromCoordinates(
       ok: true,
       location,
       inUkraine: true,
+      source,
       approximate,
       message: approximate
-        ? `Визначено приблизне місцезнаходження: ${prefix}${s.name}`
-        : `Визначено місцезнаходження: ${prefix}${s.name}${distText}`,
+        ? GEOLOCATION_MESSAGES.ipFallback
+        : GEOLOCATION_MESSAGES.detected,
     };
   }
 
@@ -349,6 +386,8 @@ async function resolveSettlementFromCoordinates(
     lat,
     lng,
     ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
+    source,
+    approximate,
     label,
     ...(fallbackName ? { settlementName: fallbackName } : {}),
     detectedAt: Date.now(),
@@ -359,10 +398,11 @@ async function resolveSettlementFromCoordinates(
     ok: true,
     location,
     inUkraine: false,
+    source,
     approximate,
-    message: fallbackName
-      ? `Визначено${approximate ? " приблизно" : ""}: ${fallbackName}. Каталог ROVVELA охоплює житло по всій Україні.`
-      : "Координати визначено. Оберіть населений пункт в Україні для пошуку житла.",
+    message: approximate
+      ? GEOLOCATION_MESSAGES.ipFallback
+      : GEOLOCATION_MESSAGES.detected,
   };
 }
 

@@ -161,44 +161,44 @@ export function RoleMenu({
       <DropdownMenuContent
         align="end"
         sideOffset={8}
-        className="glass-sheet z-[70] w-72 rounded-2xl border-white/80 p-1.5 shadow-xl"
+        className="glass-sheet z-[70] w-[min(calc(100vw-1.5rem),19.5rem)] rounded-2xl border-white/80 p-1.5 shadow-xl md:w-72"
       >
         <DropdownMenuLabel className="px-2.5 py-2 font-normal">
-          <div className="truncate text-sm font-semibold text-neutral-950">
+          <div className="truncate text-base font-semibold text-neutral-950 md:text-sm">
             {user ? user.name : t("roleMenu.guestTitle")}
           </div>
-          <div className="truncate text-xs text-neutral-600">{roleSubtitle}</div>
+          <div className="truncate text-[13.5px] text-neutral-600 md:text-xs">{roleSubtitle}</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
 
         {!session.uid ? (
           <>
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/login" onClick={() => setOpen(false)}>
                 <UserRound className="size-4 text-[#0F4C45]" />
                 <span className="flex-1 font-medium">
                   {t("roleMenu.loginOrRegister")}
-                  <span className="block text-[11px] font-normal text-neutral-600">
+                  <span className="block text-[13px] font-normal text-neutral-600 md:text-[11px]">
                     {t("roleMenu.loginSubtitle")}
                   </span>
                 </span>
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="min-h-[44px] cursor-pointer rounded-xl px-2.5"
+              className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]"
               disabled={busy}
               onSelect={() => void handleGoogleSignIn()}
             >
               <LogIn className="size-4 text-[#0F4C45]" />
               <span className="flex-1">
                 {t("roleMenu.continueGoogle")}
-                <span className="block text-[11px] text-neutral-600">
+                <span className="block text-[13px] text-neutral-600 md:text-[11px]">
                   {t("roleMenu.continueGoogleSub")}
                 </span>
               </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link
                 to="/login"
                 search={{ mode: "register", role: "host" } as never}
@@ -207,7 +207,7 @@ export function RoleMenu({
                 <Home className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">
                   {t("roleMenu.becomeHostFull")}
-                  <span className="block text-[11px] text-neutral-600">
+                  <span className="block text-[13px] text-neutral-600 md:text-[11px]">
                     {t("roleMenu.becomeHostSub")}
                   </span>
                 </span>
@@ -216,12 +216,12 @@ export function RoleMenu({
           </>
         ) : !session.emailVerified ? (
           <>
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/login" onClick={() => setOpen(false)}>
                 <MailCheck className="size-4 text-ember" />
                 <span className="flex-1">
                   {t("roleMenu.verifyEmail")}
-                  <span className="block text-[11px] text-neutral-600">
+                  <span className="block text-[13px] text-neutral-600 md:text-[11px]">
                     {t("roleMenu.verifyEmailSub")}
                   </span>
                 </span>
@@ -244,50 +244,50 @@ export function RoleMenu({
                 <CalendarCheck className="size-4 text-[#0F4C45]" />
                 <span className="flex-1 font-medium">{t("roleMenu.myBookings")}</span>
                 {activeBookingsCount > 0 && (
-                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                  <span className="tabular-nums text-[13.5px] font-semibold text-[#0F4C45] md:text-xs">
                     {activeBookingsCount}
                   </span>
                 )}
               </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/account/profile" onClick={() => setOpen(false)}>
                 <UserRound className="size-4 text-[#0F4C45]" />
                 <span className="flex-1 font-medium">{t("roleMenu.profile")}</span>
               </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/account/messages" onClick={() => setOpen(false)}>
                 <MessageSquare className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">{t("roleMenu.messages")}</span>
                 {unreadMessagesCount > 0 && (
-                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                  <span className="tabular-nums text-[13.5px] font-semibold text-[#0F4C45] md:text-xs">
                     {unreadMessagesCount}
                   </span>
                 )}
               </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/account/favorites" onClick={() => setOpen(false)}>
                 <Heart className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">{t("roleMenu.favorites")}</span>
                 {app.favorites.length > 0 && (
-                  <span className="tabular-nums text-xs text-neutral-500">
+                  <span className="tabular-nums text-[13.5px] text-neutral-500 md:text-xs">
                     {app.favorites.length}
                   </span>
                 )}
               </Link>
             </DropdownMenuItem>
 
-            <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+            <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
               <Link to="/account/notifications" onClick={() => setOpen(false)}>
                 <Bell className="size-4 text-[#0F4C45]" />
                 <span className="flex-1">{t("roleMenu.notifications")}</span>
                 {unreadNotifsCount > 0 && (
-                  <span className="tabular-nums text-xs font-semibold text-[#0F4C45]">
+                  <span className="tabular-nums text-[13.5px] font-semibold text-[#0F4C45] md:text-xs">
                     {unreadNotifsCount}
                   </span>
                 )}
@@ -302,7 +302,7 @@ export function RoleMenu({
                 <DropdownMenuItem
                   asChild
                   data-testid="role-menu-host-cabinet"
-                  className="min-h-[44px] cursor-pointer rounded-xl px-2.5"
+                  className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]"
                 >
                   <Link
                     to="/host"
@@ -314,14 +314,14 @@ export function RoleMenu({
                     <KeyRound className="size-4 text-[#0F4C45]" />
                     <span className="flex-1 font-medium">
                       {t("roleMenu.hostTitle")}
-                      <span className="block text-[11px] font-normal text-neutral-600">
+                      <span className="block text-[13px] font-normal text-neutral-600 md:text-[11px]">
                         {t("roleMenu.hostSettlements")}
                       </span>
                     </span>
                   </Link>
                 </DropdownMenuItem>
               ) : (
-                <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+                <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
                   <Link to="/host" onClick={() => setOpen(false)}>
                     <Home className="size-4 text-[#0F4C45]" />
                     <span className="flex-1 font-medium">{t("roleMenu.becomeHostFull")}</span>
@@ -330,7 +330,7 @@ export function RoleMenu({
               ))}
 
             {session.isAdmin && (
-              <DropdownMenuItem asChild className="min-h-[44px] cursor-pointer rounded-xl px-2.5">
+              <DropdownMenuItem asChild className="min-h-[46px] cursor-pointer rounded-xl px-2.5 md:min-h-[44px]">
                 <Link
                   to="/control"
                   onClick={() => {
@@ -341,7 +341,7 @@ export function RoleMenu({
                   <ShieldCheck className="size-4 text-slate-900" />
                   <span className="flex-1 font-medium">
                     {t("roleMenu.adminTitle")}
-                    <span className="block text-[11px] font-normal text-neutral-600">
+                    <span className="block text-[13px] font-normal text-neutral-600 md:text-[11px]">
                       ROVVELA CONTROL
                     </span>
                   </span>

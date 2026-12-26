@@ -57,41 +57,41 @@ export function ListingCard({ listing, eager = false }: { listing: Listing; eage
           decoding="async"
           className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
         />
-        <span className="glass-soft absolute left-2.5 top-2.5 rounded-full px-2.5 py-1 text-xs font-medium text-neutral-900">
+        <span className="glass-soft absolute left-2.5 top-2.5 rounded-full px-3 py-1 text-[13px] font-medium text-neutral-900 sm:px-2.5 sm:text-xs">
           {def.label}
         </span>
         {listing.isTest && (
-          <span className="absolute bottom-2.5 left-2.5 rounded-full bg-amber-500/90 px-2.5 py-0.5 text-[11px] font-medium text-amber-950 shadow-sm backdrop-blur-sm">
+          <span className="absolute bottom-2.5 left-2.5 rounded-full bg-amber-500/90 px-2.5 py-0.5 text-xs font-medium text-amber-950 shadow-sm backdrop-blur-sm sm:text-[11px]">
             TEST
           </span>
         )}
         <FavButton id={listing.id} className="absolute right-2.5 top-2.5" />
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-3.5">
+      <div className="flex flex-1 flex-col gap-1.5 p-4 sm:p-3.5">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-          <h3 className="truncate font-sans text-base font-semibold tracking-normal">
+          <h3 className="line-clamp-2 font-sans text-[19px] leading-snug font-semibold tracking-normal sm:truncate sm:text-base sm:leading-normal">
             {listing.title}
           </h3>
           {displayRating > 0 && (
-            <span className="tabular flex items-center gap-1 text-sm font-medium">
-              <Star className="size-3.5 fill-ember text-ember" />
+            <span className="tabular flex items-center gap-1 text-[15px] font-medium sm:text-sm">
+              <Star className="size-4 fill-ember text-ember sm:size-3.5" />
               {displayRating.toFixed(1)}
             </span>
           )}
         </div>
-        <p className="flex items-center gap-1 truncate text-sm text-muted-foreground">
-          <MapPin className="size-3.5 shrink-0" />
+        <p className="flex items-center gap-1.5 truncate text-[14.5px] text-muted-foreground sm:gap-1 sm:text-sm">
+          <MapPin className="size-4 shrink-0 sm:size-3.5" />
           <span className="truncate">
             {listing.city}, {region} обл.
           </span>
         </p>
-        <div className="mt-auto flex items-end justify-between pt-2">
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Users className="size-3.5" />
+        <div className="mt-auto flex items-end justify-between pt-2.5 sm:pt-2">
+          <span className="flex items-center gap-1.5 text-sm text-muted-foreground sm:gap-1 sm:text-xs">
+            <Users className="size-4 sm:size-3.5" />
             до {listing.guests}
           </span>
           <span className="text-sm">
-            <span className="tabular font-display text-lg font-semibold">
+            <span className="tabular font-display text-xl font-semibold sm:text-lg">
               {money(listing.price, listing.currency)}
             </span>{" "}
             <span className="text-muted-foreground">{def.unit}</span>

@@ -168,14 +168,14 @@ export function NotificationsView({ role }: { role: Role }) {
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-neutral-950">
+              <p className="text-base font-semibold text-neutral-950 sm:text-sm">
                 {pushPermission === "granted"
                   ? "Push-сповіщення браузера активні"
                   : pushPermission === "denied"
                     ? "Push-сповіщення заблоковані в браузері"
                     : "Увімкніть Push-сповіщення"}
               </p>
-              <p className="text-xs text-neutral-600">
+              <p className="mt-0.5 text-sm leading-relaxed text-neutral-600 sm:text-xs">
                 {pushPermission === "granted"
                   ? role === "traveler"
                     ? "Ви отримуватимете оновлення щодо ваших бронювань та повідомлень від власників."
@@ -257,15 +257,15 @@ export function NotificationsView({ role }: { role: Role }) {
                   }}
                   className={`min-w-0 flex-1 ${n.link ? "cursor-pointer" : ""}`}
                 >
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                  <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-neutral-500 sm:text-xs">
                     <span className={n.read ? "text-neutral-500" : "font-semibold text-[#0F4C45]"}>
                       {n.read ? "Прочитано" : "Нове"}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{fmtDate(n.createdAt)}</span>
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-neutral-950">{n.title}</p>
-                  <p className="mt-0.5 text-sm leading-relaxed text-neutral-600">{n.body}</p>
+                  <p className="mt-1 text-base font-semibold text-neutral-950 sm:text-sm">{n.title}</p>
+                  <p className="mt-0.5 text-[15px] leading-relaxed text-neutral-600 sm:text-sm">{n.body}</p>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">

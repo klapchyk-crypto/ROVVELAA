@@ -142,6 +142,13 @@
     font-size: 16px;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    --mobile-text-body: 1rem;
+    --mobile-text-secondary: 0.875rem;
+    --mobile-text-caption: 0.8125rem;
+    --mobile-text-card-title: 1.1875rem;
+    --mobile-text-section: 1.375rem;
+    --mobile-text-hero: 1.625rem;
+    --mobile-text-button: 0.9375rem;
   }
 
   /* Restore full, comfortable desktop scale on laptops & large monitors (1024px–1920px+)
@@ -176,7 +183,8 @@
     color: var(--color-foreground);
     -webkit-font-smoothing: antialiased;
     font-feature-settings: "ss01", "cv11";
-    line-height: 1.5;
+    line-height: 1.55;
+    overflow-x: clip;
   }
 
   @media (display-mode: standalone) {

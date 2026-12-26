@@ -142,8 +142,8 @@ function RangeCalendarPanel({
     >
       <div className="mb-3 flex items-center justify-between gap-2 border-b pb-2.5">
         <div>
-          <p className="text-sm font-semibold text-foreground">Оберіть дати подорожі</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-base font-semibold text-foreground sm:text-sm">Оберіть дати подорожі</p>
+          <p className="text-[13.5px] text-muted-foreground sm:text-xs">
             {from && to
               ? `${fmtDate(from, false)} – ${fmtDate(to, false)} · ${nightsLabel(nights)}`
               : from
@@ -155,20 +155,20 @@ function RangeCalendarPanel({
           type="button"
           aria-label="Закрити календар"
           onClick={onClose}
-          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-7"
         >
           <X className="size-4" />
         </button>
       </div>
 
-      <div className="mb-3 grid grid-cols-2 gap-2 rounded-lg bg-muted/60 p-2 text-xs">
+      <div className="mb-3 grid grid-cols-2 gap-2 rounded-lg bg-muted/60 p-2 text-[13.5px] sm:text-xs">
         <div
           className={cn(
             "rounded-md px-2.5 py-1.5",
             !from || (from && to) ? "bg-card shadow-xs" : "bg-transparent",
           )}
         >
-          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="block text-xs font-medium uppercase tracking-wider text-muted-foreground sm:text-[10px]">
             Заїзд
           </span>
           <span className="font-medium text-foreground">
@@ -181,7 +181,7 @@ function RangeCalendarPanel({
             from && !to ? "bg-card ring-1 ring-primary/40 shadow-xs" : "bg-transparent",
           )}
         >
-          <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="block text-xs font-medium uppercase tracking-wider text-muted-foreground sm:text-[10px]">
             Виїзд
           </span>
           <span className="font-medium text-foreground">
@@ -197,11 +197,11 @@ function RangeCalendarPanel({
           size="icon"
           aria-label="Попередній місяць"
           onClick={() => shiftMonth(-1)}
-          className="size-8 rounded-full"
+          className="size-9 rounded-full sm:size-8"
         >
           <ChevronLeft className="size-4" />
         </Button>
-        <span className="text-sm font-semibold" data-testid="calendar-month-label">
+        <span className="text-base font-semibold sm:text-sm" data-testid="calendar-month-label">
           {MONTHS_FULL[viewMonth]} {viewYear}
         </span>
         <Button
@@ -210,7 +210,7 @@ function RangeCalendarPanel({
           size="icon"
           aria-label="Наступний місяць"
           onClick={() => shiftMonth(1)}
-          className="size-8 rounded-full"
+          className="size-9 rounded-full sm:size-8"
         >
           <ChevronRight className="size-4" />
         </Button>
@@ -218,7 +218,7 @@ function RangeCalendarPanel({
 
       <div className="grid grid-cols-7 gap-1 text-center">
         {WEEKDAYS.map((day) => (
-          <span key={day} className="py-1 text-[11px] font-medium text-muted-foreground">
+          <span key={day} className="py-1 text-[13px] font-medium text-muted-foreground sm:text-[11px]">
             {day}
           </span>
         ))}
@@ -244,7 +244,7 @@ function RangeCalendarPanel({
               aria-pressed={isStart || isEnd || isInRange}
               onClick={() => handleDayClick(iso)}
               className={cn(
-                "tabular flex h-9 w-full items-center justify-center rounded-md text-xs font-medium transition-colors",
+                "tabular flex h-10 w-full items-center justify-center rounded-md text-sm font-medium transition-colors sm:h-9 sm:text-xs",
                 isPast && "cursor-not-allowed text-muted-foreground/35",
                 !isPast && !isStart && !isEnd && !isInRange && "hover:bg-accent",
                 isInRange && "bg-primary/15 text-foreground hover:bg-primary/25",
@@ -265,11 +265,11 @@ function RangeCalendarPanel({
           size="sm"
           data-testid="calendar-reset-dates"
           onClick={onReset}
-          className="text-xs"
+          className="text-sm sm:text-xs"
         >
           Будь-які дати
         </Button>
-        <Button type="button" size="sm" onClick={onClose} className="text-xs">
+        <Button type="button" size="sm" onClick={onClose} className="text-sm sm:text-xs">
           Готово
         </Button>
       </div>
@@ -295,10 +295,10 @@ function GuestCounterRow({
   onChange: (next: number) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-2.5">
+    <div className="flex items-center justify-between gap-3 py-3 sm:py-2.5">
       <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">{label}</p>
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        <p className="text-base font-medium text-foreground sm:text-sm">{label}</p>
+        <p className="text-[13.5px] text-muted-foreground sm:text-xs">{hint}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2.5">
         <button
@@ -307,13 +307,13 @@ function GuestCounterRow({
           aria-label={`Зменшити кількість: ${label}`}
           disabled={value <= min}
           onClick={() => onChange(Math.max(min, value - 1))}
-          className="grid size-8 place-items-center rounded-full border border-input bg-background text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+          className="grid size-9 place-items-center rounded-full border border-input bg-background text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 sm:size-8"
         >
-          <Minus className="size-3.5" />
+          <Minus className="size-4 sm:size-3.5" />
         </button>
         <span
           data-testid={`${testIdPrefix}-count`}
-          className="tabular w-6 text-center text-sm font-semibold"
+          className="tabular w-6 text-center text-base font-semibold sm:text-sm"
         >
           {value}
         </span>
@@ -323,9 +323,9 @@ function GuestCounterRow({
           aria-label={`Збільшити кількість: ${label}`}
           disabled={value >= max}
           onClick={() => onChange(Math.min(max, value + 1))}
-          className="grid size-8 place-items-center rounded-full border border-input bg-background text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+          className="grid size-9 place-items-center rounded-full border border-input bg-background text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 sm:size-8"
         >
-          <Plus className="size-3.5" />
+          <Plus className="size-4 sm:size-3.5" />
         </button>
       </div>
     </div>
@@ -498,11 +498,11 @@ export function SearchBar({
   );
   const hasQuery = draft.q.trim().length > 0;
   const seg =
-    "flex min-w-0 items-center gap-1.5 px-2 py-2 text-left text-xs transition-colors hover:bg-accent/60 sm:gap-2 sm:px-3 sm:text-sm";
+    "flex min-w-0 items-center gap-1.5 px-2 py-2 text-left text-[13.5px] transition-colors hover:bg-accent/60 sm:gap-2 sm:px-3 sm:text-sm";
 
   return (
     <div ref={containerRef} className="relative w-full min-w-0">
-      <div className="glass flex h-11 w-full min-w-0 items-stretch overflow-hidden rounded-full lg:h-12">
+      <div className="glass flex h-12 w-full min-w-0 items-stretch overflow-hidden rounded-full lg:h-12">
         <div className="flex min-w-0 flex-1 items-stretch divide-x divide-foreground/10">
           {/* FIELD 1: Destination ("Куди їдемо?") */}
           <button
@@ -600,10 +600,10 @@ export function SearchBar({
           className="glass-sheet absolute left-0 top-full z-50 mt-2.5 w-[min(92vw,26rem)] animate-rise rounded-2xl p-4 text-neutral-950"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-foreground">Куди їдемо?</span>
+            <span className="text-base font-semibold text-foreground sm:text-sm">Куди їдемо?</span>
             {loading && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" /> Завантаження бази…
+              <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground sm:text-[11px]">
+                <Loader2 className="size-3.5 animate-spin sm:size-3" /> Завантаження бази…
               </span>
             )}
           </div>
@@ -654,7 +654,7 @@ export function SearchBar({
           <div className="mt-3">
             {!hasQuery ? (
               <div>
-                <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-[13px] font-medium uppercase tracking-wider text-muted-foreground sm:text-[11px]">
                   Популярні напрямки
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -663,7 +663,7 @@ export function SearchBar({
                       key={item.code}
                       type="button"
                       onClick={() => handleSelectDestination(item)}
-                      className="rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:bg-accent"
+                      className="rounded-full border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent sm:py-1 sm:text-xs"
                     >
                       {item.name}
                     </button>
@@ -684,19 +684,19 @@ export function SearchBar({
                     aria-selected={idx === activeIdx}
                     onClick={() => handleSelectDestination(item)}
                     className={cn(
-                      "flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors",
+                      "flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors sm:py-2",
                       idx === activeIdx ? "bg-accent" : "hover:bg-accent/60",
                     )}
                   >
-                    <MapPin className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                    <MapPin className="mt-0.5 size-4 shrink-0 text-primary sm:size-3.5" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">
+                      <span className="block truncate text-[15px] font-medium sm:text-sm">
                         {item.kind === "settlement" && item.type
                           ? `${settlementShortType(item.type)} `
                           : ""}
                         {item.name}
                       </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
+                      <span className="block truncate text-[13px] text-muted-foreground sm:text-[11px]">
                         {item.subtitle}
                       </span>
                     </span>
@@ -704,7 +704,7 @@ export function SearchBar({
                 ))}
               </div>
             ) : !loading ? (
-              <p className="rounded-lg border border-dashed px-3 py-2.5 text-xs text-muted-foreground">
+              <p className="rounded-lg border border-dashed px-3 py-2.5 text-sm text-muted-foreground sm:text-xs">
                 Населених пунктів за запитом «{draft.q.trim()}» не знайдено. Перевірте написання або
                 натисніть кнопку пошуку для пошуку за назвою об&apos;єкта.
               </p>
@@ -743,14 +743,14 @@ export function SearchBar({
         >
           <div className="mb-1 flex items-center justify-between border-b pb-2.5">
             <div>
-              <p className="text-sm font-semibold text-foreground">Кількість гостей</p>
-              <p className="text-xs text-muted-foreground">Разом: {formatGuestsFull(draft)}</p>
+              <p className="text-base font-semibold text-foreground sm:text-sm">Кількість гостей</p>
+              <p className="text-[13.5px] text-muted-foreground sm:text-xs">Разом: {formatGuestsFull(draft)}</p>
             </div>
             <button
               type="button"
               aria-label="Закрити вибір гостей"
               onClick={() => setActivePanel(null)}
-              className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-7"
             >
               <X className="size-4" />
             </button>
@@ -818,7 +818,7 @@ export function SearchBar({
                   guests: 1,
                 }))
               }
-              className="text-xs"
+              className="text-sm sm:text-xs"
             >
               Скинути
             </Button>
@@ -827,7 +827,7 @@ export function SearchBar({
               size="sm"
               data-testid="guests-done-button"
               onClick={() => setActivePanel(null)}
-              className="text-xs"
+              className="text-sm sm:text-xs"
             >
               Готово
             </Button>

@@ -37,6 +37,7 @@ import type { Listing } from "@/modules/shared/types";
 import {
   detectApproximateLocationByIp,
   detectUserLocationAndSettlement,
+  GEOLOCATION_MESSAGES,
   readStoredUserLocation,
   saveActiveSearchContext,
   saveStoredUserLocation,
@@ -244,33 +245,33 @@ function SelectedCard({
             )}
           </div>
           <div className="flex min-w-0 flex-col gap-1 p-3 pr-10">
-            <span className="inline-flex w-fit max-w-full items-center gap-1 truncate rounded-full bg-secondary px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-secondary-foreground">
+            <span className="inline-flex w-fit max-w-full items-center gap-1 truncate rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-secondary-foreground sm:text-[10.5px]">
               <CategoryIcon id={listing.category} className="size-3 shrink-0" />
               <span className="truncate">{def.label}</span>
             </span>
-            <h2 className="line-clamp-2 font-sans text-[14.5px] font-semibold leading-snug tracking-normal text-foreground">
+            <h2 className="line-clamp-2 font-sans text-base font-semibold leading-snug tracking-normal text-foreground sm:text-[14.5px]">
               {listing.title}
             </h2>
-            <p className="flex items-center gap-1 text-xs text-muted-foreground">
-              <MapPin className="size-3 shrink-0" />
+            <p className="flex items-center gap-1 text-[13.5px] text-muted-foreground sm:text-xs">
+              <MapPin className="size-3.5 shrink-0 sm:size-3" />
               <span className="truncate">{locationText}</span>
             </p>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-muted-foreground sm:text-[11.5px]">
               <span className="inline-flex items-center gap-1">
-                <Users className="size-3 shrink-0" />
+                <Users className="size-3.5 shrink-0 sm:size-3" />
                 до {listing.guests}
               </span>
               {primaryFeature && <span className="truncate">· {primaryFeature}</span>}
             </div>
             <div className="mt-auto flex items-end justify-between gap-2 pt-1.5">
               <span className="min-w-0 text-sm">
-                <span className="tabular font-display text-base font-semibold text-foreground sm:text-lg">
+                <span className="tabular font-display text-lg font-semibold text-foreground">
                   {money(listing.price, listing.currency)}
                 </span>{" "}
-                <span className="text-[11.5px] text-muted-foreground">{def.unit}</span>
+                <span className="text-[13px] text-muted-foreground sm:text-[11.5px]">{def.unit}</span>
               </span>
               {listing.rating > 0 && (
-                <span className="tabular flex shrink-0 items-center gap-1 text-xs font-medium text-foreground">
+                <span className="tabular flex shrink-0 items-center gap-1 text-[13.5px] font-medium text-foreground sm:text-xs">
                   <Star className="size-3.5 fill-ember text-ember" />
                   {listing.rating.toFixed(1)}
                 </span>
@@ -330,11 +331,14 @@ export function HomePage() {
           lat: saved.lat,
           lng: saved.lng,
           label: saved.label,
+          approximate: Boolean(saved.approximate || saved.source === "ip"),
           ...(saved.accuracyMeters !== undefined ? { accuracyMeters: saved.accuracyMeters } : {}),
         }
       : null;
   });
   const [locatingUser, setLocatingUser] = useState(false);
+  const locatingUserRef = useRef(false);
+  const focusSeqRef = useRef(0);
   const lastFocusedKey = useRef<string>("");
   const isList = search.view === "list";
   const maxPrice = search.max ?? PRICE_CAP;
@@ -688,7 +692,11 @@ export function HomePage() {
   };
 
   const locateUser = useCallback(() => {
+    if (locatingUserRef.current) return;
+    locatingUserRef.current = true;
     setLocatingUser(true);
+    const toastId = toast.loading(GEOLOCATION_MESSAGES.detecting);
+
     void (async () => {
       const gpsRes = await detectUserLocationAndSettlement({ geoIndex, disabledRegions });
       let res = gpsRes;
@@ -698,65 +706,57 @@ export function HomePage() {
           res = ipRes;
         } else {
           toast.error(
-            gpsRes.blockedByPolicy
-              ? "Геолокація обмежена у вікні перегляду. Відкрийте сайт у новій вкладці браузера або введіть місто в пошук."
-              : gpsRes.message,
+            gpsRes.blockedByPolicy ? GEOLOCATION_MESSAGES.policyBlocked : gpsRes.message,
+            { id: toastId },
           );
           return;
         }
       }
 
-      const { location, inUkraine, approximate, message } = res;
+      const { location, approximate } = res;
       setUserLocation({
         lat: location.lat,
         lng: location.lng,
         label: location.label,
+        approximate,
         ...(location.accuracyMeters !== undefined
           ? { accuracyMeters: location.accuracyMeters }
           : {}),
       });
       setSelectedId(null);
 
-      if (inUkraine && location.settlementName && location.settlementCode) {
-        const radius = location.radiusKm ?? 25;
-        lastFocusedKey.current = `${location.settlementCode}:${radius}`;
-        setSearch({ q: location.settlementName, geo: location.settlementCode, radius });
-        setFocus({
-          lat: location.lat,
-          lng: location.lng,
-          zoom: approximate ? 10.5 : 11.5,
-          key: Date.now(),
-        });
-        if (approximate) {
-          toast.info(
+      // Center map on the real/fallback coordinates without overwriting the user's selected city/settlement
+      focusSeqRef.current += 1;
+      const exactZoom =
+        location.accuracyMeters !== undefined && location.accuracyMeters <= 1000 ? 13 : 12;
+      setFocus({
+        lat: location.lat,
+        lng: location.lng,
+        zoom: approximate ? 10 : exactZoom,
+        key: Date.now() + focusSeqRef.current,
+      });
+
+      if (approximate) {
+        toast.info(GEOLOCATION_MESSAGES.ipFallback, {
+          id: toastId,
+          description:
             !gpsRes.ok && gpsRes.reason === "permission_denied" && !gpsRes.blockedByPolicy
-              ? `${message} (приблизно за IP — дозвольте GPS у налаштуваннях браузера для точної локації).`
-              : `${message} (приблизно за IP).`,
-          );
-        } else {
-          toast.success(message);
-        }
-      } else {
-        if (location.settlementName) {
-          setSearch({ q: location.settlementName, geo: "", radius: 0 });
-        }
-        setFocus({
-          lat: location.lat,
-          lng: location.lng,
-          zoom: approximate ? 10 : 11,
-          key: Date.now(),
+              ? GEOLOCATION_MESSAGES.permissionDenied
+              : undefined,
         });
-        toast.info(message);
+      } else {
+        toast.success(GEOLOCATION_MESSAGES.detected, { id: toastId });
       }
     })().finally(() => {
+      locatingUserRef.current = false;
       setLocatingUser(false);
     });
-  }, [geoIndex, disabledRegions, setSearch]);
+  }, [geoIndex, disabledRegions]);
 
   const { t } = useI18n();
   const enabledCategories = CATEGORIES.filter((c) => !app.disabledCategories.includes(c.id));
   const chip =
-    "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors sm:text-sm lg:h-9 lg:px-3.5";
+    "flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors lg:h-9 lg:px-3.5";
 
   const territoryLabel = activeLocation
     ? activeLocation.kind === "settlement"
@@ -808,7 +808,7 @@ export function HomePage() {
           <Link
             to="/about"
             data-testid="nav-about-link"
-            className="glass col-start-2 row-start-1 flex h-11 shrink-0 items-center justify-self-center whitespace-nowrap rounded-full px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-card sm:px-4 sm:text-sm md:col-start-3 md:row-start-1 lg:h-12 lg:px-5"
+            className="glass col-start-2 row-start-1 flex h-11 shrink-0 items-center justify-self-center whitespace-nowrap rounded-full px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-card sm:px-4 md:col-start-3 md:row-start-1 lg:h-12 lg:px-5"
           >
             Про нас
           </Link>
@@ -887,10 +887,10 @@ export function HomePage() {
             <PopoverContent
               align="end"
               sideOffset={10}
-              className="glass-sheet max-h-[75dvh] w-80 overflow-y-auto rounded-2xl border-white/75"
+              className="glass-sheet max-h-[75dvh] w-[min(calc(100vw-1.5rem),22rem)] overflow-y-auto rounded-2xl border-white/75 sm:w-80"
             >
               <div className="mb-4 border-b pb-3" data-testid="filters-category-group">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
                   Категорія житла
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -899,7 +899,7 @@ export function HomePage() {
                     aria-pressed={!search.cat}
                     onClick={() => setSearch({ cat: "" })}
                     className={cn(
-                      "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                      "rounded-full border px-3 py-1.5 text-sm transition-colors sm:px-2.5 sm:py-1 sm:text-xs",
                       !search.cat
                         ? "border-forest-deep bg-forest-deep text-ink-foreground"
                         : "bg-background hover:bg-accent",
@@ -917,13 +917,13 @@ export function HomePage() {
                         data-testid={`filter-cat-${c.id}`}
                         onClick={() => setSearch({ cat: on ? "" : c.id })}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                          "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-sm transition-colors sm:px-2.5 sm:py-1 sm:text-xs",
                           on
                             ? "border-forest-deep bg-forest-deep text-ink-foreground"
                             : "bg-background hover:bg-accent",
                         )}
                       >
-                        <CategoryIcon id={c.id} className="size-3 shrink-0" />
+                        <CategoryIcon id={c.id} className="size-3.5 shrink-0 sm:size-3" />
                         {c.plural}
                       </button>
                     );
@@ -931,7 +931,7 @@ export function HomePage() {
                 </div>
               </div>
 
-              <p className="text-sm font-medium">Ціна за ніч</p>
+              <p className="text-base font-medium sm:text-sm">Ціна за ніч</p>
               <p className="tabular mt-1 text-2xl font-display font-semibold">
                 {maxPrice >= PRICE_CAP ? "Будь-яка" : `до ${money(maxPrice)}`}
               </p>
@@ -946,13 +946,13 @@ export function HomePage() {
                   setSearch({ max: (v[0] ?? PRICE_CAP) >= PRICE_CAP ? 0 : (v[0] ?? 0) })
                 }
               />
-              <div className="mt-2 flex justify-between text-xs text-muted-foreground">
+              <div className="mt-2 flex justify-between text-[13.5px] text-muted-foreground sm:text-xs">
                 <span>200 ₴</span>
                 <span>7 000 ₴+</span>
               </div>
 
               <div className="mt-4 border-t pt-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
                   Зручності
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -965,7 +965,7 @@ export function HomePage() {
                         aria-pressed={on}
                         onClick={() => toggleFilterItem("amenities", a)}
                         className={cn(
-                          "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                          "rounded-full border px-3 py-1.5 text-sm transition-colors sm:px-2.5 sm:py-1 sm:text-xs",
                           on
                             ? "border-forest-deep bg-forest-deep text-ink-foreground"
                             : "bg-background hover:bg-accent",
@@ -979,7 +979,7 @@ export function HomePage() {
               </div>
 
               <div className="mt-4 border-t pt-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
                   Особливості
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -992,7 +992,7 @@ export function HomePage() {
                         aria-pressed={on}
                         onClick={() => toggleFilterItem("features", f)}
                         className={cn(
-                          "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                          "rounded-full border px-3 py-1.5 text-sm transition-colors sm:px-2.5 sm:py-1 sm:text-xs",
                           on
                             ? "border-forest-deep bg-forest-deep text-ink-foreground"
                             : "bg-background hover:bg-accent",
@@ -1019,8 +1019,8 @@ export function HomePage() {
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
-          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-neutral-900">
-            <MapPin className="size-3 shrink-0 text-[#0F4C45]" />
+          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13.5px] font-medium text-neutral-900 sm:text-xs">
+            <MapPin className="size-3.5 shrink-0 text-[#0F4C45] sm:size-3" />
             <span>
               {territoryLabel} ·{" "}
               <span data-testid="result-count">
@@ -1036,15 +1036,15 @@ export function HomePage() {
             <button
               type="button"
               onClick={retryCatalogLoad}
-              className="glass inline-flex items-center gap-1.5 rounded-full border border-destructive/30 px-3 py-1 text-xs font-medium text-destructive transition-colors hover:bg-card"
+              className="glass inline-flex items-center gap-1.5 rounded-full border border-destructive/30 px-3 py-1 text-[13.5px] font-medium text-destructive transition-colors hover:bg-card sm:text-xs"
             >
-              <RefreshCw className="size-3" />
+              <RefreshCw className="size-3.5 sm:size-3" />
               Оновити каталог
             </button>
           )}
 
           {activeLocation && activeLocation.kind === "settlement" && (
-            <div className="glass no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full px-2 py-1 text-xs">
+            <div className="glass no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full px-2.5 py-1 text-[13px] sm:px-2 sm:text-xs">
               <span className="hidden shrink-0 text-muted-foreground sm:inline">
                 {activeLocation.subtitle} ·
               </span>
@@ -1054,7 +1054,7 @@ export function HomePage() {
                   type="button"
                   onClick={() => setSearch({ radius: km })}
                   className={cn(
-                    "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    "shrink-0 rounded-full px-2.5 py-0.5 text-[13px] font-medium transition-colors sm:px-2 sm:text-[11px]",
                     activeRadiusKm === km
                       ? "bg-forest-deep text-ink-foreground"
                       : "hover:bg-accent",
@@ -1071,7 +1071,7 @@ export function HomePage() {
                       key={settlement.code}
                       type="button"
                       onClick={() => selectNearby(settlement)}
-                      className="shrink-0 rounded-full border border-foreground/15 bg-card/70 px-2 py-0.5 text-[11px] transition-colors hover:bg-accent"
+                      className="shrink-0 rounded-full border border-foreground/15 bg-card/70 px-2.5 py-0.5 text-[13px] transition-colors hover:bg-accent sm:px-2 sm:text-[11px]"
                     >
                       {settlement.name} ({distanceKm} км)
                     </button>
@@ -1325,7 +1325,7 @@ export function HomePage() {
           aria-pressed={!isList}
           onClick={() => setSearch({ view: undefined })}
           className={cn(
-            "flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors",
+            "flex h-10 items-center gap-1.5 rounded-full px-4 text-[15px] font-medium transition-colors sm:h-9 sm:text-sm",
             !isList
               ? "bg-ember text-ember-foreground"
               : "text-ink-foreground/80 hover:text-ink-foreground",
@@ -1338,7 +1338,7 @@ export function HomePage() {
           aria-pressed={isList}
           onClick={() => setSearch({ view: "list" })}
           className={cn(
-            "flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors",
+            "flex h-10 items-center gap-1.5 rounded-full px-4 text-[15px] font-medium transition-colors sm:h-9 sm:text-sm",
             isList
               ? "bg-ember text-ember-foreground"
               : "text-ink-foreground/80 hover:text-ink-foreground",

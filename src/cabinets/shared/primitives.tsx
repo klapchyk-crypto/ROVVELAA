@@ -59,13 +59,13 @@ export function useBookingDeepLinkParam(): string | null {
 }
 
 export const fieldInputClass =
-  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-sm text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60";
+  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-base text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60 md:text-sm";
 
 export const fieldTextareaClass =
-  "w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 py-2.5 text-sm text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60";
+  "w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 py-2.5 text-base text-neutral-950 placeholder:text-neutral-500 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 disabled:cursor-not-allowed disabled:bg-neutral-100/60 md:text-sm";
 
 export const fieldSelectClass =
-  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-sm text-neutral-950 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18";
+  "h-11 w-full rounded-xl border border-neutral-900/10 bg-white/72 px-3.5 text-base text-neutral-950 backdrop-blur-md transition-all focus:border-[#0F4C45] focus:bg-white/90 focus:outline-hidden focus:ring-2 focus:ring-[#0F4C45]/18 md:text-sm";
 
 /** Clean page header with optional right-aligned actions. */
 export function CabinetHeader({
@@ -80,11 +80,11 @@ export function CabinetHeader({
   return (
     <div className="flex flex-col gap-3 border-b border-neutral-900/[0.08] pb-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-neutral-950 text-balance sm:text-[28px]">
+        <h1 className="font-display text-[26px] leading-tight font-semibold tracking-tight text-neutral-950 text-balance sm:text-[28px]">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-neutral-600">{subtitle}</p>
+          <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-neutral-600 md:text-sm">{subtitle}</p>
         )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
@@ -119,11 +119,11 @@ export function Panel({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-900/[0.07] px-5 py-4">
           <div className="min-w-0">
             {title && (
-              <h2 className="font-display text-base font-semibold tracking-tight text-neutral-950">
+              <h2 className="font-display text-[20px] leading-snug font-semibold tracking-tight text-neutral-950 md:text-base">
                 {title}
               </h2>
             )}
-            {description && <p className="mt-0.5 text-xs text-neutral-600">{description}</p>}
+            {description && <p className="mt-0.5 text-sm text-neutral-600 md:text-xs">{description}</p>}
           </div>
           {action && <div className="shrink-0">{action}</div>}
         </div>
@@ -157,7 +157,7 @@ export function KpiRow({ items, columns = 4 }: { items: MetricCell[]; columns?: 
     >
       {items.map((item) => (
         <div key={item.label} className="px-4 py-4 sm:px-5">
-          <p className="text-xs font-medium text-neutral-600">{item.label}</p>
+          <p className="text-[13.5px] font-medium text-neutral-600 md:text-xs">{item.label}</p>
           <p
             className={cn(
               "mt-1.5 font-display text-2xl font-semibold tracking-tight tabular-nums",
@@ -172,7 +172,7 @@ export function KpiRow({ items, columns = 4 }: { items: MetricCell[]; columns?: 
           >
             {item.value}
           </p>
-          {item.note && <p className="mt-1 text-xs text-neutral-600">{item.note}</p>}
+          {item.note && <p className="mt-1 text-[13px] text-neutral-600 md:text-xs">{item.note}</p>}
         </div>
       ))}
     </div>
@@ -197,7 +197,7 @@ export function StatusLabel({
           : tone === "info"
             ? "text-sky-700"
             : "text-neutral-600";
-  return <span className={cn("text-xs font-semibold whitespace-nowrap", cls)}>{label}</span>;
+  return <span className={cn("text-[13.5px] font-semibold whitespace-nowrap md:text-xs", cls)}>{label}</span>;
 }
 
 export function BookingStatusLabel({ status }: { status: BookingStatus }) {
@@ -276,7 +276,7 @@ export function BookingStayPaymentSummary({
   return (
     <div
       data-testid={`booking-stay-payment-summary-${booking.id}`}
-      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-neutral-600"
+      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[13px] text-neutral-600 md:text-[11px]"
     >
       <span className={cn("rounded-md border px-2 py-0.5", paymentTone)}>
         {t("booking.payment.label")}:{" "}
@@ -336,7 +336,7 @@ export function BookingCheckInAndStayBadges({
   return (
     <div
       data-testid={`booking-checkin-badges-${booking.id}`}
-      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-neutral-600"
+      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[13px] text-neutral-600 md:text-[11px]"
     >
       <span
         className={cn(
@@ -525,34 +525,34 @@ export function BookingLifecycleTimeline({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-neutral-700 hover:text-neutral-950"
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm font-medium text-neutral-700 hover:text-neutral-950 md:min-h-[42px] md:text-xs"
       >
         <span className="inline-flex items-center gap-2">
-          <History className="size-3.5 text-[#1A6EF5]" />
+          <History className="size-4 text-[#1A6EF5] md:size-3.5" />
           {t("bookingUi.historyTitle", { count: events.length })}
         </span>
         {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
       </button>
 
       {open && (
-        <ol className="space-y-2.5 border-t border-neutral-200/75 px-3.5 py-3 text-xs">
+        <ol className="space-y-2.5 border-t border-neutral-200/75 px-3.5 py-3 text-sm md:text-xs">
           {events.map((ev) => (
             <li key={ev.id} className="flex items-start gap-2.5">
-              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#1A6EF5]" />
+              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-[#1A6EF5] md:mt-1.5" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="font-semibold text-neutral-900">
                     {eventLabels[ev.type] ?? ev.type}
                   </span>
-                  <span className="text-[11px] text-neutral-500">
+                  <span className="text-[13px] text-neutral-500 md:text-[11px]">
                     {actorLabels[ev.actorRole] ?? ev.actorRole}
                   </span>
-                  <span className="text-[11px] text-neutral-400 tabular-nums">
+                  <span className="text-[13px] text-neutral-400 tabular-nums md:text-[11px]">
                     {fmtDateTimeShort(ev.at)}
                   </span>
                 </div>
                 {ev.note && (
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600">{ev.note}</p>
+                  <p className="mt-0.5 text-[13px] leading-relaxed text-neutral-600 md:text-[11px]">{ev.note}</p>
                 )}
               </div>
             </li>
@@ -608,7 +608,7 @@ export function FilterTabs<T extends string>({
             type="button"
             onClick={() => onChange(opt.value)}
             className={cn(
-              "inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
+              "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-all md:min-h-[36px] md:text-xs",
               active
                 ? "bg-white/90 text-neutral-950 shadow-xs"
                 : "text-neutral-700 hover:bg-white/45 hover:text-neutral-950",
@@ -616,7 +616,7 @@ export function FilterTabs<T extends string>({
           >
             <span>{opt.label}</span>
             {opt.count !== undefined && (
-              <span className="tabular-nums text-[11px] text-neutral-500">{opt.count}</span>
+              <span className="tabular-nums text-[13px] text-neutral-500 md:text-[11px]">{opt.count}</span>
             )}
           </button>
         );
@@ -668,9 +668,9 @@ export function EmptyState({
       <div className="glass-soft grid size-12 place-items-center rounded-2xl text-[#0F4C45]">
         <Icon className="size-5" />
       </div>
-      <h3 className="mt-4 font-display text-base font-semibold text-neutral-950">{title}</h3>
+      <h3 className="mt-4 font-display text-lg font-semibold text-neutral-950 md:text-base">{title}</h3>
       {description && (
-        <p className="mt-1.5 max-w-md text-sm leading-relaxed text-neutral-600">{description}</p>
+        <p className="mt-1.5 max-w-md text-[15px] leading-relaxed text-neutral-600 md:text-sm">{description}</p>
       )}
       {action && <div className="mt-5">{action}</div>}
     </div>
@@ -689,9 +689,9 @@ export function Field({
 }) {
   return (
     <div className="space-y-1.5">
-      <label className="block text-xs font-medium text-neutral-700">{label}</label>
+      <label className="block text-sm font-medium text-neutral-700 md:text-xs">{label}</label>
       {children}
-      {hint && <p className="text-xs text-neutral-500">{hint}</p>}
+      {hint && <p className="text-[13px] text-neutral-500 md:text-xs">{hint}</p>}
     </div>
   );
 }

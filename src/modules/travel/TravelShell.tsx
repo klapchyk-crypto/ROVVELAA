@@ -92,7 +92,15 @@ export function TravelNavLinks() {
   );
 }
 
-export function TravelShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+export function TravelShell({
+  children,
+  wide = false,
+  stickyBottomOffset = false,
+}: {
+  children: ReactNode;
+  wide?: boolean;
+  stickyBottomOffset?: boolean;
+}) {
   const app = useApp();
   const session = useAuthSession();
   const me = currentUser(app);
@@ -133,7 +141,7 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
               </PopoverTrigger>
               <PopoverContent align="end" className="w-[min(92vw,23rem)]">
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Сповіщення</h3>
+                  <h3 className="text-base font-semibold sm:text-sm">Сповіщення</h3>
                   {hasUnread && (
                     <Button
                       variant="link"
@@ -145,16 +153,16 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
                   )}
                 </div>
                 {myNotifications.length === 0 ? (
-                  <p className="py-3 text-sm text-muted-foreground">Поки що сповіщень немає</p>
+                  <p className="py-3 text-[15px] text-muted-foreground sm:text-sm">Поки що сповіщень немає</p>
                 ) : (
                   <div className="max-h-80 divide-y overflow-y-auto">
                     {myNotifications.slice(0, 10).map((n) => (
-                      <div key={n.id} className="py-2.5 text-sm">
+                      <div key={n.id} className="py-3 text-[15px] sm:py-2.5 sm:text-sm">
                         <p className={!n.read ? "font-medium" : "text-muted-foreground"}>
                           {n.title}
                         </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">{n.body}</p>
-                        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                        <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground sm:text-xs">{n.body}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[13px] text-muted-foreground sm:mt-1 sm:text-[11px]">
                           <span>{fmtDateTime(n.createdAt)}</span>
                           <span className="rounded bg-muted px-1.5 py-0.5">
                             {emailBadge(n.emailStatus)}
@@ -178,7 +186,11 @@ export function TravelShell({ children, wide = false }: { children: ReactNode; w
       >
         {children}
       </main>
-      <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t px-3 pb-8 pt-5 text-xs text-muted-foreground sm:px-5">
+      <footer
+        className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 border-t px-3 pt-5 text-[13.5px] text-muted-foreground sm:px-5 sm:text-xs ${
+          stickyBottomOffset ? "pb-28 lg:pb-8" : "pb-8"
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>© {new Date().getFullYear()} ROVVELA · Україна</span>
           <a

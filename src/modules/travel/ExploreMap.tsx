@@ -37,6 +37,7 @@ export interface MapUserLocation {
   lng: number;
   label?: string;
   accuracyMeters?: number;
+  approximate?: boolean;
 }
 
 interface Props {
@@ -528,7 +529,7 @@ export default function ExploreMap({
     }
   }, [selectedPlace]);
 
-  // Render live user geolocation marker & subtle accuracy halo on the interactive map
+  // Render live user geolocation marker & accuracy halo (visually distinguishing exact GPS vs approximate IP)
   useEffect(() => {
     const group = userLayer.current;
     const m = map.current;
@@ -541,18 +542,20 @@ export default function ExploreMap({
     }
     if (!userLocation) return;
 
-    const accuracy = Math.min(
-      3500,
-      Math.max(120, Number.isFinite(userLocation.accuracyMeters) ? userLocation.accuracyMeters! : 250),
-    );
+    const isApprox = Boolean(userLocation.approximate);
+    const accuracy = isApprox
+      ? Math.min(8000, Math.max(2500, Number.isFinite(userLocation.accuracyMeters) ? userLocation.accuracyMeters! : 5000))
+      : Math.min(2500, Math.max(35, Number.isFinite(userLocation.accuracyMeters) ? userLocation.accuracyMeters! : 120));
+
     try {
       L.circle([userLocation.lat, userLocation.lng], {
         radius: accuracy,
-        color: "#0284c7",
+        color: isApprox ? "#d97706" : "#0284c7",
         weight: 1.5,
-        opacity: 0.45,
-        fillColor: "#38bdf8",
-        fillOpacity: 0.14,
+        opacity: isApprox ? 0.5 : 0.45,
+        dashArray: isApprox ? "6 6" : undefined,
+        fillColor: isApprox ? "#fbbf24" : "#38bdf8",
+        fillOpacity: isApprox ? 0.09 : 0.14,
         interactive: false,
       }).addTo(group);
     } catch {
@@ -560,25 +563,31 @@ export default function ExploreMap({
     }
 
     try {
-      const dotHtml =
-        '<div style="position:relative;width:18px;height:18px;transform:translate(-50%,-50%);">' +
-        '<span style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(14,165,233,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>' +
-        '<span style="position:absolute;inset:0;border-radius:9999px;background:#0284c7;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(2,132,199,0.55);"></span>' +
-        "</div>";
+      const dotHtml = isApprox
+        ? '<div data-testid="map-user-location-marker" data-location-accuracy="approximate" style="position:relative;width:16px;height:16px;transform:translate(-50%,-50%);">' +
+          '<span style="position:absolute;inset:0;border-radius:9999px;background:#d97706;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(217,119,6,0.45);"></span>' +
+          "</div>"
+        : '<div data-testid="map-user-location-marker" data-location-accuracy="exact" style="position:relative;width:18px;height:18px;transform:translate(-50%,-50%);">' +
+          '<span style="position:absolute;inset:-6px;border-radius:9999px;background:rgba(14,165,233,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>' +
+          '<span style="position:absolute;inset:0;border-radius:9999px;background:#0284c7;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(2,132,199,0.55);"></span>' +
+          "</div>";
       L.marker([userLocation.lat, userLocation.lng], {
         icon: L.divIcon({ className: "", iconSize: [0, 0], html: dotHtml }),
         interactive: false,
         zIndexOffset: 540,
       }).addTo(group);
 
-      if (userLocation.label) {
-        const tagHtml = `<div style="transform:translate(-50%,14px);white-space:nowrap;pointer-events:none;background:#0369a1;color:#fff;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600;box-shadow:0 3px 10px rgba(3,105,161,0.35);border:1px solid rgba(255,255,255,0.4)">${escapeHtml(userLocation.label)}</div>`;
-        L.marker([userLocation.lat, userLocation.lng], {
-          icon: L.divIcon({ className: "", iconSize: [0, 0], html: tagHtml }),
-          interactive: false,
-          zIndexOffset: 550,
-        }).addTo(group);
-      }
+      const displayLabel = userLocation.label || (isApprox ? "Приблизно за IP" : "Ви тут");
+      const badgeBg = isApprox ? "#b45309" : "#0369a1";
+      const badgeShadow = isApprox
+        ? "0 3px 10px rgba(180,83,9,0.32)"
+        : "0 3px 10px rgba(3,105,161,0.35)";
+      const tagHtml = `<div style="transform:translate(-50%,14px);white-space:nowrap;pointer-events:none;background:${badgeBg};color:#fff;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600;box-shadow:${badgeShadow};border:1px solid rgba(255,255,255,0.4)">${escapeHtml(displayLabel)}</div>`;
+      L.marker([userLocation.lat, userLocation.lng], {
+        icon: L.divIcon({ className: "", iconSize: [0, 0], html: tagHtml }),
+        interactive: false,
+        zIndexOffset: 550,
+      }).addTo(group);
     } catch {
       // Ignore marker attach errors if map unmounted concurrently
     }
@@ -642,14 +651,18 @@ export default function ExploreMap({
       return;
     }
     if (!("geolocation" in navigator)) {
-      toast.error("Браузер не підтримує визначення положення");
+      toast.error("Ваш браузер не підтримує визначення місцезнаходження.");
       return;
     }
+    const toastId = toast.loading("Визначаємо ваше місцезнаходження…");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const m = map.current;
         const container = el.current;
-        if (!container || !isMapInteractive(m, container)) return;
+        if (!container || !isMapInteractive(m, container)) {
+          toast.dismiss(toastId);
+          return;
+        }
         const at: L.LatLngExpression = [pos.coords.latitude, pos.coords.longitude];
         me.current?.remove();
         me.current = L.marker(at, {
@@ -662,12 +675,19 @@ export default function ExploreMap({
           container,
           pos.coords.latitude,
           pos.coords.longitude,
-          11,
+          13,
         );
-        m.flyTo(target, 11, { duration: 1.1 });
+        m.flyTo(target, 13, { duration: 1.1 });
+        toast.success("Ваше місцезнаходження визначено.", { id: toastId });
       },
-      () => toast.error("Не вдалося визначити ваше положення"),
-      { timeout: 8000 },
+      (err) =>
+        toast.error(
+          err.code === 1
+            ? "Надайте дозвіл браузеру на доступ до геолокації для точного визначення місцезнаходження."
+            : "Не вдалося визначити ваше місцезнаходження. Спробуйте ще раз.",
+          { id: toastId },
+        ),
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
     );
   };
 
@@ -701,8 +721,16 @@ export default function ExploreMap({
           type="button"
           data-testid="map-geolocate-button"
           disabled={locatingUser}
-          className={`glass rounded-xl ${btn} ${userLocation ? "text-sky-700 ring-1 ring-sky-500/40" : ""}`}
-          aria-label="Моє положення"
+          aria-busy={locatingUser}
+          title="Моє місцезнаходження"
+          className={`glass rounded-xl ${btn} ${
+            userLocation
+              ? userLocation.approximate
+                ? "text-amber-700 ring-1 ring-amber-500/40"
+                : "text-sky-700 ring-1 ring-sky-500/40"
+              : ""
+          }`}
+          aria-label="Моє місцезнаходження"
           onClick={locate}
         >
           {locatingUser ? <Loader2 className="size-4 animate-spin" /> : <LocateFixed className="size-4" />}
