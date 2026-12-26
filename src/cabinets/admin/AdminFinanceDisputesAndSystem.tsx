@@ -44,6 +44,7 @@ import {
   changeCurrentAccountPassword,
   currentAdminHasPermission,
   currentUser,
+  getCommissionDelinquencyStages,
   getCommissionSettlementClaims,
   isCurrentUserPrimaryAdmin,
   isSettlementClaimTicket,
@@ -418,6 +419,60 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
     [app.commissionRateHistory],
   );
 
+  const adjustmentHistory = useMemo(() => {
+    const items: Array<{
+      id: string;
+      entryId: string;
+      bookingId: string;
+      hostId: string;
+      hostUid?: string;
+      currency: string;
+      previousAmount?: number;
+      newAmount: number;
+      reason: string;
+      adjustedBy: string;
+      adjustedAt: string;
+    }> = [];
+    for (const c of entries) {
+      if (c.adjustmentHistory && c.adjustmentHistory.length > 0) {
+        for (const h of c.adjustmentHistory) {
+          items.push({
+            id: h.id,
+            entryId: c.id,
+            bookingId: c.bookingId,
+            hostId: c.hostId,
+            hostUid: c.hostUid,
+            currency: c.currency,
+            previousAmount: h.previousAmount,
+            newAmount: h.newAmount,
+            reason: h.reason,
+            adjustedBy: h.adjustedBy,
+            adjustedAt: h.adjustedAt,
+          });
+        }
+      } else if (c.adjustmentReason) {
+        items.push({
+          id: `adj-${c.id}`,
+          entryId: c.id,
+          bookingId: c.bookingId,
+          hostId: c.hostId,
+          hostUid: c.hostUid,
+          currency: c.currency,
+          newAmount: c.commissionAmount,
+          reason: c.adjustmentReason,
+          adjustedBy: c.adjustedBy ?? "Адміністратор",
+          adjustedAt: c.adjustedAt ?? c.updatedAt,
+        });
+      }
+    }
+    return items.sort((a, b) => (b.adjustedAt ?? "").localeCompare(a.adjustedAt ?? ""));
+  }, [entries]);
+
+  const delinquencyStages = useMemo(
+    () => getCommissionDelinquencyStages(Number(restrictDaysInput) || app.settings.overdueRestrictionDays || 14),
+    [restrictDaysInput, app.settings.overdueRestrictionDays],
+  );
+
   const settlementClaims = useMemo(() => getCommissionSettlementClaims(app), [app]);
   const pendingClaims = useMemo(
     () => settlementClaims.filter((cl) => cl.status === "pending_review"),
@@ -633,8 +688,9 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   const handleRunAutomation = () => {
     try {
       const res = runStayAndCommissionAutomation(toISODate(new Date()));
+      const warningsTotal = res.overdueNotices + res.overdueWarnings;
       toast.success(
-        `Перевірка завершена: прострочено ${res.markedOverdue}, обмежено власників ${res.hostsRestricted}`,
+        `Перевірка завершена: прострочено ${res.markedOverdue}, попереджень ${warningsTotal}, обмежено ${res.hostsRestricted}, відновлено ${res.hostsRestored}`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не вдалося виконати перевірку");
@@ -892,10 +948,10 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
   ).filter((item) => canAccessTab(item.id));
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 w-full max-w-full space-y-6">
       {/* Header + permitted section tabs */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
             {tab === "commissions"
               ? canCommissionsFinance
@@ -919,7 +975,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
           )}
         </div>
 
-        <div className="inline-flex flex-wrap rounded-xl border border-slate-200/80 bg-white/80 p-1">
+        <div className="flex w-full max-w-full flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-white/80 p-1 lg:w-auto">
           {visibleTabs.map((item) => {
             const Icon = item.icon;
             return (
@@ -932,7 +988,7 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                   tab === item.id ? "bg-slate-950 text-white" : "text-slate-600 hover:text-slate-950",
                 )}
               >
-                <Icon className="size-4" /> {item.label}
+                <Icon className="size-4 shrink-0" /> {item.label}
               </button>
             );
           })}
@@ -1502,6 +1558,31 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
               </label>
             </div>
 
+            <div
+              data-testid="commission-delinquency-schedule"
+              className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 text-xs text-slate-700"
+            >
+              <p className="font-semibold text-slate-900">
+                Автоматичний регламент контролю простроченої комісії:
+              </p>
+              <p className="mt-1 leading-relaxed tabular-nums">
+                За 3 дн. до строку — нагадування · День {delinquencyStages.stage1OverdueDay} прострочення —
+                сповіщення про борг
+                {delinquencyStages.stage2WarningDay
+                  ? ` · День ${delinquencyStages.stage2WarningDay} — повторне попередження`
+                  : ""}
+                {delinquencyStages.stage3FinalWarningDay
+                  ? ` · День ${delinquencyStages.stage3FinalWarningDay} — фінальне попередження`
+                  : ""}
+                {" · "}День {delinquencyStages.restrictDays} — автоматичне обмеження нових бронювань ·
+                Після підтвердження оплати — автоматичне зняття обмежень. Усі кроки фіксуються в журналі дій.
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Фінансовий захист: автоматика не списує борг, не змінює суми та не позначає комісію
+                оплаченою без підтвердженого платежу.
+              </p>
+            </div>
+
             <div className="flex justify-end">
               <Button type="submit" className="h-10 rounded-xl bg-slate-950 px-5 text-white hover:bg-slate-800">
                 Зберегти глобальні умови
@@ -1555,6 +1636,12 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                             <p className="text-xs text-slate-500">
                               {host.email} · Об&apos;єктів: {listingsCount}
                             </p>
+                            {host.newBookingsRestricted && (
+                              <p className="mt-1 text-[11px] font-medium text-red-700">
+                                Обмежено нові бронювання
+                                {host.restrictionReason ? ` · ${host.restrictionReason}` : ""}
+                              </p>
+                            )}
                           </td>
                           <td className="px-3 py-3">
                             <p className="font-medium text-slate-900">
@@ -1794,6 +1881,14 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                             <span className="tabular-nums">
                               Термін сплати: {c.dueAt.slice(0, 10)}
                             </span>
+                            {(c.remindersCount ?? 0) > 0 && (
+                              <>
+                                <span>·</span>
+                                <span className="tabular-nums">
+                                  Нагадувань: {c.remindersCount}
+                                </span>
+                              </>
+                            )}
                           </div>
                           <p className="font-display text-base font-semibold text-slate-950">
                             {host?.name ?? "Власник"}{" "}
@@ -1813,11 +1908,22 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                               {money(remaining)}
                             </strong>
                           </p>
-                          {c.adjustmentReason && (
-                            <p className="text-xs text-slate-500">
+                          {c.adjustmentHistory && c.adjustmentHistory.length > 0 ? (
+                            <div className="space-y-0.5 text-xs text-slate-500">
+                              {c.adjustmentHistory.slice(0, 3).map((adj) => (
+                                <p key={adj.id} className="break-words">
+                                  Коригування ({money(adj.previousAmount)} → {money(adj.newAmount)}):{" "}
+                                  {adj.reason} · {adj.adjustedBy} ·{" "}
+                                  {adj.adjustedAt.slice(0, 16).replace("T", " ")}
+                                </p>
+                              ))}
+                            </div>
+                          ) : c.adjustmentReason ? (
+                            <p className="break-words text-xs text-slate-500">
                               Коригування: {c.adjustmentReason}
+                              {c.adjustedBy ? ` · ${c.adjustedBy}` : ""}
                             </p>
-                          )}
+                          ) : null}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
@@ -1993,69 +2099,115 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
 
       {/* TAB 2: OPERATIONS & RATE CHANGE HISTORY */}
       {tab === "history" && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
-            <h2 className="font-display text-base font-semibold text-slate-950">
-              Підтверджені оплати комісій ({payments.length})
-            </h2>
-            {payments.length === 0 ? (
-              <p className="py-6 text-sm text-slate-500">Зафіксованих оплат комісій поки немає.</p>
-            ) : (
-              <div className="divide-y divide-slate-200/70">
-                {payments.map((p) => {
-                  const host = app.users.find(
-                    (u) => u.id === p.hostId || (p.hostUid && u.uid === p.hostUid),
-                  );
-                  return (
-                    <div key={p.id} className="flex items-start justify-between gap-3 py-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-950">
-                          {host?.name ?? p.hostId} ·{" "}
-                          <span className="font-mono text-xs text-slate-500">{p.bookingId}</span>
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Референс: <span className="font-mono">{p.reference}</span> · Дата:{" "}
-                          {p.paymentDate}
-                          {p.note ? ` · ${p.note}` : ""}
-                        </p>
-                        <p className="text-[11px] text-slate-400">
-                          Підтвердив: {p.confirmedBy}
+        <div className="space-y-6">
+          <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="min-w-0 w-full max-w-full overflow-hidden space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-6">
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Підтверджені оплати комісій ({payments.length})
+              </h2>
+              {payments.length === 0 ? (
+                <p className="py-6 text-sm text-slate-500">Зафіксованих оплат комісій поки немає.</p>
+              ) : (
+                <div className="divide-y divide-slate-200/70">
+                  {payments.map((p) => {
+                    const host = app.users.find(
+                      (u) => u.id === p.hostId || (p.hostUid && u.uid === p.hostUid),
+                    );
+                    return (
+                      <div key={p.id} className="flex min-w-0 items-start justify-between gap-3 py-3 text-sm">
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words font-semibold text-slate-950">
+                            {host?.name ?? p.hostId} ·{" "}
+                            <span className="font-mono text-xs text-slate-500">{p.bookingId}</span>
+                          </p>
+                          <p className="break-words text-xs text-slate-500">
+                            Референс: <span className="font-mono">{p.reference}</span> · Дата:{" "}
+                            {p.paymentDate}
+                            {p.note ? ` · ${p.note}` : ""}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Підтвердив: {p.confirmedBy}
+                          </p>
+                        </div>
+                        <p className="shrink-0 font-display text-base font-bold text-emerald-700 tabular-nums">
+                          +{money(p.amount)}
                         </p>
                       </div>
-                      <p className="shrink-0 font-display text-base font-bold text-emerald-700 tabular-nums">
-                        +{money(p.amount)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
-          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
+            <section className="min-w-0 w-full max-w-full overflow-hidden space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-6">
+              <h2 className="font-display text-base font-semibold text-slate-950">
+                Історія змін тарифів і ставок ({rateHistory.length})
+              </h2>
+              {rateHistory.length === 0 ? (
+                <p className="py-6 text-sm text-slate-500">Змін ставок комісії ще не зафіксовано.</p>
+              ) : (
+                <div className="divide-y divide-slate-200/70">
+                  {rateHistory.map((rc) => {
+                    const oldVal = rc.oldPct ?? rc.previousPct;
+                    return (
+                      <div key={rc.id} className="min-w-0 py-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="break-words font-semibold text-slate-950">
+                            {SCOPE_LABELS[rc.scope] ?? rc.scope}: {rc.targetLabel}
+                          </p>
+                          <span className="shrink-0 font-mono text-xs font-semibold text-[#0F4C45] tabular-nums">
+                            {oldVal !== null && oldVal !== undefined ? `${oldVal}%` : "глоб."} →{" "}
+                            {rc.newPct !== null ? `${rc.newPct}%` : "глоб."}
+                          </span>
+                        </div>
+                        {rc.reason && <p className="mt-0.5 break-words text-xs text-slate-600">{rc.reason}</p>}
+                        <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                          {rc.changedBy} · {(rc.changedAt ?? rc.createdAt ?? "").slice(0, 16).replace("T", " ")}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <section
+            data-testid="commission-adjustments-history"
+            className="min-w-0 w-full max-w-full overflow-hidden space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-6"
+          >
             <h2 className="font-display text-base font-semibold text-slate-950">
-              Історія змін тарифів і ставок ({rateHistory.length})
+              Історія ручних коригувань заборгованості ({adjustmentHistory.length})
             </h2>
-            {rateHistory.length === 0 ? (
-              <p className="py-6 text-sm text-slate-500">Змін ставок комісії ще не зафіксовано.</p>
+            {adjustmentHistory.length === 0 ? (
+              <p className="py-4 text-sm text-slate-500">Ручних коригувань комісії ще не зафіксовано.</p>
             ) : (
               <div className="divide-y divide-slate-200/70">
-                {rateHistory.map((rc) => {
-                  const oldVal = rc.oldPct ?? rc.previousPct;
+                {adjustmentHistory.map((adj) => {
+                  const host = app.users.find(
+                    (u) => u.id === adj.hostId || (adj.hostUid && u.uid === adj.hostUid),
+                  );
                   return (
-                    <div key={rc.id} className="py-3 text-sm">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="font-semibold text-slate-950">
-                          {SCOPE_LABELS[rc.scope] ?? rc.scope}: {rc.targetLabel}
+                    <div
+                      key={adj.id}
+                      className="flex min-w-0 flex-col gap-1 py-3 text-sm sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-semibold text-slate-950">
+                          {host?.name ?? adj.hostId} ·{" "}
+                          <span className="font-mono text-xs text-slate-500">{adj.bookingId}</span>
                         </p>
-                        <span className="font-mono text-xs font-semibold text-[#0F4C45] tabular-nums">
-                          {oldVal !== null && oldVal !== undefined ? `${oldVal}%` : "глоб."} →{" "}
-                          {rc.newPct !== null ? `${rc.newPct}%` : "глоб."}
-                        </span>
+                        <p className="mt-0.5 break-words text-xs text-slate-600">
+                          Причина: {adj.reason}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                          {adj.adjustedBy} · {(adj.adjustedAt ?? "").slice(0, 16).replace("T", " ")}
+                        </p>
                       </div>
-                      {rc.reason && <p className="mt-0.5 text-xs text-slate-600">{rc.reason}</p>}
-                      <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                        {rc.changedBy} · {(rc.changedAt ?? rc.createdAt ?? "").slice(0, 16).replace("T", " ")}
+                      <p className="shrink-0 font-mono text-xs font-semibold text-amber-800 tabular-nums">
+                        {adj.previousAmount !== undefined
+                          ? `${money(adj.previousAmount)} → ${money(adj.newAmount)}`
+                          : money(adj.newAmount)}
                       </p>
                     </div>
                   );
@@ -2357,29 +2509,39 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
 
       {/* TAB 5: AUDIT LOG & SUPPORT TICKETS */}
       {tab === "audit" && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-slate-950">
-                <MessageSquare className="size-4 text-[#0F4C45]" /> Звернення підтримки (
-                {supportTickets.length})
+        <div
+          data-testid="admin-audit-support-grid"
+          className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2"
+        >
+          <section
+            data-testid="admin-support-log-section"
+            className="min-w-0 w-full max-w-full overflow-hidden space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-6"
+          >
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <h2 className="flex min-w-0 items-center gap-2 font-display text-base font-semibold text-slate-950">
+                <MessageSquare className="size-4 shrink-0 text-[#0F4C45]" />
+                <span className="break-words">
+                  Звернення підтримки ({supportTickets.length})
+                </span>
               </h2>
             </div>
 
             {supportTickets.length === 0 ? (
               <p className="py-6 text-sm text-slate-500">Відкритих звернень поки немає.</p>
             ) : (
-              <div className="divide-y divide-slate-200/70">
+              <div className="min-w-0 divide-y divide-slate-200/70">
                 {supportTickets.map((t) => {
                   const author = app.users.find(
                     (u) => u.id === t.userId || (t.userUid && u.uid === t.userUid),
                   );
                   return (
-                    <div key={t.id} className="space-y-2.5 py-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-slate-950">{t.subject}</p>
-                          <p className="text-xs text-slate-500">
+                    <div key={t.id} className="min-w-0 space-y-2.5 py-4">
+                      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words [overflow-wrap:anywhere] font-semibold text-slate-950">
+                            {t.subject}
+                          </p>
+                          <p className="break-words [overflow-wrap:anywhere] text-xs text-slate-500">
                             {author?.name ?? t.from} ·{" "}
                             <span
                               className={cn(
@@ -2408,16 +2570,19 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                               setTicketStatus(t.id, "resolved");
                               toast.success("Звернення закрито");
                             }}
-                            className="h-8 rounded-lg bg-white text-xs"
+                            className="h-8 shrink-0 rounded-lg bg-white text-xs"
                           >
                             Закрити
                           </Button>
                         )}
                       </div>
 
-                      <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
+                      <div className="min-w-0 overflow-hidden space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
                         {t.messages.slice(-3).map((m, idx) => (
-                          <p key={`${m.at}-${idx}`} className="text-slate-700">
+                          <p
+                            key={`${m.at}-${idx}`}
+                            className="break-words [overflow-wrap:anywhere] text-slate-700"
+                          >
                             <strong className="text-slate-950">
                               {m.from === "support" ? "Підтримка:" : "Користувач:"}
                             </strong>{" "}
@@ -2427,20 +2592,20 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                       </div>
 
                       {canUsersListings && (
-                        <div className="flex gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <Input
                             value={ticketReplies[t.id] ?? ""}
                             onChange={(e) =>
                               setTicketReplies((prev) => ({ ...prev, [t.id]: e.target.value }))
                             }
                             placeholder="Відповісти користувачу…"
-                            className="h-9 rounded-lg bg-white text-sm"
+                            className="h-9 min-w-0 flex-1 rounded-lg bg-white text-sm"
                           />
                           <Button
                             type="button"
                             size="sm"
                             onClick={() => handleReplyTicket(t.id)}
-                            className="h-9 rounded-lg bg-slate-950 px-3 text-white"
+                            className="h-9 shrink-0 rounded-lg bg-slate-950 px-3 text-white"
                           >
                             <Send className="size-3.5" />
                           </Button>
@@ -2453,8 +2618,11 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
             )}
           </section>
 
-          <section className="space-y-3 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <section
+            data-testid="admin-audit-log-section"
+            className="min-w-0 w-full max-w-full overflow-hidden space-y-3 rounded-3xl border border-white/80 bg-white/85 p-4 shadow-xs sm:p-6"
+          >
+            <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="font-display text-base font-semibold text-slate-950">
                 Журнал дій ({app.audit.length})
               </h2>
@@ -2462,22 +2630,24 @@ function AdminSystemHub({ initialTab }: { initialTab: SystemTab }) {
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
                 placeholder="Фільтр журналу…"
-                className="h-9 w-48 rounded-lg bg-white text-xs"
+                className="h-9 w-full rounded-lg bg-white text-xs sm:w-56"
               />
             </div>
 
             {filteredAudit.length === 0 ? (
               <p className="py-6 text-sm text-slate-500">Журнал дій порожній.</p>
             ) : (
-              <div className="max-h-[540px] divide-y divide-slate-200/70 overflow-y-auto">
+              <div className="max-h-[540px] min-w-0 divide-y divide-slate-200/70 overflow-y-auto overflow-x-hidden">
                 {filteredAudit.map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex min-w-0 flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
                   >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-950">{entry.action}</p>
-                      <p className="truncate text-xs text-slate-500">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words [overflow-wrap:anywhere] text-sm font-medium text-slate-950">
+                        {entry.action}
+                      </p>
+                      <p className="break-words [overflow-wrap:anywhere] text-xs text-slate-500">
                         {entry.actor} · {entry.target}
                       </p>
                     </div>

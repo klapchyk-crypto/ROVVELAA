@@ -4632,6 +4632,250 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
     const effectiveNowIso =
       referenceNow ?? (referenceDate ? `${referenceDate}T23:59:59.999Z` : startedAtIso);
 
+    const runServerCommissionDelinquencyEscalation = async (
+      refDayIso: string,
+    ): Promise<{ overdueWarnings: number; hostsRestored: number }> => {
+      const sb = getSupabaseAdmin();
+      if (!sb) return { overdueWarnings: 0, hostsRestored: 0 };
+      const refDay = refDayIso.slice(0, 10);
+      let overdueWarnings = 0;
+      let hostsRestored = 0;
+
+      try {
+        const { data: settingsRow } = await sb
+          .from("site_settings")
+          .select("overdue_restriction_days")
+          .eq("id", 1)
+          .maybeSingle();
+        const restrictDays = Math.max(
+          1,
+          Math.round(Number(settingsRow?.overdue_restriction_days ?? 14) || 14),
+        );
+        const stage2Day = restrictDays >= 4 ? Math.max(2, Math.floor(restrictDays / 2)) : null;
+        const candidateFinal = restrictDays >= 2 ? restrictDays - 1 : null;
+        const stage3Day =
+          candidateFinal !== null &&
+          candidateFinal > 1 &&
+          (stage2Day === null || candidateFinal > stage2Day)
+            ? candidateFinal
+            : null;
+
+        const { data: entriesRows } = await sb
+          .from("commission_entries")
+          .select(
+            "id, booking_id, host_id, host_auth_uid, commission_amount, paid_amount, currency, status, due_at, is_test",
+          )
+          .eq("is_test", false)
+          .not("status", "in", "(paid,waived,cancelled)");
+
+        const openEntries = (entriesRows ?? []) as Array<{
+          id: string;
+          booking_id: string;
+          host_id: string;
+          host_auth_uid: string | null;
+          commission_amount: number;
+          paid_amount: number;
+          currency: string;
+          status: string;
+          due_at: string;
+          is_test: boolean;
+        }>;
+
+        const hostsWithOverdue = new Set<string>();
+        const overdueCandidates: Array<{
+          entry: (typeof openEntries)[number];
+          remaining: number;
+          daysOverdue: number;
+          dueDay: string;
+          restrictionDate: string;
+        }> = [];
+
+        for (const entry of openEntries) {
+          const remaining = Math.max(
+            0,
+            Number(entry.commission_amount ?? 0) - Number(entry.paid_amount ?? 0),
+          );
+          if (remaining <= 0) continue;
+          const dueDay = String(entry.due_at ?? "").slice(0, 10);
+          if (!dueDay) continue;
+          if (entry.status === "overdue" || dueDay < refDay) {
+            hostsWithOverdue.add(entry.host_id);
+            if (entry.host_auth_uid) hostsWithOverdue.add(entry.host_auth_uid);
+          }
+          if (dueDay < refDay) {
+            const diffDays = Math.max(
+              1,
+              Math.floor(
+                (Date.parse(`${refDay}T00:00:00.000Z`) - Date.parse(`${dueDay}T00:00:00.000Z`)) /
+                  86_400_000,
+              ),
+            );
+            overdueCandidates.push({
+              entry,
+              remaining,
+              daysOverdue: diffDays,
+              dueDay,
+              restrictionDate: addDays(dueDay, restrictDays),
+            });
+          }
+        }
+
+        const dedupeKeysToCheck: string[] = [];
+        for (const c of overdueCandidates) {
+          dedupeKeysToCheck.push(
+            `commission_overdue_warning:host:${c.entry.booking_id}`,
+            `commission_overdue_final_warning:host:${c.entry.booking_id}`,
+          );
+        }
+
+        const existingKeys = new Set<string>();
+        if (dedupeKeysToCheck.length > 0) {
+          const { data: existingNotifs } = await sb
+            .from("notifications")
+            .select("dedupe_key")
+            .in("dedupe_key", dedupeKeysToCheck);
+          for (const row of existingNotifs ?? []) {
+            if (row?.dedupe_key) existingKeys.add(String(row.dedupe_key));
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        for (const c of overdueCandidates) {
+          const { entry, remaining, daysOverdue, restrictionDate } = c;
+          const daysLeft = Math.max(0, restrictDays - daysOverdue);
+
+          if (stage2Day !== null && daysOverdue >= stage2Day && daysOverdue < restrictDays) {
+            const key = `commission_overdue_warning:host:${entry.booking_id}`;
+            if (!existingKeys.has(key)) {
+              const { error: insErr } = await sb.from("notifications").insert({
+                id: `ntf_ovw_${entry.booking_id}`,
+                user_id: entry.host_id,
+                user_auth_uid: entry.host_auth_uid,
+                role: "host",
+                event: "commission_overdue_warning",
+                title: `Повторне попередження про заборгованість (${entry.booking_id})`,
+                body: `Заборгованість по комісії ${remaining} ${entry.currency} прострочена вже ${daysOverdue} дн. До автоматичного обмеження нових бронювань залишилось ${daysLeft} дн. (до ${restrictionDate}).`,
+                channel: "in_app",
+                email_status: "not_applicable",
+                is_read: false,
+                link: `/host/commissions?booking=${encodeURIComponent(entry.booking_id)}`,
+                booking_id: entry.booking_id,
+                dedupe_key: key,
+                is_test: false,
+                created_at: nowIso,
+              });
+              if (!insErr) {
+                overdueWarnings += 1;
+                existingKeys.add(key);
+                await sb.from("audit_logs").insert({
+                  id: `au_ovw_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`,
+                  actor: "Автоматизація ROVVELA",
+                  action: "Надіслано повторне попередження щодо заборгованості (етап 2)",
+                  target: `${entry.host_id} · ${entry.booking_id} (${remaining} ${entry.currency}, до обмеження ${daysLeft} дн.)`,
+                  result: "success",
+                  created_at: nowIso,
+                });
+              }
+            }
+          }
+
+          if (stage3Day !== null && daysOverdue >= stage3Day && daysOverdue < restrictDays) {
+            const key = `commission_overdue_final_warning:host:${entry.booking_id}`;
+            if (!existingKeys.has(key)) {
+              const { error: insErr } = await sb.from("notifications").insert({
+                id: `ntf_ovf_${entry.booking_id}`,
+                user_id: entry.host_id,
+                user_auth_uid: entry.host_auth_uid,
+                role: "host",
+                event: "commission_overdue_final_warning",
+                title: `Останнє попередження перед обмеженням акаунта (${entry.booking_id})`,
+                body: `Залишився 1 день до автоматичного обмеження нових бронювань (${restrictionDate}). Погасіть заборгованість ${remaining} ${entry.currency} за бронювання ${entry.booking_id}.`,
+                channel: "in_app",
+                email_status: "not_applicable",
+                is_read: false,
+                link: `/host/commissions?booking=${encodeURIComponent(entry.booking_id)}`,
+                booking_id: entry.booking_id,
+                dedupe_key: key,
+                is_test: false,
+                created_at: nowIso,
+              });
+              if (!insErr) {
+                overdueWarnings += 1;
+                existingKeys.add(key);
+                await sb.from("audit_logs").insert({
+                  id: `au_ovf_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`,
+                  actor: "Автоматизація ROVVELA",
+                  action: "Надіслано фінальне попередження перед обмеженням акаунта (етап 3)",
+                  target: `${entry.host_id} · ${entry.booking_id} (${remaining} ${entry.currency}, обмеження ${restrictionDate})`,
+                  result: "success",
+                  created_at: nowIso,
+                });
+              }
+            }
+          }
+        }
+
+        // Automatically lift commission-related restrictions once all overdue debt is cleared
+        const { data: restrictedProfiles } = await sb
+          .from("profiles")
+          .select("id, auth_user_id, full_name, new_bookings_restricted, restriction_reason")
+          .eq("new_bookings_restricted", true);
+
+        for (const prof of restrictedProfiles ?? []) {
+          const reason = String(prof.restriction_reason ?? "").trim();
+          const isCommissionRestriction =
+            !reason || /коміс|заборгован|простроч|commission|overdue/i.test(reason);
+          if (!isCommissionRestriction) continue;
+          const stillOverdue =
+            hostsWithOverdue.has(String(prof.id)) ||
+            (Boolean(prof.auth_user_id) && hostsWithOverdue.has(String(prof.auth_user_id)));
+          if (stillOverdue) continue;
+
+          const { error: updErr } = await sb
+            .from("profiles")
+            .update({
+              new_bookings_restricted: false,
+              restriction_reason: null,
+              restricted_at: null,
+            })
+            .eq("id", prof.id)
+            .eq("new_bookings_restricted", true);
+          if (!updErr) {
+            hostsRestored += 1;
+            const restoreKey = `host_bookings_restored:host:${prof.id}:${refDay}`;
+            await sb.from("notifications").insert({
+              id: `ntf_rst_${String(prof.id).slice(0, 12)}_${refDay.replace(/-/g, "")}`,
+              user_id: prof.id,
+              user_auth_uid: prof.auth_user_id ?? null,
+              role: "host",
+              event: "host_bookings_restored",
+              title: "Прийом нових бронювань автоматично відновлено",
+              body: "Прострочену заборгованість по комісії ROVVELA погашено — обмеження на прийом нових бронювань знято автоматично.",
+              channel: "in_app",
+              email_status: "not_applicable",
+              is_read: false,
+              link: "/host/commissions",
+              dedupe_key: restoreKey,
+              is_test: false,
+              created_at: nowIso,
+            });
+            await sb.from("audit_logs").insert({
+              id: `au_rst_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`,
+              actor: "Автоматизація ROVVELA",
+              action: "Автоматично знято обмеження нових бронювань (заборгованість погашено)",
+              target: String(prof.full_name || prof.id),
+              result: "success",
+              created_at: nowIso,
+            });
+          }
+        }
+      } catch {
+        // Non-fatal: never break main automation RPC response
+      }
+
+      return { overdueWarnings, hostsRestored };
+    };
+
     automationRunInFlight = true;
     try {
       if (isSupabaseServerConfigured()) {
@@ -4642,12 +4886,19 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
             p_reference_now: referenceNow,
           });
           if (error) return json({ error: error.message }, 500, { "cache-control": "no-store" });
+          const delinquency = await runServerCommissionDelinquencyEscalation(
+            referenceDate ?? todayKyiv,
+          );
           const [pushDispatch, icalSync] = await Promise.all([
             dispatchPendingAutomationPushNotifications(startedAtIso),
             runScheduledIcalFeedsSync(),
           ]);
+          const mergedResult =
+            data && typeof data === "object"
+              ? { ...(data as Record<string, unknown>), ...delinquency }
+              : delinquency;
           return json(
-            { ok: true, mode: "supabase_rpc", result: data, pushDispatch, icalSync },
+            { ok: true, mode: "supabase_rpc", result: mergedResult, pushDispatch, icalSync },
             200,
             { "cache-control": "no-store" },
           );
@@ -4663,12 +4914,21 @@ export async function handleCommercialApi(request: Request): Promise<Response> {
           `;
         });
         const row = rows[0];
+        const delinquency = await runServerCommissionDelinquencyEscalation(
+          referenceDate ?? todayKyiv,
+        );
         const [pushDispatch, icalSync] = await Promise.all([
           dispatchPendingAutomationPushNotifications(startedAtIso),
           runScheduledIcalFeedsSync(),
         ]);
         return json(
-          { ok: true, mode: "postgres_rpc", result: row?.result ?? {}, pushDispatch, icalSync },
+          {
+            ok: true,
+            mode: "postgres_rpc",
+            result: { ...(row?.result ?? {}), ...delinquency },
+            pushDispatch,
+            icalSync,
+          },
           200,
           { "cache-control": "no-store" },
         );

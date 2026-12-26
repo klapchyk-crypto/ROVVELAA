@@ -145,6 +145,7 @@ import type {
   BookingLock,
   BookingStatus,
   CategoryId,
+  CommissionAdjustmentRecord,
   CommissionClaimAllocation,
   CommissionClaimStatus,
   CommissionEntry,
@@ -7253,9 +7254,75 @@ export function resolveBookingDispute(
   }
 }
 
+function diffIsoDays(fromIso: string, toIso: string): number {
+  const fromMs = Date.parse(`${fromIso.slice(0, 10)}T00:00:00.000Z`);
+  const toMs = Date.parse(`${toIso.slice(0, 10)}T00:00:00.000Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.floor((toMs - fromMs) / 86_400_000);
+}
+
+/**
+ * Deterministic multi-stage overdue commission escalation schedule derived from `overdueRestrictionDays`.
+ * Ensures a transparent reminder -> warning -> final warning -> automatic restriction sequence.
+ */
+export function getCommissionDelinquencyStages(overdueRestrictionDays = 14): {
+  restrictDays: number;
+  stage1OverdueDay: number;
+  stage2WarningDay: number | null;
+  stage3FinalWarningDay: number | null;
+} {
+  const restrictDays = Math.max(1, Math.round(Number(overdueRestrictionDays) || 14));
+  const stage1OverdueDay = 1;
+  const stage2WarningDay = restrictDays >= 4 ? Math.max(2, Math.floor(restrictDays / 2)) : null;
+  const candidateFinal = restrictDays >= 2 ? restrictDays - 1 : null;
+  const stage3FinalWarningDay =
+    candidateFinal !== null &&
+    candidateFinal > stage1OverdueDay &&
+    (stage2WarningDay === null || candidateFinal > stage2WarningDay)
+      ? candidateFinal
+      : null;
+  return {
+    restrictDays,
+    stage1OverdueDay,
+    stage2WarningDay,
+    stage3FinalWarningDay,
+  };
+}
+
+/** Identifies whether a host's booking restriction is related to overdue commission debt (not an unrelated moderation ban). */
+function isCommissionRelatedRestriction(
+  user: Pick<User, "newBookingsRestricted" | "restrictionReason"> | undefined,
+): boolean {
+  if (!user?.newBookingsRestricted) return false;
+  const reason = (user.restrictionReason ?? "").trim();
+  if (!reason) return true;
+  return /коміс|заборгован|простроч|commission|overdue/i.test(reason);
+}
+
+/** Checks whether a host still has any open non-test overdue commission balance. */
+function hasOpenOverdueCommissionDebt(
+  entries: CommissionEntry[],
+  hostId: string,
+  hostUid: string | undefined,
+  referenceDateIso: string,
+): boolean {
+  const refDay = referenceDateIso.slice(0, 10);
+  return entries.some((c) => {
+    if (c.isTest) return false;
+    const matchesHost = c.hostId === hostId || (Boolean(hostUid) && c.hostUid === hostUid);
+    if (!matchesHost) return false;
+    if (c.status === "paid" || c.status === "waived" || c.status === "cancelled") return false;
+    const remaining = Math.max(0, c.commissionAmount - c.paidAmount);
+    if (remaining <= 0) return false;
+    return c.status === "overdue" || c.dueAt.slice(0, 10) < refDay;
+  });
+}
+
 /**
  * Admin confirms receipt of host's commission transfer (partial or full).
  * Commissions are NEVER auto-marked as paid without explicit confirmation & transfer reference.
+ * When confirmed payment settles all overdue commission debt of a restricted host, NEW-booking
+ * restrictions are automatically lifted, logged in audit, and communicated to the host.
  */
 export function recordCommissionPayment(
   entryId: string,
@@ -7277,6 +7344,8 @@ export function recordCommissionPayment(
 
   let createdPayment: CommissionPayment | undefined;
   let updatedEntry: CommissionEntry | undefined;
+  let autoRestoredHost: User | undefined;
+  let autoRestoreAudit: AuditEntry | undefined;
 
   setState((s) => {
     const entry = (s.commissionEntries ?? []).find((c) => c.id === entryId);
@@ -7339,19 +7408,57 @@ export function recordCommissionPayment(
       createdAt: ts,
     };
 
-    const nextState: AppState = {
+    const nextEntries = (s.commissionEntries ?? []).map((c) =>
+      c.id === entryId ? updatedEntry! : c,
+    );
+
+    const hostUser = s.users.find(
+      (u) => u.id === entry.hostId || (entry.hostUid && u.uid === entry.hostUid),
+    );
+    const shouldLiftRestriction =
+      isFull &&
+      Boolean(hostUser) &&
+      isCommissionRelatedRestriction(hostUser) &&
+      !hasOpenOverdueCommissionDebt(nextEntries, hostUser!.id, hostUser!.uid, todayIso);
+
+    const nextUsers = shouldLiftRestriction
+      ? s.users.map((u) => {
+          if (u.id !== hostUser!.id) return u;
+          const copy: User = { ...u, newBookingsRestricted: false };
+          delete copy.restrictionReason;
+          delete copy.restrictedAt;
+          return copy;
+        })
+      : s.users;
+
+    if (shouldLiftRestriction && hostUser) {
+      autoRestoredHost = hostUser;
+    }
+
+    let nextState: AppState = {
       ...s,
-      commissionEntries: (s.commissionEntries ?? []).map((c) =>
-        c.id === entryId ? updatedEntry! : c,
-      ),
+      commissionEntries: nextEntries,
       commissionPayments: [createdPayment, ...(s.commissionPayments ?? [])],
+      users: nextUsers,
     };
     const auditRec = makeAuditEntry(
       nextState,
       `Підтверджено отримання комісії: ${amount} ${entry.currency}`,
       `${entry.bookingId} (ref: ${cleanRef})`,
     );
-    return audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
+    nextState = audit(nextState, auditRec.action, auditRec.target, "success", auditRec);
+
+    if (shouldLiftRestriction && hostUser) {
+      const liftAudit = makeAuditEntry(
+        nextState,
+        "Автоматично знято обмеження нових бронювань після підтвердження оплати комісії",
+        `${hostUser.name} (${entry.bookingId}, ref: ${cleanRef})`,
+      );
+      autoRestoreAudit = liftAudit;
+      nextState = audit(nextState, liftAudit.action, liftAudit.target, "success", liftAudit);
+    }
+
+    return nextState;
   });
 
   if (canWriteSupabase() && createdPayment) {
@@ -7365,6 +7472,21 @@ export function recordCommissionPayment(
       reportAsyncError(err, "Не вдалося зафіксувати отримання комісії");
       void refreshFromSupabase();
     });
+  }
+
+  if (canWriteSupabase() && autoRestoredHost) {
+    const restoredSnap = autoRestoredHost;
+    void persistSetHostBookingRestriction(
+      restoredSnap.id,
+      false,
+      "Автоматичне зняття обмеження після підтвердження оплати комісії",
+    ).catch((err) => {
+      reportAsyncError(err, "Не вдалося автоматично зняти обмеження власника");
+      void refreshFromSupabase();
+    });
+    if (autoRestoreAudit) {
+      void persistAuditOnly(autoRestoreAudit, authSession.uid ?? undefined).catch(() => {});
+    }
   }
 
   if (updatedEntry && createdPayment) {
@@ -7387,6 +7509,21 @@ export function recordCommissionPayment(
       emailTo: host?.email,
       link: "/host/commissions",
       bookingId: entrySnap.bookingId,
+    });
+  }
+
+  if (autoRestoredHost && updatedEntry) {
+    const hostSnap = autoRestoredHost;
+    void emitCommercialNotification({
+      userId: hostSnap.id,
+      userUid: hostSnap.uid ?? hostSnap.id,
+      role: "host",
+      event: "host_bookings_restored",
+      title: "Прийом нових бронювань автоматично відновлено",
+      body: `Оплату комісії за бронювання ${updatedEntry.bookingId} підтверджено (референс: ${cleanRef}). Прострочену заборгованість погашено — обмеження на прийом нових бронювань знято автоматично.`,
+      emailTo: hostSnap.email,
+      link: "/host/commissions",
+      bookingId: updatedEntry.bookingId,
     });
   }
 
@@ -8557,7 +8694,7 @@ export function rejectCommissionSettlementClaim(claimId: string, reason: string)
   });
 }
 
-/** Admin manually adjusts an erroneous commission accrual with mandatory reason & author audit log. */
+/** Admin manually adjusts an erroneous commission accrual with mandatory reason & immutable change history. */
 export function adjustCommissionEntry(
   entryId: string,
   newAmount: number,
@@ -8579,20 +8716,36 @@ export function adjustCommissionEntry(
   setState((s) => {
     const entry = (s.commissionEntries ?? []).find((c) => c.id === entryId);
     if (!entry) throw new Error("Запис комісії не знайдено.");
+    if (cleanAmount > 0 && cleanAmount < entry.paidAmount) {
+      throw new Error(
+        `Нова сума комісії (${cleanAmount} ${entry.currency}) не може бути меншою за вже підтверджену оплату (${entry.paidAmount} ${entry.currency}).`,
+      );
+    }
     oldAmount = entry.commissionAmount;
     const actor = currentUser(s)?.name ?? "Адміністратор";
     const ts = now();
     const todayIso = ts.slice(0, 10);
+    // Financial safety: NEVER mark an entry "paid" without confirmed paidAmount > 0
     const nextStatus: CommissionEntry["status"] =
       cleanAmount === 0
         ? "waived"
-        : entry.paidAmount >= cleanAmount
+        : entry.paidAmount > 0 && entry.paidAmount >= cleanAmount
           ? "paid"
           : entry.dueAt < todayIso
             ? "overdue"
             : entry.paidAmount > 0
               ? "partial"
               : "unpaid";
+
+    const adjustmentRecord: CommissionAdjustmentRecord = {
+      id: uid("cadj"),
+      previousAmount: oldAmount,
+      newAmount: cleanAmount,
+      reason: cleanReason,
+      adjustedBy: actor,
+      ...(authSession.uid ? { adjustedByUid: authSession.uid } : {}),
+      adjustedAt: ts,
+    };
 
     updatedEntry = {
       ...entry,
@@ -8601,6 +8754,7 @@ export function adjustCommissionEntry(
       adjustmentReason: cleanReason,
       adjustedBy: actor,
       adjustedAt: ts,
+      adjustmentHistory: [adjustmentRecord, ...(entry.adjustmentHistory ?? [])],
       updatedAt: ts,
     };
 
@@ -8828,7 +8982,9 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
   markedOverdue: number;
   commissionReminders: number;
   overdueNotices: number;
+  overdueWarnings: number;
   hostsRestricted: number;
+  hostsRestored: number;
 } {
   let refDate: string;
   let refNow: Date | string;
@@ -8865,7 +9021,9 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
     markedOverdue: 0,
     commissionReminders: 0,
     overdueNotices: 0,
+    overdueWarnings: 0,
     hostsRestricted: 0,
+    hostsRestored: 0,
   };
 
   const pendingNotifications: {
@@ -8880,16 +9038,36 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
     bookingId?: string;
     dedupeKey?: string;
   }[] = [];
+  const pendingAuditEntries: AuditEntry[] = [];
+  const autoRestrictionChanges: Array<{ hostId: string; restricted: boolean; reason: string }> = [];
 
   setState((s) => {
-    const restrictDays = Math.max(1, Number(s.settings.overdueRestrictionDays ?? 14));
+    const stages = getCommissionDelinquencyStages(s.settings.overdueRestrictionDays ?? 14);
+    const { restrictDays, stage2WarningDay, stage3FinalWarningDay } = stages;
     const existingNotifs = s.notifications ?? [];
     const hasEventForBooking = (role: Role, event: string, bookingId: string, dedupeKey?: string) =>
       existingNotifs.some(
         (n) =>
           (dedupeKey && n.dedupeKey === dedupeKey && n.role === role) ||
           (n.role === role && n.event === event && n.bookingId === bookingId),
+      ) ||
+      pendingNotifications.some(
+        (n) =>
+          (dedupeKey && n.dedupeKey === dedupeKey && n.role === role) ||
+          (n.role === role && n.event === event && n.bookingId === bookingId),
       );
+
+    const recordSystemAudit = (action: string, target: string) => {
+      pendingAuditEntries.push({
+        id: uid("au"),
+        at: ts,
+        actor: "Автоматизація ROVVELA",
+        ...(authSession.uid ? { actorUid: authSession.uid } : {}),
+        action,
+        target,
+        result: "success",
+      });
+    };
 
     const listingTitleOf = (id: string) => s.listings.find((l) => l.id === id)?.title ?? "Об'єкт";
     const userOf = (id: string, uId?: string) =>
@@ -9092,13 +9270,16 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
     });
 
     // =========================================================================
-    // Operation D: Commission due-date reminders, overdue & host restrictions
+    // Operation D: Sequential Commission Delinquency Reminders, Auto-Restriction & Auto-Lift
+    // Financial safety invariant: NEVER writes off debt, NEVER mutates amounts,
+    // and NEVER marks any commission paid without a confirmed payment.
     // =========================================================================
-    const hostsToRestrict = new Set<string>();
+    const hostsToRestrict = new Map<string, { totalOverdue: number; triggerBookingId: string; currency: string }>();
     const reminderCutoff = addDays(refDate, 3);
     const restrictionCutoff = addDays(refDate, -restrictDays);
 
     const nextEntries = (stateAfterCommission.commissionEntries ?? []).map((entry) => {
+      if (entry.isTest) return entry;
       const remaining = Math.max(0, entry.commissionAmount - entry.paidAmount);
       if (
         remaining <= 0 ||
@@ -9109,13 +9290,26 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
         return entry;
       }
       const host = userOf(entry.hostId, entry.hostUid);
+      const hostLabel = host?.name ?? entry.hostId;
+      const dueDay = entry.dueAt.slice(0, 10);
       let nextStatus = entry.status;
+      let remindersSentNow = 0;
 
-      if (entry.dueAt < refDate) {
+      if (dueDay < refDate) {
+        const daysOverdue = Math.max(1, diffIsoDays(dueDay, refDate));
+        const restrictionDate = addDays(dueDay, restrictDays);
+        const daysLeftBeforeRestriction = Math.max(0, restrictDays - daysOverdue);
+
         if (entry.status !== "overdue") {
           nextStatus = "overdue";
           summary.markedOverdue += 1;
+          recordSystemAudit(
+            "Комісію переведено в статус «Прострочено»",
+            `${hostLabel} · ${entry.bookingId} (${remaining} ${entry.currency}, строк ${dueDay})`,
+          );
         }
+
+        // Stage 1: Initial overdue notice (Day 1+ past due date)
         if (
           !hasEventForBooking(
             "host",
@@ -9125,23 +9319,99 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
           )
         ) {
           summary.overdueNotices += 1;
+          remindersSentNow += 1;
           pendingNotifications.push({
             userId: entry.hostId,
             userUid: entry.hostUid ?? entry.hostId,
             role: "host",
             event: "commission_overdue",
             title: `Прострочено сплату комісії (${entry.bookingId})`,
-            body: `Комісія ${remaining} ${entry.currency} за бронювання ${entry.bookingId} прострочена (строк: ${entry.dueAt}). Перерахуйте комісію, щоб уникнути обмеження нових бронювань.`,
+            body: `Комісія ${remaining} ${entry.currency} за бронювання ${entry.bookingId} прострочена (строк сплати: ${dueDay}). Сплатіть заборгованість до ${restrictionDate}, інакше прийом нових бронювань буде автоматично обмежено.`,
             ...(host?.email ? { emailTo: host.email } : {}),
             link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
             bookingId: entry.bookingId,
             dedupeKey: `commission_overdue:host:${entry.bookingId}`,
           });
+          recordSystemAudit(
+            "Надіслано нагадування про прострочену комісію (етап 1)",
+            `${hostLabel} · ${entry.bookingId} (${remaining} ${entry.currency}, обмеження з ${restrictionDate})`,
+          );
         }
-        if (entry.dueAt <= restrictionCutoff) {
-          hostsToRestrict.add(entry.hostId);
+
+        // Stage 2: Mid-grace repeated warning before restriction
+        if (
+          stage2WarningDay !== null &&
+          daysOverdue >= stage2WarningDay &&
+          daysOverdue < restrictDays &&
+          !hasEventForBooking(
+            "host",
+            "commission_overdue_warning",
+            entry.bookingId,
+            `commission_overdue_warning:host:${entry.bookingId}`,
+          )
+        ) {
+          summary.overdueWarnings += 1;
+          remindersSentNow += 1;
+          pendingNotifications.push({
+            userId: entry.hostId,
+            userUid: entry.hostUid ?? entry.hostId,
+            role: "host",
+            event: "commission_overdue_warning",
+            title: `Повторне попередження про заборгованість (${entry.bookingId})`,
+            body: `Заборгованість по комісії ${remaining} ${entry.currency} прострочена вже ${daysOverdue} дн. До автоматичного обмеження нових бронювань залишилось ${daysLeftBeforeRestriction} дн. (до ${restrictionDate}).`,
+            ...(host?.email ? { emailTo: host.email } : {}),
+            link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
+            bookingId: entry.bookingId,
+            dedupeKey: `commission_overdue_warning:host:${entry.bookingId}`,
+          });
+          recordSystemAudit(
+            "Надіслано повторне попередження щодо заборгованості (етап 2)",
+            `${hostLabel} · ${entry.bookingId} (${remaining} ${entry.currency}, до обмеження ${daysLeftBeforeRestriction} дн.)`,
+          );
         }
-      } else if (entry.dueAt <= reminderCutoff) {
+
+        // Stage 3: Final pre-restriction warning (1 day before restriction)
+        if (
+          stage3FinalWarningDay !== null &&
+          daysOverdue >= stage3FinalWarningDay &&
+          daysOverdue < restrictDays &&
+          !hasEventForBooking(
+            "host",
+            "commission_overdue_final_warning",
+            entry.bookingId,
+            `commission_overdue_final_warning:host:${entry.bookingId}`,
+          )
+        ) {
+          summary.overdueWarnings += 1;
+          remindersSentNow += 1;
+          pendingNotifications.push({
+            userId: entry.hostId,
+            userUid: entry.hostUid ?? entry.hostId,
+            role: "host",
+            event: "commission_overdue_final_warning",
+            title: `Останнє попередження перед обмеженням акаунта (${entry.bookingId})`,
+            body: `Залишився 1 день до автоматичного обмеження нових бронювань (${restrictionDate}). Погасіть заборгованість ${remaining} ${entry.currency} за бронювання ${entry.bookingId} та підтвердьте переказ у розділі «Взаєморозрахунки».`,
+            ...(host?.email ? { emailTo: host.email } : {}),
+            link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
+            bookingId: entry.bookingId,
+            dedupeKey: `commission_overdue_final_warning:host:${entry.bookingId}`,
+          });
+          recordSystemAudit(
+            "Надіслано фінальне попередження перед обмеженням акаунта (етап 3)",
+            `${hostLabel} · ${entry.bookingId} (${remaining} ${entry.currency}, обмеження ${restrictionDate})`,
+          );
+        }
+
+        // Stage 4: Prolonged overdue past grace period -> mark host for automatic restriction
+        if (dueDay <= restrictionCutoff) {
+          const prev = hostsToRestrict.get(entry.hostId);
+          hostsToRestrict.set(entry.hostId, {
+            totalOverdue: (prev?.totalOverdue ?? 0) + remaining,
+            triggerBookingId: prev?.triggerBookingId ?? entry.bookingId,
+            currency: entry.currency,
+          });
+        }
+      } else if (dueDay <= reminderCutoff) {
         if (
           !hasEventForBooking(
             "host",
@@ -9151,57 +9421,120 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
           )
         ) {
           summary.commissionReminders += 1;
+          remindersSentNow += 1;
           pendingNotifications.push({
             userId: entry.hostId,
             userUid: entry.hostUid ?? entry.hostId,
             role: "host",
             event: "commission_due_reminder",
             title:
-              entry.dueAt === refDate
+              dueDay === refDate
                 ? `Сьогодні строк сплати комісії (${entry.bookingId})`
                 : `Нагадування про сплату комісії (${entry.bookingId})`,
-            body: `До сплати залишилось ${remaining} ${entry.currency} за бронювання ${entry.bookingId}. Кінцевий строк: ${entry.dueAt}.`,
+            body: `До сплати залишилось ${remaining} ${entry.currency} за бронювання ${entry.bookingId}. Кінцевий строк: ${dueDay}.`,
             ...(host?.email ? { emailTo: host.email } : {}),
             link: buildBookingDeepLink("host", entry.bookingId, "commissions"),
             bookingId: entry.bookingId,
             dedupeKey: `commission_due_reminder:host:${entry.bookingId}`,
           });
+          recordSystemAudit(
+            "Надіслано нагадування про строк сплати комісії",
+            `${hostLabel} · ${entry.bookingId} (${remaining} ${entry.currency}, до ${dueDay})`,
+          );
         }
       }
 
-      return nextStatus !== entry.status ? { ...entry, status: nextStatus, updatedAt: ts } : entry;
+      if (nextStatus !== entry.status || remindersSentNow > 0) {
+        return {
+          ...entry,
+          status: nextStatus,
+          ...(remindersSentNow > 0
+            ? {
+                remindersCount: (entry.remindersCount ?? 0) + remindersSentNow,
+                lastReminderAt: ts,
+              }
+            : {}),
+          updatedAt: ts,
+        };
+      }
+      return entry;
     });
 
     // Restrict NEW bookings for hosts with prolonged overdue commission (never cancels existing bookings!)
+    // AND automatically lift commission restriction if all overdue debt has been settled.
     const nextUsers = s.users.map((u) => {
-      if (hostsToRestrict.has(u.id) && !u.newBookingsRestricted) {
+      const restrictionInfo = hostsToRestrict.get(u.id);
+      if (restrictionInfo && !u.newBookingsRestricted) {
         summary.hostsRestricted += 1;
+        const reason = `Автоматичне обмеження через прострочення комісії понад ${restrictDays} дн.`;
         pendingNotifications.push({
           userId: u.id,
           userUid: u.uid ?? u.id,
           role: "host",
           event: "host_bookings_restricted",
           title: "Прийом нових бронювань обмежено через прострочення комісії",
-          body: `Через прострочення сплати комісії ROVVELA понад ${restrictDays} дн. прийом нових бронювань тимчасово обмежено. Уже підтверджені бронювання залишаються чинними.`,
+          body: `Через прострочення сплати комісії ROVVELA (${restrictionInfo.totalOverdue} ${restrictionInfo.currency}, понад ${restrictDays} дн.) прийом нових бронювань тимчасово обмежено. Уже підтверджені бронювання залишаються чинними. Після підтвердження оплати обмеження знімуться автоматично.`,
           ...(u.email ? { emailTo: u.email } : {}),
           link: "/host/commissions",
-          dedupeKey: `host_bookings_restricted:host:${u.id}`,
+          bookingId: restrictionInfo.triggerBookingId,
+          dedupeKey: `host_bookings_restricted:host:${u.id}:${restrictionInfo.triggerBookingId}`,
         });
+        recordSystemAudit(
+          "Автоматично обмежено прийом нових бронювань через прострочену комісію",
+          `${u.name} — борг ${restrictionInfo.totalOverdue} ${restrictionInfo.currency} (понад ${restrictDays} дн.)`,
+        );
+        autoRestrictionChanges.push({ hostId: u.id, restricted: true, reason });
         return {
           ...u,
           newBookingsRestricted: true,
-          restrictionReason: `Автоматичне обмеження через прострочення комісії понад ${restrictDays} дн.`,
+          restrictionReason: reason,
           restrictedAt: ts,
         };
       }
+
+      if (
+        !restrictionInfo &&
+        isCommissionRelatedRestriction(u) &&
+        !hasOpenOverdueCommissionDebt(nextEntries, u.id, u.uid, refDate)
+      ) {
+        summary.hostsRestored += 1;
+        const reason = "Автоматичне зняття обмеження: прострочену заборгованість по комісії погашено";
+        pendingNotifications.push({
+          userId: u.id,
+          userUid: u.uid ?? u.id,
+          role: "host",
+          event: "host_bookings_restored",
+          title: "Прийом нових бронювань автоматично відновлено",
+          body: "Прострочену заборгованість по комісії ROVVELA погашено — обмеження на прийом нових бронювань знято автоматично.",
+          ...(u.email ? { emailTo: u.email } : {}),
+          link: "/host/commissions",
+          dedupeKey: `host_bookings_restored:host:${u.id}:${refDate}`,
+        });
+        recordSystemAudit(
+          "Автоматично знято обмеження нових бронювань (заборгованість погашено)",
+          u.name,
+        );
+        autoRestrictionChanges.push({ hostId: u.id, restricted: false, reason });
+        const copy: User = { ...u, newBookingsRestricted: false };
+        delete copy.restrictionReason;
+        delete copy.restrictedAt;
+        return copy;
+      }
+
       return u;
     });
+
+    const nextAudit =
+      pendingAuditEntries.length > 0
+        ? [...pendingAuditEntries.reverse(), ...stateAfterCommission.audit].slice(0, 400)
+        : stateAfterCommission.audit;
 
     return {
       ...stateAfterCommission,
       bookings: finalBookings,
       commissionEntries: nextEntries,
       users: nextUsers,
+      audit: nextAudit,
     };
   });
 
@@ -9210,6 +9543,14 @@ export function runStayAndCommissionAutomation(referenceNowOrDate?: string | Dat
   }
 
   if (canWriteSupabase() && authSession.isAdmin) {
+    for (const change of autoRestrictionChanges) {
+      void persistSetHostBookingRestriction(change.hostId, change.restricted, change.reason).catch(
+        () => {},
+      );
+    }
+    for (const auditEntry of pendingAuditEntries) {
+      void persistAuditOnly(auditEntry, authSession.uid ?? undefined).catch(() => {});
+    }
     void triggerAutomationRunRemote(refDate).catch(() => {});
   }
 

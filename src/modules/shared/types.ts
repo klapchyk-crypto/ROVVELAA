@@ -386,6 +386,16 @@ export interface Booking {
   lifecycleEvents?: BookingLifecycleEvent[];
 }
 
+export interface CommissionAdjustmentRecord {
+  id: string;
+  previousAmount: number;
+  newAmount: number;
+  reason: string;
+  adjustedBy: string;
+  adjustedByUid?: string;
+  adjustedAt: string;
+}
+
 export interface CommissionEntry {
   id: string;
   bookingId: string;
@@ -406,6 +416,7 @@ export interface CommissionEntry {
   adjustmentReason?: string;
   adjustedBy?: string;
   adjustedAt?: string;
+  adjustmentHistory?: CommissionAdjustmentRecord[];
   isTest?: boolean;
   createdAt: string;
   updatedAt: string;

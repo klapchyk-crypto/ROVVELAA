@@ -29,6 +29,7 @@ import { useCookieConsent } from "@/modules/shared/cookie-consent";
 import { initSupabaseSync, onSaveError } from "@/modules/shared/store";
 import { PWAUpdateBanner } from "@/modules/shared/ui/pwa-controls";
 import { CookieConsentManager } from "@/modules/shared/ui/cookie-banner";
+import { SupportAssistantWidget } from "@/modules/support-assistant/SupportAssistantWidget";
 
 const IS_STATIC_SPA = import.meta.env.VITE_STATIC_SPA === "true";
 
@@ -414,6 +415,7 @@ function RootComponent() {
       <Outlet />
       <PWAUpdateBanner />
       <CookieConsentManager />
+      <SupportAssistantWidget />
       <Toaster position="top-center" richColors />
     </QueryClientProvider>
   );

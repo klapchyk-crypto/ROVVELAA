@@ -395,7 +395,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
 
   return (
     <AuthRoleGate requiredRole="admin" productLabel="ROVVELA CONTROL">
-      <div className="rovvela-canvas flex min-h-screen text-neutral-950">
+      <div className="rovvela-canvas flex min-h-screen w-full max-w-full overflow-x-clip text-neutral-950">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block xl:w-72">
           {sidebarContent}
         </aside>
@@ -441,7 +441,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
+          <main className="mx-auto min-w-0 w-full max-w-7xl flex-1 overflow-x-clip px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-12">
             {routeDenial ? (
               <AdminPermissionDenied
                 sectionName={routeDenial.sectionName}
